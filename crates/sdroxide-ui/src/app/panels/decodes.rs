@@ -413,8 +413,13 @@ impl SdroxideApp {
                 if cq_only && !cq && !to_me {
                     return None;
                 }
-                let novelty =
-                    log_ix.novelty(d.from.as_deref().unwrap_or(""), d.grid.as_deref(), band);
+                // Our own call is never in our own log, which would badge every
+                // message we send as NEW: nothing about ourselves is new.
+                let novelty = if from_me {
+                    sdroxide_types::Novelty::default()
+                } else {
+                    log_ix.novelty(d.from.as_deref().unwrap_or(""), d.grid.as_deref(), band)
+                };
                 if new_only && !novelty.is_new() && !to_me {
                     return None;
                 }
