@@ -33,6 +33,8 @@ struct DecodeRow<'a> {
     cq: bool,
     novelty: sdroxide_types::Novelty,
     to_me: bool,
+    /// Our own transmission heard back (full duplex): nothing to answer.
+    from_me: bool,
 }
 
 /// Whether a spot's announced mode is the one this panel works.
@@ -424,7 +426,7 @@ impl SdroxideApp {
                     })
                     .flatten();
                 let entity = d.from.as_deref().and_then(sdroxide_types::resolve_callsign);
-                Some(DecodeRow { idx: i, d, entity, dist_km, cq, novelty, to_me })
+                Some(DecodeRow { idx: i, d, entity, dist_km, cq, novelty, to_me, from_me })
             })
             .collect();
         // Whether a row still has the width for the one-line layout. Its fixed
@@ -518,7 +520,8 @@ impl SdroxideApp {
                     ui.separator();
                 }
                 for k in gi..end {
-                    let DecodeRow { idx: i, d, entity, dist_km, cq, novelty, to_me } = items[k];
+                    let DecodeRow { idx: i, d, entity, dist_km, cq, novelty, to_me, from_me } =
+                        items[k];
                     // Free text names no sender, and a hashed callsign nobody
                     // has heard yet resolves to none either — say which it is
                     // rather than showing a bare "?".
@@ -660,8 +663,9 @@ impl SdroxideApp {
                     // answering a station and lining one up to answer later are
                     // the same promise to transmit, and a mode with no QSO to
                     // sequence should not offer the promise at all.
+                    // Nor on our own message: there is no QSO with ourselves.
                     let buttons = |ui: &mut egui::Ui| {
-                        if !qso_mode {
+                        if !qso_mode || from_me {
                             return None;
                         }
                         let resp = tx_gated(ui, tx_ok, |ui| {
