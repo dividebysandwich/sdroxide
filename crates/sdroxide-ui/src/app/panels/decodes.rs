@@ -399,6 +399,14 @@ impl SdroxideApp {
                 // hiding it behind "CQ only" — a station calling us back is not
                 // calling CQ — leaves no REPLY button anywhere to answer from.
                 let to_me = !my_call.is_empty() && d.to.as_deref() == Some(my_call.as_str());
+                // Our own transmission, heard back on a full-duplex station
+                // (QO-100). Kept in the unfiltered list, where it shows the
+                // signal decodes, but never a station to call or a new one.
+                let from_me = !my_call.is_empty()
+                    && d.from.as_deref().is_some_and(|f| f.eq_ignore_ascii_case(&my_call));
+                if (cq_only || new_only) && from_me {
+                    return None;
+                }
                 let cq = sdroxide_types::cq_is_for_us(d, &my_call, &my_grid);
                 if cq_only && !cq && !to_me {
                     return None;
