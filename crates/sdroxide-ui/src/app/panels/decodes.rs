@@ -889,16 +889,16 @@ impl SdroxideApp {
                     }
                     if reply {
                         if let Some(from) = &d.from {
-                            // If they're neither calling CQ nor calling us, hold until
-                            // they call CQ rather than barging into their exchange.
-                            // Any CQ counts here, including a "CQ DX" we're local to:
-                            // the operator asked to call them, and they are free now.
+                            // Call them straight away, whatever the line says, as a
+                            // double-click does in WSJT-X: the operator picked the
+                            // moment, and a station sending RR73 or 73 is free now.
+                            // The queue below still holds for a CQ.
                             cmds.push(Command::DigiStartQso {
                                 from: from.clone(),
                                 grid: d.grid.clone(),
                                 snr: d.snr_db,
                                 audio_hz: d.audio_hz,
-                                wait_for_cq: !d.is_cq && !to_me,
+                                wait_for_cq: false,
                             });
                         }
                         // Starting a QSO promotes the station to the active DX
