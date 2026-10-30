@@ -722,8 +722,9 @@ impl QsoMachine {
             // slots as the unanswered-call count allows.
             //
             // A Hound is exempt: a Fox is *always* working somebody, and a Hound
-            // that stood down each time would never be answered at all.
-            if let Some(other) = other.filter(|_| !hound) {
+            // that stood down each time would never be answered at all. So is an
+            // operator who switched the hold off and keeps calling regardless.
+            if let Some(other) = other.filter(|_| !hound && self.cfg.hold_when_dx_busy) {
                 if matches!(self.step, QsoStep::TxGrid | QsoStep::TxReport | QsoStep::TxRReport) {
                     self.note_working(from, other);
                     self.step = QsoStep::WaitCq;
@@ -1644,6 +1645,18 @@ mod tests {
         assert_eq!(q.step(), QsoStep::TxGrid);
         assert!(q.wants_tx());
         assert_eq!(q.plan_tx().as_deref(), Some("W9XYZ AB1CD FN42"));
+    }
+
+    #[test]
+    fn with_the_hold_off_we_keep_calling_a_busy_dx() {
+        let cfg = DigiConfig { hold_when_dx_busy: false, ..cfg() };
+        let mut q = QsoMachine::new(Mode::Ft8, cfg);
+        q.start_qso("W9XYZ".into(), Some("EM48".into()), -10, false, 100);
+        q.on_rx(&[decode("K1ABC W9XYZ -13")], 115);
+        assert_eq!(q.step(), QsoStep::TxGrid, "no stand-down with the hold off");
+        assert!(q.wants_tx());
+        assert_eq!(q.plan_tx().as_deref(), Some("W9XYZ AB1CD FN42"));
+        assert!(!q.status(false).transcript.iter().any(|l| l.text.contains("is working")));
     }
 
     #[test]

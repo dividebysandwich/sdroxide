@@ -1858,7 +1858,10 @@ use sdroxide_types::{
 /// the whole state out of step.
 ///
 /// v240: `RelayChannel` gains opt-in `band_routed` selection for on-air roles.
-pub const PROTO_VERSION: u16 = 240;
+///
+/// v241: `DigiConfig.hold_when_dx_busy`, appended, switches off the FT8/FT4
+/// stand-down when the station we call is heard working someone else.
+pub const PROTO_VERSION: u16 = 241;
 const VERSION_BYTE: u8 = 0x13;
 
 #[derive(Debug, thiserror::Error)]
