@@ -385,7 +385,20 @@ impl SdroxideApp {
         // Refresh the log index (needs &mut self), then borrow it beside the
         // decodes for the per-row novelty lookups.
         self.log_index();
+        self.log_grids();
         let log_ix = &self.log_index_cache.as_ref().expect("just refreshed").1;
+        let log_grids = &self.log_grid_cache.as_ref().expect("just refreshed").1;
+        // The locator each station is known by: the newest one it sent in any
+        // decode still held (the list is newest-first, so the first one wins).
+        // Most FT8 messages carry a report rather than a grid, and the station
+        // is no less where its CQ said it was.
+        let mut heard_grids: std::collections::HashMap<&str, &str> =
+            std::collections::HashMap::new();
+        for d in &self.digi_decodes {
+            if let (Some(f), Some(g)) = (d.from.as_deref(), d.grid.as_deref()) {
+                heard_grids.entry(f).or_insert(g);
+            }
+        }
         // Filter (CQ-only / new-only) and precompute distance for sorting and
         // display. Entries stay newest-turn-first; same-slot decodes are
         // contiguous in the list. A "CQ DX" from a station we're local to is not
@@ -432,6 +445,31 @@ impl SdroxideApp {
                     .flatten();
                 let entity = d.from.as_deref().and_then(sdroxide_types::resolve_callsign);
                 Some(DecodeRow { idx: i, d, entity, dist_km, cq, novelty, to_me, from_me })
+            })
+            .collect();
+        // What the map beside the list pins: the stations that survived the
+        // filters, once each, where a locator for them is known. One the
+        // station never sent and the log does not have stays off the map.
+        let mut pinned: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        self.digi_list_pins = items
+            .iter()
+            .filter(|r| !r.from_me)
+            .filter_map(|r| {
+                let call = r.d.from.as_deref()?;
+                if !pinned.insert(call) {
+                    return None;
+                }
+                let grid =
+                    r.d.grid.as_deref().or_else(|| heard_grids.get(call).copied()).or_else(
+                        || log_grids.get(&call.to_ascii_uppercase()).map(String::as_str),
+                    )?;
+                let (lat, lon) = sdroxide_types::grid_to_latlon(grid)?;
+                Some(crate::digi_map::ListPin {
+                    call: std::sync::Arc::from(call),
+                    lat,
+                    lon,
+                    slot_utc: r.d.slot_utc,
+                })
             })
             .collect();
         // Whether a row still has the width for the one-line layout. Its fixed
@@ -1012,8 +1050,11 @@ impl SdroxideApp {
         // Ten minutes rather than the default two, as the other modes set
         // their own: long enough to see who has been on the band.
         self.digi_stations.set_fade_s(FT8_STATION_FADE_S);
+        // The globe still reads every located decode from here; the panel
+        // map pins only what the list beside it is showing.
         self.digi_stations.observe(&self.digi_decodes, now_t, now_unix());
-        let stations = self.digi_stations.stations(now_t);
+        let stations =
+            crate::digi_map::pin_stations(&self.digi_list_pins, now_unix(), FT8_STATION_FADE_S);
         // Located network spots (filtered by the shown-kind toggles), as
         // kind-coloured dots on the map.
         //
