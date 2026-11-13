@@ -435,12 +435,12 @@ impl SdroxideApp {
             })
             .collect();
         // Whether a row still has the width for the one-line layout. Its fixed
-        // columns, margins and buttons come to ~510 points before the message
+        // columns, margins and buttons come to ~550 points before the message
         // gets one — right of a phone's whole screen, which is where the REPLY
         // button used to end up. Under this the row takes two lines instead.
         // Width, not tier: a phone at a larger OS scale factor and a desktop
         // pane dragged narrow are the same problem.
-        let narrow = ui.available_width() < 600.0;
+        let narrow = ui.available_width() < 640.0;
         // The flag fits in any layout — it is twenty points wide and needs no
         // reading. Spelling the country out as well takes a column the width of
         // two callsigns, so that one waits until the pane is wide enough to
@@ -605,6 +605,14 @@ impl SdroxideApp {
                             .size(13.0)
                             .color(snr_color(d.snr_db)),
                     );
+                    // Time offset from the slot start, WSJT-X's DT column: a
+                    // station whose clock is off shows here before it fails.
+                    let dt_lbl = egui::Label::new(
+                        RichText::new(format!("{:.1}", d.dt))
+                            .monospace()
+                            .size(12.0)
+                            .color(crate::theme::gray(120)),
+                    );
                     // Audio frequency (one-line layout only).
                     let freq_lbl = egui::Label::new(
                         RichText::new(format!("{:.0}", d.audio_hz))
@@ -733,6 +741,7 @@ impl SdroxideApp {
                                     ui.set_min_height(ch);
                                     ui.spacing_mut().item_spacing.x = 7.0;
                                     cell(ui, 28.0, true, snr_lbl);
+                                    cell(ui, 32.0, true, dt_lbl);
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
@@ -806,6 +815,7 @@ impl SdroxideApp {
                                         cell(ui, 54.0, false, t);
                                     }
                                     cell(ui, 28.0, true, snr_lbl);
+                                    cell(ui, 32.0, true, dt_lbl);
                                     cell(ui, 40.0, true, freq_lbl);
                                     cell(ui, 98.0, false, call_lbl);
                                     cell(ui, 34.0, false, badge_lbl);
