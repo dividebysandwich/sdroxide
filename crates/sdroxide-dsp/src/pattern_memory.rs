@@ -61,8 +61,10 @@ const BACK_S: f64 = 2.5;
 const BANDS: usize = 24;
 const BAND_LO_HZ: f64 = 100.0;
 const BAND_HI_HZ: f64 = 5000.0;
-/// Look-alikes per frame, and their least spacing in frames.
+/// Look-alikes per frame at strength 1 (4 + 4·strength, at most K_MAX), and
+/// their least spacing in frames.
 const K: usize = 8;
+const K_MAX: usize = 16;
 const SPACING: usize = 3;
 /// A band takes part in the comparison only where both frames are at least
 /// this reliable: a faded band compared with anything is noise.
@@ -105,6 +107,9 @@ pub(crate) struct PatternMemory {
     held: Vec<u32>,
     hold: f32,
     fps: f32,
+    /// Strength 0–3 (`set_boost`): 0 rests, 1 as tuned, above holds longer,
+    /// averages more look-alikes and lays the remembered sound beside fades.
+    boost: f32,
     lo_bin: usize,
     // scratch
     mu: Vec<f32>,
@@ -155,11 +160,17 @@ impl PatternMemory {
             held: vec![0; half],
             hold: (HOLD_S * fps) as f32,
             fps: fps as f32,
+            boost: 1.0,
             lo_bin: lo_bin.max(1),
             mu: vec![0.0; half],
             pi: vec![0.0; half],
             cand: Vec::with_capacity(cap),
         }
+    }
+
+    /// Strength 0–3; 1 is the tuned setting.
+    pub(crate) fn set_boost(&mut self, b: f32) {
+        self.boost = b.clamp(0.0, 3.0);
     }
 
     /// The delay this adds, in frames.
@@ -243,13 +254,15 @@ impl PatternMemory {
             self.cand.push((d, j));
         }
         self.cand.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut picked: [(f32, usize); K] = [(0.0, 0); K];
+        let k_eff = ((4.0 + 4.0 * self.boost).round() as usize).clamp(2, K_MAX);
+        let _ = K;
+        let mut picked: [(f32, usize); K_MAX] = [(0.0, 0); K_MAX];
         let mut np = 0;
         for &(d, j) in &self.cand {
             if picked[..np].iter().all(|&(_, p)| p.abs_diff(j) >= SPACING) {
                 picked[np] = (d, j);
                 np += 1;
-                if np == K {
+                if np == k_eff {
                     break;
                 }
             }
@@ -294,15 +307,17 @@ impl PatternMemory {
                 den += m2;
             }
             let g = if den > 0.0 { (0.5 * num / den).exp() } else { 1.0 }; // amplitude
-            let mut phi = (1.0 - g) * self.pi[k];
+            let b = self.boost;
+            let mut phi = ((1.0 - g) * self.pi[k] * b).min(1.0);
             if phi > 0.5 {
                 self.held[k] += 1;
             } else {
                 self.held[k] = 0;
             }
-            let over = self.held[k] as f32 - self.hold;
+            let hold = self.hold * b.max(0.25);
+            let over = self.held[k] as f32 - hold;
             if over > 0.0 {
-                phi *= (1.0 - over / self.hold).max(0.0);
+                phi *= (1.0 - over / hold).max(0.0);
             }
 
             let a = target.a[k];
@@ -310,7 +325,13 @@ impl PatternMemory {
             let mu = self.mu[k];
             let eq = if g > 0.05 { (a / g).min(2.0 * mu.max(a)) } else { mu };
             let fill = (rho * eq + (1.0 - rho) * mu).max(a);
-            let mag = (1.0 - phi) * a + phi * fill;
+            let mut mag = (1.0 - phi) * a + phi * fill;
+            // Above 1: the remembered sound laid beside, not only into, the
+            // fades — sustain, the "Bumm".
+            let beside = ((b - 1.0) / 2.0).clamp(0.0, 1.0) * 0.6 * self.pi[k];
+            if beside > 0.0 {
+                mag = (1.0 - beside) * mag + beside * mag.max(mu);
+            }
 
             // phase: observed where trusted, else run on
             let obs = target.y[k];

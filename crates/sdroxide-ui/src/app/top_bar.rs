@@ -4690,6 +4690,21 @@ impl SdroxideApp {
                         }
                     }
                 });
+                // MRC+MEM's strength, live only there.
+                // Why: HDZ 2026-11-27: "regler für noch mehr bumm".
+                ui.separator();
+                ui.add_enabled_ui(now == S::MrcMem, |ui| {
+                    let (lo, hi) = sdroxide_types::SAM_MEM_BOOST_RANGE;
+                    let mut b = self.state.rx[0].sam_mem_boost;
+                    ui.label(tr!("topbar-sam-mem-boost"));
+                    if crate::chrome::slider(ui, Slider::new(&mut b, lo..=hi).fixed_decimals(1))
+                        .on_hover_text(tr!("topbar-sam-mem-boost-hint"))
+                        .changed()
+                    {
+                        self.state.rx[0].sam_mem_boost = b; // optimistic echo
+                        cmds.push(Command::SetSamMemBoost { rx: RxId::Main, boost: b });
+                    }
+                });
                 if let Some((sideband, tau_s)) = want {
                     let r = &mut self.state.rx[0]; // optimistic echo
                     r.sam_sideband = sideband;

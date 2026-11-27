@@ -191,6 +191,7 @@ pub struct SidebandMrc {
     lsa_prev: Vec<f32>,
     /// MRC+MEM only: the memory, and this frame's reliability and noise.
     mem: Option<crate::pattern_memory::PatternMemory>,
+    mem_boost: f32,
     mem_rho: Vec<f32>,
     mem_noise: Vec<f32>,
     mem_out: Vec<Complex32>,
@@ -252,6 +253,7 @@ impl SidebandMrc {
             ],
             lsa_prev: vec![0.0; half],
             mem: None,
+            mem_boost: 1.0,
             mem_rho: vec![0.0; n / 2],
             mem_noise: vec![0.0; n / 2],
             mem_out: vec![Complex32::new(0.0, 0.0); n / 2],
@@ -278,6 +280,11 @@ impl SidebandMrc {
 
     /// Switch between combining and one sideband; the covariance keeps
     /// running in every case, so a switch back to MRC starts settled.
+    /// MRC+MEM's strength, 0–3 (1 = the tuned setting).
+    pub fn set_mem_boost(&mut self, boost: f32) {
+        self.mem_boost = if boost.is_finite() { boost.clamp(0.0, 3.0) } else { 1.0 };
+    }
+
     pub fn set_pick(&mut self, pick: Pick) {
         if pick != Pick::MrcMem {
             self.mem = None; // a fresh memory on the way back in
@@ -459,6 +466,7 @@ impl SidebandMrc {
             let mem = self.mem.get_or_insert_with(|| {
                 crate::pattern_memory::PatternMemory::new(n, self.hop, self.rate, self.lo_bin)
             });
+            mem.set_boost(self.mem_boost);
             mem.push(&self.spec, &self.mem_rho, &self.mem_noise, &mut self.mem_out);
             self.spec.copy_from_slice(&self.mem_out);
         }

@@ -1357,4 +1357,11 @@ pub enum Command {
     /// [`crate::RadioState::pa_enable`]). Ignored by a radio with no such
     /// switch. Appended for the usual reason.
     SetPa(bool),
+
+    /// MRC+MEM's strength for a receiver (`RxState::sam_mem_boost`).
+    /// Appended: postcard numbers variants by position.
+    SetSamMemBoost {
+        rx: RxId,
+        boost: f32,
+    },
 }

@@ -322,7 +322,7 @@ pub use state::{
     SK_FILTER_DEFAULT_WIDTH, SK_FILTER_MAX_WIDTH, SK_FILTER_OPEN_RANGE_S, SK_FILTER_TAU_RANGE_S,
     SQUELCH_CLOSED_DB, SQUELCH_OPEN_DB, SWR_LIMIT_MAX, SWR_LIMIT_MIN, SWR_TUNE_LIMIT_SCALE,
     SamSideband, TxState, Vfo, ZOOM_LANE_MARGIN, max_decimation, panadapter_fft_ceiling,
-    sam_mrc_tau_snap, swr_tune_limit, zoom_lane_decimation,
+    sam_mrc_tau_snap, SAM_MEM_BOOST_RANGE, SAM_MEM_DEFAULT_BOOST, swr_tune_limit, zoom_lane_decimation,
 };
 pub use station::StationConfig;
 pub use tciserver::TciServerConfig;
