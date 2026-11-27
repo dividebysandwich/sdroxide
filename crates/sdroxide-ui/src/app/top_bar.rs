@@ -4663,6 +4663,7 @@ impl SdroxideApp {
                         S::Both => (tr!("topbar-sam-dsb"), tr!("topbar-sam-dsb-hint")),
                         S::Mrc => (tr!("topbar-sam-mrc-chip"), tr!("topbar-sam-mrc-hint")),
                         S::MrcNr => (tr!("topbar-sam-mrcnr-chip"), tr!("topbar-sam-mrcnr-hint")),
+                        S::MrcMem => (tr!("topbar-sam-mrcmem-chip"), tr!("topbar-sam-mrcmem-hint")),
                         S::Upper => (tr!("topbar-sam-usb"), tr!("topbar-sam-usb-hint")),
                         S::Lower => (tr!("topbar-sam-lsb"), tr!("topbar-sam-lsb-hint")),
                     };
@@ -4674,7 +4675,7 @@ impl SdroxideApp {
                 }
                 // MRC's averaging time, three steps, live only in MRC.
                 ui.separator();
-                ui.add_enabled_ui(matches!(now, S::Mrc | S::MrcNr), |ui| {
+                ui.add_enabled_ui(matches!(now, S::Mrc | S::MrcNr | S::MrcMem), |ui| {
                     for (t, label) in sdroxide_types::SAM_MRC_TAU_CHOICES_S.into_iter().zip([
                         tr!("topbar-sam-tau-short"),
                         tr!("topbar-sam-tau-mid"),

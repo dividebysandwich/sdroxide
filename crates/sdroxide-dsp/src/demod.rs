@@ -740,6 +740,7 @@ impl Demodulator for SamDemod {
             S::Both => None,
             S::Mrc => Some(Pick::Mrc),
             S::MrcNr => Some(Pick::MrcNr),
+            S::MrcMem => Some(Pick::MrcMem),
             S::Upper => Some(Pick::Upper),
             S::Lower => Some(Pick::Lower),
         };

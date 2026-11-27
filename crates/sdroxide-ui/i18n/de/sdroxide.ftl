@@ -2223,6 +2223,8 @@ topbar-sam-mrc-chip = MRC
 topbar-sam-mrc-hint = USB und LSB je Frequenz nach Güte kombiniert (Maximal-Ratio), PLL folgt Trägerpegel
 topbar-sam-mrcnr-chip = MRC+NR
 topbar-sam-mrcnr-hint = MRC plus Rauschfilter; Rauschen je Seitenband gemessen statt aus Pausen geschätzt, daher auch für Musik
+topbar-sam-mrcmem-chip = MRC+MEM
+topbar-sam-mrcmem-hint = MRC+NR plus Musterspeicher; Fading-Kerben aus ähnlichen Momenten der letzten 3 s gefüllt, 0,5 s Verzögerung
     Meist beste Wahl gegen selektives Fading; ~27 ms Verzögerung
 topbar-sam-usb = USB
 topbar-sam-usb-hint = Nur oberes Seitenband, synchron demoduliert; gegen Störer unterhalb des Trägers

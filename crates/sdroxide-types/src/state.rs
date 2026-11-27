@@ -218,6 +218,11 @@ pub enum SamSideband {
     /// MRC, then a noise filter whose noise is measured per sideband.
     // Why: HDZ 2026-11-27: "rauschen bekämpfen, mach a, repariere mrc".
     MrcNr,
+    /// MRC+NR, then fading notches filled from a pattern memory of the last
+    /// 2.5 s and the next 0.5 s (0.5 s more delay).
+    // Why: HDZ 2026-11-27: "wir bräuchten ein 'musterspeicher' … 0.5 sek
+    //      sind gut vertretbar, entwickle was schönes dazu".
+    MrcMem,
     /// The upper sideband alone.
     Upper,
     /// The lower sideband alone.
@@ -226,10 +231,11 @@ pub enum SamSideband {
 
 impl SamSideband {
     /// Display order of the picker.
-    pub const ALL: [SamSideband; 5] = [
+    pub const ALL: [SamSideband; 6] = [
         SamSideband::Both,
         SamSideband::Mrc,
         SamSideband::MrcNr,
+        SamSideband::MrcMem,
         SamSideband::Upper,
         SamSideband::Lower,
     ];

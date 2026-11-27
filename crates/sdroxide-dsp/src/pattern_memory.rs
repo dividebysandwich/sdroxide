@@ -1,0 +1,395 @@
+//! Pattern memory for SAM (MRC+MEM): fading notches in music filled from the
+//! moments around them that sounded alike.
+//!
+//! # Why
+//!
+//! The combiner and its noise filter work frame by frame. Where both sidebands
+//! fade together — the comb symmetric about the carrier, or the whole band
+//! going down for a few hundred milliseconds — there is nothing left in that
+//! frame to combine. Music, though, is redundant over seconds: a held chord, a
+//! partial at a fixed multiple of its fundamental, a bar that repeats. What a
+//! fade takes out for 100–300 ms is mostly present just before and just after.
+//! The noise filter (and HDZ's SK post-filter) remember per *frequency*; this
+//! remembers whole *patterns* — 2.5 s back and 0.5 s ahead.
+//!
+//! # How
+//!
+//! Every frame of the combined spectrum goes into a ring with its denoised
+//! magnitude `A`, its reliability `ρ = ξ/(1+ξ)` (the noise filter's a-priori
+//! SNR) and the observed phase. The frame that leaves, 0.5 s late, is the
+//! target `τ`:
+//!
+//! 1. **Look-alikes.** Each frame is summarised in 24 log-spaced bands (log
+//!    energy, mean reliability). The distance from `τ` to every frame in the
+//!    window is a mean squared log difference *weighted by both frames'
+//!    reliability*: a band lost in the fade does not count, so the frames
+//!    found are those that match what did come through (non-local means /
+//!    REPET-SIM, Rafii & Pardo 2012). Eight are taken, at least three frames
+//!    apart, past and future alike.
+//! 2. **Prior.** Per bin, the reliability- and similarity-weighted mean of
+//!    their magnitudes `μ`, and how much the memory has to say there, `π`.
+//! 3. **Channel, not music.** A fade is the channel and smooth over hundreds
+//!    of hertz; a note that stops is the music and sits on its own partials.
+//!    So the fade depth is the log ratio of observed to remembered power,
+//!    averaged over ±6 bins (±280 Hz) and weighted by `μ²`: one stopped note
+//!    among others barely moves it, a fade moves all of them.
+//! 4. **Fill.** Where there is a fade, the magnitude moves from the observation
+//!    towards the memory: the reliable part of the observation is equalised by
+//!    the fade (at most twice `μ`), the unreliable part replaced by `μ`. No
+//!    fade, no change: the output is MRC+NR's. A fade longer than 0.4 s is
+//!    filled for another 0.4 s at falling strength, then let through — the
+//!    memory should bridge, not loop.
+//! 5. **Phase.** Where the observation is reliable its phase is kept; inside a
+//!    fill each bin runs on with its last reliable phase advance (phase
+//!    vocoder), so a held partial goes on at its own frequency.
+//
+// Why: HDZ 2026-11-27: "es müsste doch möglich sein, dass ein musikstück wie
+//      2-3 sek gut durchgehen, genug information hat um das fading
+//      auszugleichen und zu reparieren, seis mit einer art bayes oder
+//      granularsynthese … wir bräuchten ein 'musterspeicher' der etwas
+//      langfristigere längere info bereithält"; "0.5 sek sind gut vertretbar,
+//      entwickle was schönes dazu".
+// Invariant: no fade detected → output equals the MRC+NR frame (delayed).
+
+use crate::Complex32;
+
+/// Look-ahead: the frame repaired is this late.
+const AHEAD_S: f64 = 0.5;
+/// How far back the memory reaches.
+const BACK_S: f64 = 2.5;
+/// Bands of the frame summary, log-spaced between these edges.
+const BANDS: usize = 24;
+const BAND_LO_HZ: f64 = 100.0;
+const BAND_HI_HZ: f64 = 5000.0;
+/// Look-alikes per frame, and their least spacing in frames.
+const K: usize = 8;
+const SPACING: usize = 3;
+/// A band takes part in the comparison only where both frames are at least
+/// this reliable: a faded band compared with anything is noise.
+const BAND_RHO: f32 = 0.3;
+/// Distance assumed for bands without evidence, and its weight (in bands):
+/// with little overlap the match shrinks towards "unknown".
+const D_PRIOR: f32 = 1.0;
+const D_PRIOR_W: f32 = 1.0;
+/// Penalties: an unreliable candidate frame, and distance in time (per s).
+const PEN_UNRELIABLE: f32 = 3.0;
+const PEN_PER_S: f32 = 0.3;
+/// Bins either side over which the fade is judged (channel = smooth).
+const FADE_BINS: usize = 6;
+/// Full-strength fill this long, then falling over the same again.
+const HOLD_S: f64 = 0.4;
+/// Below this reliability the observed phase is not trusted inside a fill.
+const PHASE_RHO: f32 = 0.3;
+
+struct Frame {
+    y: Vec<Complex32>,
+    a: Vec<f32>,
+    rho: Vec<f32>,
+    noise: Vec<f32>,
+    feat: [f32; BANDS],
+    rel: [f32; BANDS],
+    relmean: f32,
+}
+
+pub(crate) struct PatternMemory {
+    ring: Vec<Frame>,
+    count: usize,
+    ahead: usize,
+    back: usize,
+    band_of: Vec<Option<usize>>,
+    /// Per bin: bin-centre phase advance per hop, the last reliable advance,
+    /// the phase put out, and how many frames the bin has been filled.
+    omega: Vec<f32>,
+    dphi: Vec<f32>,
+    phase: Vec<f32>,
+    held: Vec<u32>,
+    hold: f32,
+    fps: f32,
+    lo_bin: usize,
+    // scratch
+    mu: Vec<f32>,
+    pi: Vec<f32>,
+    cand: Vec<(f32, usize)>,
+}
+
+impl PatternMemory {
+    /// `half` bins (n/2), FFT size `n`, `hop`, sample `rate`; bins below
+    /// `lo_bin` are left alone.
+    pub(crate) fn new(n: usize, hop: usize, rate: f64, lo_bin: usize) -> Self {
+        let half = n / 2;
+        let fps = rate / hop as f64;
+        let ahead = (AHEAD_S * fps).round() as usize;
+        let back = (BACK_S * fps).round() as usize;
+        let cap = ahead + back + 1;
+        let band_of = (0..half)
+            .map(|k| {
+                let f = k as f64 * rate / n as f64;
+                (f >= BAND_LO_HZ && f < BAND_HI_HZ).then(|| {
+                    let x = (f / BAND_LO_HZ).ln() / (BAND_HI_HZ / BAND_LO_HZ).ln();
+                    ((x * BANDS as f64) as usize).min(BANDS - 1)
+                })
+            })
+            .collect();
+        let frame = || Frame {
+            y: vec![Complex32::new(0.0, 0.0); half],
+            a: vec![0.0; half],
+            rho: vec![0.0; half],
+            noise: vec![0.0; half],
+            feat: [0.0; BANDS],
+            rel: [0.0; BANDS],
+            relmean: 0.0,
+        };
+        PatternMemory {
+            ring: (0..cap).map(|_| frame()).collect(),
+            count: 0,
+            ahead,
+            back,
+            band_of,
+            omega: (0..half)
+                .map(|k| (std::f64::consts::TAU * k as f64 * hop as f64 / n as f64) as f32)
+                .collect(),
+            dphi: (0..half)
+                .map(|k| (std::f64::consts::TAU * k as f64 * hop as f64 / n as f64) as f32)
+                .collect(),
+            phase: vec![0.0; half],
+            held: vec![0; half],
+            hold: (HOLD_S * fps) as f32,
+            fps: fps as f32,
+            lo_bin: lo_bin.max(1),
+            mu: vec![0.0; half],
+            pi: vec![0.0; half],
+            cand: Vec::with_capacity(cap),
+        }
+    }
+
+    /// The delay this adds, in frames.
+    #[cfg(test)]
+    pub(crate) fn ahead_frames(&self) -> usize {
+        self.ahead
+    }
+
+    /// Store this frame (`y` combined and denoised spectrum, `rho` its
+    /// reliability, `noise` its noise power per bin) and write the repaired
+    /// frame from `ahead` frames ago into `out` (silence until the memory has
+    /// that frame).
+    pub(crate) fn push(
+        &mut self,
+        y: &[Complex32],
+        rho: &[f32],
+        noise: &[f32],
+        out: &mut [Complex32],
+    ) {
+        let cap = self.ring.len();
+        let half = y.len();
+        {
+            let f = &mut self.ring[self.count % cap];
+            f.y.copy_from_slice(y);
+            f.rho.copy_from_slice(rho);
+            f.noise.copy_from_slice(noise);
+            let mut e = [0.0f32; BANDS];
+            let mut r = [0.0f32; BANDS];
+            let mut c = [0u32; BANDS];
+            for k in 0..half {
+                f.a[k] = y[k].norm();
+                if let Some(b) = self.band_of[k] {
+                    e[b] += f.a[k] * f.a[k];
+                    r[b] += rho[k];
+                    c[b] += 1;
+                }
+            }
+            for b in 0..BANDS {
+                f.feat[b] = (e[b] + 1e-20).ln();
+                f.rel[b] = if c[b] > 0 { r[b] / c[b] as f32 } else { 0.0 };
+            }
+            f.relmean = f.rel.iter().sum::<f32>() / BANDS as f32;
+        }
+        self.count += 1;
+        out.iter_mut().for_each(|z| *z = Complex32::new(0.0, 0.0));
+        if self.count <= self.ahead {
+            return;
+        }
+        let t = self.count - 1;
+        let tau = t - self.ahead;
+        self.repair(tau, t, out);
+    }
+
+    fn repair(&mut self, tau: usize, newest: usize, out: &mut [Complex32]) {
+        let cap = self.ring.len();
+        let first = tau.saturating_sub(self.back);
+        let target = &self.ring[tau % cap];
+
+        // 1. look-alikes, weighted by both frames' reliability per band
+        self.cand.clear();
+        for j in first..=newest {
+            if j == tau {
+                continue;
+            }
+            let f = &self.ring[j % cap];
+            let (mut num, mut den) = (0.0f32, 0.0f32);
+            for b in 0..BANDS {
+                if target.rel[b] < BAND_RHO || f.rel[b] < BAND_RHO {
+                    continue;
+                }
+                let w = target.rel[b] * f.rel[b];
+                let d = target.feat[b] - f.feat[b];
+                num += w * d * d;
+                den += w;
+            }
+            // A whole-band fade leaves no band to compare: then the nearest
+            // reliable frames, before and after, win.
+            let d = (num + D_PRIOR * D_PRIOR_W) / (den + D_PRIOR_W)
+                + PEN_UNRELIABLE * (1.0 - f.relmean)
+                + PEN_PER_S * j.abs_diff(tau) as f32 / self.fps;
+            self.cand.push((d, j));
+        }
+        self.cand.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut picked: [(f32, usize); K] = [(0.0, 0); K];
+        let mut np = 0;
+        for &(d, j) in &self.cand {
+            if picked[..np].iter().all(|&(_, p)| p.abs_diff(j) >= SPACING) {
+                picked[np] = (d, j);
+                np += 1;
+                if np == K {
+                    break;
+                }
+            }
+        }
+
+        // 2. prior per bin
+        let half = out.len();
+        let scale = picked.first().map_or(1.0, |p| p.0.max(0.05)) * 2.0;
+        let mut wsum = 0.0f32;
+        self.mu.iter_mut().for_each(|v| *v = 0.0);
+        self.pi.iter_mut().for_each(|v| *v = 0.0);
+        for &(d, j) in &picked[..np] {
+            let w = (-d / scale).exp();
+            wsum += w;
+            let f = &self.ring[j % cap];
+            for k in self.lo_bin..half {
+                let wr = w * f.rho[k];
+                self.mu[k] += wr * f.a[k];
+                self.pi[k] += wr;
+            }
+        }
+        for k in self.lo_bin..half {
+            if self.pi[k] > 1e-9 {
+                self.mu[k] /= self.pi[k];
+            }
+            self.pi[k] = if wsum > 0.0 { self.pi[k] / wsum } else { 0.0 };
+        }
+
+        // 3.–5. fade per bin from the smooth log ratio, fill, phase
+        let prev = &self.ring[(tau + cap - 1) % cap];
+        for k in self.lo_bin..half {
+            let lo = k.saturating_sub(FADE_BINS).max(self.lo_bin);
+            let hi = (k + FADE_BINS).min(half - 1);
+            let (mut num, mut den) = (0.0f32, 0.0f32);
+            for j in lo..=hi {
+                let m2 = self.mu[j] * self.mu[j];
+                if m2 <= target.noise[j] {
+                    continue; // the memory knows nothing above the noise here
+                }
+                let ratio = (target.a[j] * target.a[j] + target.noise[j] * 0.1) / m2;
+                num += m2 * ratio.ln().clamp(-7.0, 0.0);
+                den += m2;
+            }
+            let g = if den > 0.0 { (0.5 * num / den).exp() } else { 1.0 }; // amplitude
+            let mut phi = (1.0 - g) * self.pi[k];
+            if phi > 0.5 {
+                self.held[k] += 1;
+            } else {
+                self.held[k] = 0;
+            }
+            let over = self.held[k] as f32 - self.hold;
+            if over > 0.0 {
+                phi *= (1.0 - over / self.hold).max(0.0);
+            }
+
+            let a = target.a[k];
+            let rho = target.rho[k];
+            let mu = self.mu[k];
+            let eq = if g > 0.05 { (a / g).min(2.0 * mu.max(a)) } else { mu };
+            let fill = (rho * eq + (1.0 - rho) * mu).max(a);
+            let mag = (1.0 - phi) * a + phi * fill;
+
+            // phase: observed where trusted, else run on
+            let obs = target.y[k];
+            let ph = if rho >= PHASE_RHO || phi < 0.3 {
+                let p = obs.im.atan2(obs.re);
+                if prev.rho[k] >= PHASE_RHO && rho >= PHASE_RHO {
+                    let q = prev.y[k].im.atan2(prev.y[k].re);
+                    let dev = wrap(p - q - self.omega[k]);
+                    self.dphi[k] = self.omega[k] + dev;
+                }
+                p
+            } else {
+                wrap(self.phase[k] + self.dphi[k])
+            };
+            self.phase[k] = ph;
+            out[k] = Complex32::new(mag * ph.cos(), mag * ph.sin());
+        }
+    }
+}
+
+fn wrap(x: f32) -> f32 {
+    let t = std::f32::consts::TAU;
+    x - t * ((x + std::f32::consts::PI) / t).floor()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const N: usize = 1024;
+    const HOP: usize = 256;
+    const RATE: f64 = 48_000.0;
+
+    fn frame_of(level: f32, k0: usize) -> Vec<Complex32> {
+        let mut y = vec![Complex32::new(0.0, 0.0); N / 2];
+        for h in 1..6 {
+            y[k0 * h] = Complex32::new(level / h as f32, 0.0);
+        }
+        y
+    }
+
+    #[test]
+    fn no_fade_leaves_the_frame_as_it_was() {
+        let mut m = PatternMemory::new(N, HOP, RATE, 2);
+        let mut out = vec![Complex32::new(0.0, 0.0); N / 2];
+        let rho = vec![0.9; N / 2];
+        let noise = vec![1e-6; N / 2];
+        for _ in 0..(m.ahead_frames() + 200) {
+            m.push(&frame_of(1.0, 20), &rho, &noise, &mut out);
+        }
+        for h in 1..6 {
+            let want = 1.0 / h as f32;
+            assert!(
+                (out[20 * h].norm() - want).abs() < 0.02 * want,
+                "partial {h}: {}",
+                out[20 * h].norm()
+            );
+        }
+    }
+
+    #[test]
+    fn a_short_fade_is_filled_from_around_it() {
+        let mut m = PatternMemory::new(N, HOP, RATE, 2);
+        let mut out = vec![Complex32::new(0.0, 0.0); N / 2];
+        let noise = vec![1e-4; N / 2];
+        let fade = 300..340; // ~0.2 s
+        let ahead = m.ahead_frames();
+        let mut seen = Vec::new();
+        for t in 0..(ahead + 500) {
+            let faded = fade.contains(&t);
+            let y = frame_of(if faded { 0.01 } else { 1.0 }, 20);
+            let rho = vec![if faded { 0.02 } else { 0.95 }; N / 2];
+            m.push(&y, &rho, &noise, &mut out);
+            if t >= ahead {
+                seen.push((t - ahead, out[20].norm()));
+            }
+        }
+        let inside: Vec<f32> = seen.iter().filter(|(t, _)| fade.contains(t)).map(|x| x.1).collect();
+        let mean = inside.iter().sum::<f32>() / inside.len() as f32;
+        assert!(mean > 0.7, "fundamental in the fade at {mean:.3} of 1");
+    }
+}

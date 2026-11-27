@@ -49,6 +49,7 @@ mod rds;
 mod resample;
 pub mod rifp;
 mod rtty;
+mod pattern_memory;
 mod sam_mrc;
 mod sbnr;
 mod sk;

@@ -2271,6 +2271,8 @@ topbar-sam-mrc-chip = MRC
 topbar-sam-mrc-hint = USB and LSB combined per frequency by quality (maximal ratio), PLL gain follows carrier level
 topbar-sam-mrcnr-chip = MRC+NR
 topbar-sam-mrcnr-hint = MRC plus noise filter; noise measured per sideband instead of guessed from pauses, so music works too
+topbar-sam-mrcmem-chip = MRC+MEM
+topbar-sam-mrcmem-hint = MRC+NR plus pattern memory; fading notches filled from similar moments of the last 3 s, 0.5 s delay
     Usually the best choice against selective fading; ~27 ms delay
 topbar-sam-usb = USB
 topbar-sam-usb-hint = Upper sideband only, synchronously detected; against interference below the carrier

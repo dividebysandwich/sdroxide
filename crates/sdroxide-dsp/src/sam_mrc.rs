@@ -147,6 +147,9 @@ pub enum Pick {
     Mrc,
     /// The same, then the noise filter on the combined spectrum.
     MrcNr,
+    /// MRC+NR, then fading notches filled from the pattern memory
+    /// ([`crate::pattern_memory`]); 0.5 s more delay.
+    MrcMem,
     /// The upper sideband alone.
     Upper,
     /// The lower sideband alone.
@@ -186,6 +189,11 @@ pub struct SidebandMrc {
     avg: Vec<(f32, f32, Complex32, f32, f32, Complex32)>,
     /// The NR's |G·Y|² from the frame before, per bin.
     lsa_prev: Vec<f32>,
+    /// MRC+MEM only: the memory, and this frame's reliability and noise.
+    mem: Option<crate::pattern_memory::PatternMemory>,
+    mem_rho: Vec<f32>,
+    mem_noise: Vec<f32>,
+    mem_out: Vec<Complex32>,
     alpha: f32,
     tau_s: f32,
     rate: f64,
@@ -243,6 +251,10 @@ impl SidebandMrc {
                 half
             ],
             lsa_prev: vec![0.0; half],
+            mem: None,
+            mem_rho: vec![0.0; n / 2],
+            mem_noise: vec![0.0; n / 2],
+            mem_out: vec![Complex32::new(0.0, 0.0); n / 2],
             alpha: (1.0 - (-(hop as f64) / (rate * COV_TAU_S)).exp()) as f32,
             tau_s: COV_TAU_S as f32,
             rate,
@@ -267,6 +279,9 @@ impl SidebandMrc {
     /// Switch between combining and one sideband; the covariance keeps
     /// running in every case, so a switch back to MRC starts settled.
     pub fn set_pick(&mut self, pick: Pick) {
+        if pick != Pick::MrcMem {
+            self.mem = None; // a fresh memory on the way back in
+        }
         self.pick = pick;
     }
 
@@ -376,7 +391,10 @@ impl SidebandMrc {
         // One sideband alone: `a` (or `b`) is half the amplitude of plain
         // SAM's `a + b` on a flat channel, and so is the combination below
         // after its 1/√2, so all three come out at plain SAM's level.
-        let combine = matches!(self.pick, Pick::Mrc | Pick::MrcNr);
+        let combine = matches!(self.pick, Pick::Mrc | Pick::MrcNr | Pick::MrcMem);
+        let nr = matches!(self.pick, Pick::MrcNr | Pick::MrcMem);
+        self.mem_rho.iter_mut().for_each(|v| *v = 0.0);
+        self.mem_noise.iter_mut().for_each(|v| *v = 1e-30);
         if !combine {
             let upper = self.pick == Pick::Upper;
             for k in self.lo_bin.max(1)..half {
@@ -421,19 +439,28 @@ impl SidebandMrc {
             let a = self.frame[k];
             let b = self.frame[n - k].conj();
             let mut y = (w1.conj() * a + w2.conj() * b) * inv_sqrt2;
-            if self.pick == Pick::MrcNr {
+            if nr {
                 let sr = self.sr[k] as f32;
                 let fx = fab.norm();
                 let n1f = (fa - sr * fx).max(FAST_FLOOR * n1);
                 let n2f = (fb - fx / sr).max(FAST_FLOOR * n2);
                 // The 1/√2 above scales the noise power by one half too.
                 let nz = (0.5 * (w1.norm_sqr() * n1f + w2.norm_sqr() * n2f)).max(1e-30);
-                let gain = lsa_gain(y.norm_sqr(), nz, &mut self.lsa_prev[k]);
+                let (gain, xi) = lsa_gain(y.norm_sqr(), nz, &mut self.lsa_prev[k]);
                 y *= gain;
+                self.mem_rho[k] = xi / (1.0 + xi);
+                self.mem_noise[k] = nz;
             } else {
                 self.lsa_prev[k] = y.norm_sqr();
             }
             self.spec[k] = y;
+        }
+        if self.pick == Pick::MrcMem {
+            let mem = self.mem.get_or_insert_with(|| {
+                crate::pattern_memory::PatternMemory::new(n, self.hop, self.rate, self.lo_bin)
+            });
+            mem.push(&self.spec, &self.mem_rho, &self.mem_noise, &mut self.mem_out);
+            self.spec.copy_from_slice(&self.mem_out);
         }
 
         // A real signal whose positive half is the combined spectrum.
@@ -453,8 +480,9 @@ impl SidebandMrc {
 }
 
 /// Ephraim–Malah log-spectral amplitude gain for one bin, decision-directed:
-/// `prev` holds |G·Y|² of the frame before and is updated.
-fn lsa_gain(y2: f32, noise: f32, prev: &mut f32) -> f32 {
+/// `prev` holds |G·Y|² of the frame before and is updated. Returns the gain
+/// and the a-priori SNR ξ.
+fn lsa_gain(y2: f32, noise: f32, prev: &mut f32) -> (f32, f32) {
     let gam = (y2 / noise) as f64;
     let xi = (LSA_ALPHA as f64 * (*prev / noise) as f64
         + (1.0 - LSA_ALPHA as f64) * (gam - 1.0).max(0.0))
@@ -462,7 +490,7 @@ fn lsa_gain(y2: f32, noise: f32, prev: &mut f32) -> f32 {
     let v = xi * gam / (1.0 + xi);
     let g = (xi / (1.0 + xi) * (0.5 * e1(v)).exp()).clamp(LSA_FLOOR as f64, 1.0) as f32;
     *prev = g * g * y2;
-    g
+    (g, xi as f32)
 }
 
 /// Exponential integral E₁(x), x > 0: the series below 1, Abramowitz–Stegun
