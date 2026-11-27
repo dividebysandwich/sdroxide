@@ -2221,6 +2221,8 @@ topbar-sam-dsb = DSB
 topbar-sam-dsb-hint = Beide Seitenbänder gleich gewichtet; klassisches SAM ohne Verzögerung
 topbar-sam-mrc-chip = MRC
 topbar-sam-mrc-hint = USB und LSB je Frequenz nach Güte kombiniert (Maximal-Ratio), PLL folgt Trägerpegel
+topbar-sam-mrcnr-chip = MRC+NR
+topbar-sam-mrcnr-hint = MRC plus Rauschfilter; Rauschen je Seitenband gemessen statt aus Pausen geschätzt, daher auch für Musik
     Meist beste Wahl gegen selektives Fading; ~27 ms Verzögerung
 topbar-sam-usb = USB
 topbar-sam-usb-hint = Nur oberes Seitenband, synchron demoduliert; gegen Störer unterhalb des Trägers

@@ -47,8 +47,44 @@
 //! answer to an interferer on one side, which the combination cannot tell
 //! from signal (it assumes equal noise in both sidebands).
 //!
+//! # Unequal noise, and the noise filter (MRC+NR)
+//!
+//! The principal eigenvector is the maximal-ratio combination only while both
+//! sidebands carry the same noise. On the band they rarely do: a station or a
+//! data signal next door sits on one side. Where that side's noise outweighs
+//! the programme, the principal axis points at the *noisier* sideband. So the
+//! noise is estimated per sideband: the cross-spectrum `Sab` carries signal
+//! only (the two noises are independent), and while the channel changes slower
+//! than two seconds each bin follows a straight line over time,
+//! `Saa = √r·|Sab| + N₁`, `Sbb = |Sab|/√r + N₂`. The programme supplies the
+//! spread along the line, the intercept is the noise. A difference between
+//! `N₁` and `N₂` that is small against the estimate's own scatter (σ 2 dB) is
+//! shrunk to "equal" — there the old weights are optimal and stay. The weights
+//! are then `w ∝ (h₁/N₁, h₂/N₂)`, with `|h|²` the signal power per side and
+//! the relative phase from `Sab`; a small prior of equal signal (5 % of the
+//! noise) makes a noise-only bin take the quieter side.
+//!
+//! With NR on, the combined bin goes through an Ephraim–Malah log-spectral
+//! amplitude gain (decision-directed a-priori SNR, α 0.98, floor −15 dB) whose
+//! noise is *measured*, not guessed from pauses: per side, `N₁ = Saa − √r·|Sab|`
+//! and `N₂ = Sbb − |Sab|/√r` over 0.1 s, with `√r` from the slow line, so a
+//! flickering interferer is followed at once. That is why it suits music,
+//! which has no pauses for the usual noise trackers.
+//!
 //! The frame is 1024 samples at 48 kHz (47 Hz bins, 21 ms), hop a quarter of
 //! it, square-root Hann in and out; the delay is one frame plus one hop.
+//
+// Why: HDZ 2026-11-27: "kannst du den demodulator (SAM oder AM) experimentell
+//      … mit bayesian stats oder guter mathe verbessern … (rauschen, schrott)",
+//      "vor allem auch für musik", then "rauschen bekämpfen, mach a, repariere
+//      mrc". Bench `tools/am-qref-nachfilter-prototyp.py` (music through AM,
+//      real band noise from the 49 m IQ with a one-sided interferer 16 dB over
+//      the floor, flat and two-path fading, signal and noise parts tracked
+//      separately): repaired MRC 14.3 → 20.2 dB (flat, CNR 30), 8.2 → 12.6 dB
+//      (CNR 24); 0.2–1.4 dB below the old MRC in pure white noise. MRC+NR
+//      against NR2 Medium on the same output: 23.5 vs 18.4 dB and music
+//      fidelity 23.6 vs 5.9 dB (flat, CNR 30), 15.0 vs 11.6 / 8.6 vs 6.0 dB
+//      (fading, CNR 24).
 //
 // Why: HDZ 2026-11-16, 49 m AM in deep fading: "kannst du da was an der
 //      Demodulation tun?"; after the A/B on 90 s of his own IQ (5.860 MHz,
@@ -76,6 +112,27 @@ const COV_TAU_S: f64 = 0.2;
 /// Bins either side averaged into the covariance: the comb's notches are
 /// hundreds of hertz wide, a bin is 47.
 const COV_BINS: usize = 2;
+/// The line through (|Sab|, Saa) is fitted over this long: the channel's
+/// sideband ratio must hold still that long, the noise longer.
+const NOISE_TAU_S: f64 = 2.0;
+/// Squared coefficient of variation of |Sab| a line fit needs (CV ≈ 0.32).
+const FIT_MIN_CV2: f64 = 0.1;
+/// The fast noise estimate behind NR follows an interferer this quickly.
+const FAST_TAU_S: f64 = 0.1;
+/// A sideband noise difference this small against the estimate's scatter
+/// counts as none (Bayes shrinkage of the log ratio).
+const SHRINK_SIGMA_DB: f64 = 2.0;
+/// Bins either side over which the log noise ratio is smoothed first.
+const SHRINK_BINS: usize = 4;
+/// Prior of equal signal in both sidebands, as a share of the noise.
+const PRIOR_SIGNAL: f32 = 0.05;
+/// The fast noise estimate never drops below this share of the slow one
+/// (|Sab| over 0.1 s is biased upward by noise, so `Saa − √r·|Sab|` low).
+const FAST_FLOOR: f32 = 0.3;
+/// Decision-directed smoothing and gain floor of the NR (−15 dB).
+const LSA_ALPHA: f32 = 0.98;
+const LSA_FLOOR: f32 = 0.177_827_94;
+
 /// Below this the output is cut: the carrier's own slow fading lives here.
 const LOW_CUT_HZ: f64 = 70.0;
 /// The carrier is taken out before the frames are cut, as plain SAM's DC
@@ -88,6 +145,8 @@ const DC_CORNER_HZ: f64 = 20.0;
 pub enum Pick {
     /// Maximal-ratio combination of both sidebands.
     Mrc,
+    /// The same, then the noise filter on the combined spectrum.
+    MrcNr,
     /// The upper sideband alone.
     Upper,
     /// The lower sideband alone.
@@ -111,6 +170,22 @@ pub struct SidebandMrc {
     saa: Vec<f32>,
     sbb: Vec<f32>,
     sab: Vec<Complex32>,
+    saa_f: Vec<f32>,
+    sbb_f: Vec<f32>,
+    sab_f: Vec<Complex32>,
+    alpha_f: f32,
+    /// Running means for the line fit per bin: x = |Sab|, y₁ = Saa, y₂ = Sbb.
+    reg: Vec<[f64; 6]>,
+    alpha_reg: f64,
+    frames: u64,
+    /// Per bin, this frame: ln(N₁/N₂), √(N₁N₂), √r, and the bin-averaged
+    /// covariances (slow and fast).
+    lnq: Vec<f64>,
+    gmean: Vec<f64>,
+    sr: Vec<f64>,
+    avg: Vec<(f32, f32, Complex32, f32, f32, Complex32)>,
+    /// The NR's |G·Y|² from the frame before, per bin.
+    lsa_prev: Vec<f32>,
     alpha: f32,
     tau_s: f32,
     rate: f64,
@@ -153,6 +228,21 @@ impl SidebandMrc {
             saa: vec![0.0; half],
             sbb: vec![0.0; half],
             sab: vec![Complex32::new(0.0, 0.0); half],
+            saa_f: vec![0.0; half],
+            sbb_f: vec![0.0; half],
+            sab_f: vec![Complex32::new(0.0, 0.0); half],
+            alpha_f: (1.0 - (-(hop as f64) / (rate * FAST_TAU_S)).exp()) as f32,
+            reg: vec![[0.0; 6]; half],
+            alpha_reg: 1.0 - (-(hop as f64) / (rate * NOISE_TAU_S)).exp(),
+            frames: 0,
+            lnq: vec![0.0; half],
+            gmean: vec![0.0; half],
+            sr: vec![1.0; half],
+            avg: vec![
+                (0.0, 0.0, Complex32::new(0.0, 0.0), 0.0, 0.0, Complex32::new(0.0, 0.0));
+                half
+            ],
+            lsa_prev: vec![0.0; half],
             alpha: (1.0 - (-(hop as f64) / (rate * COV_TAU_S)).exp()) as f32,
             tau_s: COV_TAU_S as f32,
             rate,
@@ -204,14 +294,81 @@ impl SidebandMrc {
         self.fwd.process_with_scratch(&mut self.frame, &mut self.scratch);
 
         let half = n / 2;
-        let al = self.alpha;
+        let (al, af) = (self.alpha, self.alpha_f);
         for k in 1..half {
             let a = self.frame[k];
             let b = self.frame[n - k].conj();
-            self.saa[k] += al * (a.norm_sqr() - self.saa[k]);
-            self.sbb[k] += al * (b.norm_sqr() - self.sbb[k]);
-            let ab = self.sab[k];
-            self.sab[k] = ab + (a * b.conj() - ab) * al;
+            let (pa, pb, ab) = (a.norm_sqr(), b.norm_sqr(), a * b.conj());
+            self.saa[k] += al * (pa - self.saa[k]);
+            self.sbb[k] += al * (pb - self.sbb[k]);
+            self.sab[k] = self.sab[k] + (ab - self.sab[k]) * al;
+            self.saa_f[k] += af * (pa - self.saa_f[k]);
+            self.sbb_f[k] += af * (pb - self.sbb_f[k]);
+            self.sab_f[k] = self.sab_f[k] + (ab - self.sab_f[k]) * af;
+        }
+
+        // Pass 1, every bin: the ±COV_BINS averages, the line fit and the
+        // per-side noise. Runs in every pick, so a switch starts settled.
+        // The line fit starts once the covariance has settled (three of its
+        // time constants): its ramp from zero would draw a false line. Until
+        // the fit has seen NOISE_TAU_S of programme, both sides get the old
+        // equal-noise answer.
+        // Pitfall: fitted at once, the first second steered MRC into the
+        // notched sideband (bench test a_notched_sideband…, −9 dB).
+        let secs = |f: u64| f as f64 * self.hop as f64 / self.rate;
+        self.frames += 1;
+        let start = (3.0 * self.tau_s as f64 * self.rate / self.hop as f64).ceil() as u64;
+        let fitting = self.frames > start;
+        let fitted = fitting && secs(self.frames - start) > NOISE_TAU_S;
+        let ar = if fitting { self.alpha_reg.max(1.0 / (self.frames - start) as f64) } else { 0.0 };
+        for k in 1..half {
+            let lo = k.saturating_sub(COV_BINS).max(1);
+            let hi = (k + COV_BINS).min(half - 1);
+            let m = (hi - lo + 1) as f32;
+            let (mut aa, mut bb, mut ab) = (0.0f32, 0.0f32, Complex32::new(0.0, 0.0));
+            let (mut fa, mut fb, mut fab) = (0.0f32, 0.0f32, Complex32::new(0.0, 0.0));
+            for j in lo..=hi {
+                aa += self.saa[j];
+                bb += self.sbb[j];
+                ab += self.sab[j];
+                fa += self.saa_f[j];
+                fb += self.sbb_f[j];
+                fab += self.sab_f[j];
+            }
+            self.avg[k] = (aa / m, bb / m, ab / m, fa / m, fb / m, fab / m);
+            let (aa, bb, ab) =
+                (aa as f64 / m as f64, bb as f64 / m as f64, ab.norm() as f64 / m as f64);
+            let r = &mut self.reg[k];
+            for (i, v) in [ab, ab * ab, aa, ab * aa, bb, ab * bb].into_iter().enumerate() {
+                r[i] += ar * (v - r[i]);
+            }
+            let (ex, exx) = (r[0], r[1]);
+            let vx = (exx - ex * ex).max(0.0);
+            // A fit needs the programme's spread, not the noise's: below a
+            // coefficient of variation of about 0.3 the slope is noise.
+            let ok = fitted && vx > FIT_MIN_CV2 * ex * ex && vx > 0.0;
+            // Without spread along the line (a steady tone, silence) there is
+            // no fit; then both sides get the old answer, the smaller
+            // eigenvalue, which assumes equal noise and is safe in a fade.
+            // Pitfall: "Saa − |Sab|" as fallback counts a faded side's
+            // partner as noise and steers into the notch.
+            let fit = |ey: f64, exy: f64| -> (f64, f64) {
+                let slope = ((exy - ex * ey) / vx).max(1e-3);
+                ((ey - slope * ex).clamp(1e-3 * ey + 1e-30, ey.max(1e-30)), slope)
+            };
+            let (n1, s1, n2, s2) = if ok {
+                let (n1, s1) = fit(r[2], r[3]);
+                let (n2, s2) = fit(r[4], r[5]);
+                (n1, s1, n2, s2)
+            } else {
+                let (ya, yb) = (r[2], r[4]);
+                let disc = ((ya - yb) * (ya - yb) + 4.0 * ex * ex).sqrt();
+                let lmin = (0.5 * (ya + yb - disc)).max(1e-3 * (ya + yb) + 1e-30);
+                (lmin, 1.0, lmin, 1.0)
+            };
+            self.lnq[k] = (n1 / n2).ln();
+            self.gmean[k] = (n1 * n2).sqrt();
+            self.sr[k] = (s1 / s2).clamp(1e-2, 1e2).sqrt();
         }
 
         let inv_sqrt2 = std::f32::consts::FRAC_1_SQRT_2;
@@ -219,34 +376,33 @@ impl SidebandMrc {
         // One sideband alone: `a` (or `b`) is half the amplitude of plain
         // SAM's `a + b` on a flat channel, and so is the combination below
         // after its 1/√2, so all three come out at plain SAM's level.
-        if self.pick != Pick::Mrc {
+        let combine = matches!(self.pick, Pick::Mrc | Pick::MrcNr);
+        if !combine {
             let upper = self.pick == Pick::Upper;
             for k in self.lo_bin.max(1)..half {
                 self.spec[k] = if upper { self.frame[k] } else { self.frame[n - k].conj() };
             }
         }
+        let s2 = (SHRINK_SIGMA_DB * std::f64::consts::LN_10 / 10.0).powi(2);
         for k in self.lo_bin.max(1)..half {
-            if self.pick != Pick::Mrc {
+            if !combine {
                 break;
             }
-            let lo = k.saturating_sub(COV_BINS).max(1);
-            let hi = (k + COV_BINS).min(half - 1);
-            let m = (hi - lo + 1) as f32;
-            let (mut aa, mut bb, mut ab) = (0.0f32, 0.0f32, Complex32::new(0.0, 0.0));
-            for j in lo..=hi {
-                aa += self.saa[j];
-                bb += self.sbb[j];
-                ab += self.sab[j];
-            }
-            aa /= m;
-            bb /= m;
-            ab /= m;
-            let disc = ((aa - bb) * (aa - bb) + 4.0 * ab.norm_sqr()).sqrt();
-            let l1 = 0.5 * (aa + bb + disc);
-            // Principal eigenvector (l1 − bb, ab*); falls back to plain SAM's
-            // equal weights where the covariance has nothing to say.
-            let mut w1 = Complex32::new(l1 - bb, 0.0);
-            let mut w2 = ab.conj();
+            // Pass 2: shrink the noise ratio towards "equal", then weight.
+            let lo = k.saturating_sub(SHRINK_BINS).max(1);
+            let hi = (k + SHRINK_BINS).min(half - 1);
+            let l = self.lnq[lo..=hi].iter().sum::<f64>() / (hi - lo + 1) as f64;
+            let ls = l * l * l / (l * l + s2);
+            let g = self.gmean[k];
+            let (n1, n2) = ((g * (ls / 2.0).exp()) as f32, (g * (-ls / 2.0).exp()) as f32);
+            let (aa, bb, ab, fa, fb, fab) = self.avg[k];
+            let d = PRIOR_SIGNAL * n1.min(n2);
+            let pu = (aa - n1).max(0.0) + d;
+            let pl = (bb - n2).max(0.0) + d;
+            let abn = ab.norm();
+            let ph = if abn > 1e-30 { ab / abn } else { Complex32::new(1.0, 0.0) };
+            let mut w1 = ph * (pu.sqrt() / n1.max(1e-30));
+            let mut w2 = Complex32::new(pl.sqrt() / n2.max(1e-30), 0.0);
             let nrm = (w1.norm_sqr() + w2.norm_sqr()).sqrt();
             if nrm > 1e-20 && nrm.is_finite() {
                 w1 /= nrm;
@@ -264,7 +420,20 @@ impl SidebandMrc {
             }
             let a = self.frame[k];
             let b = self.frame[n - k].conj();
-            self.spec[k] = (w1.conj() * a + w2.conj() * b) * inv_sqrt2;
+            let mut y = (w1.conj() * a + w2.conj() * b) * inv_sqrt2;
+            if self.pick == Pick::MrcNr {
+                let sr = self.sr[k] as f32;
+                let fx = fab.norm();
+                let n1f = (fa - sr * fx).max(FAST_FLOOR * n1);
+                let n2f = (fb - fx / sr).max(FAST_FLOOR * n2);
+                // The 1/√2 above scales the noise power by one half too.
+                let nz = (0.5 * (w1.norm_sqr() * n1f + w2.norm_sqr() * n2f)).max(1e-30);
+                let gain = lsa_gain(y.norm_sqr(), nz, &mut self.lsa_prev[k]);
+                y *= gain;
+            } else {
+                self.lsa_prev[k] = y.norm_sqr();
+            }
+            self.spec[k] = y;
         }
 
         // A real signal whose positive half is the combined spectrum.
@@ -280,6 +449,35 @@ impl SidebandMrc {
         }
         self.fifo.extend(self.ola.drain(..self.hop));
         self.ola.extend(std::iter::repeat_n(0.0, self.hop));
+    }
+}
+
+/// Ephraim–Malah log-spectral amplitude gain for one bin, decision-directed:
+/// `prev` holds |G·Y|² of the frame before and is updated.
+fn lsa_gain(y2: f32, noise: f32, prev: &mut f32) -> f32 {
+    let gam = (y2 / noise) as f64;
+    let xi = (LSA_ALPHA as f64 * (*prev / noise) as f64
+        + (1.0 - LSA_ALPHA as f64) * (gam - 1.0).max(0.0))
+    .max(1e-3);
+    let v = xi * gam / (1.0 + xi);
+    let g = (xi / (1.0 + xi) * (0.5 * e1(v)).exp()).clamp(LSA_FLOOR as f64, 1.0) as f32;
+    *prev = g * g * y2;
+    g
+}
+
+/// Exponential integral E₁(x), x > 0: the series below 1, Abramowitz–Stegun
+/// 5.1.56 above (error < 5·10⁻⁵ relative).
+fn e1(x: f64) -> f64 {
+    let x = x.max(1e-12);
+    if x < 1.0 {
+        let (mut s, mut term) = (0.0, 1.0);
+        for k in 1..30 {
+            term *= -x / k as f64;
+            s += term / k as f64;
+        }
+        -0.577_215_664_9 - x.ln() - s
+    } else {
+        (-x).exp() / x * (x * x + 2.334_733 * x + 0.250_621) / (x * x + 3.330_657 * x + 1.681_534)
     }
 }
 
@@ -328,10 +526,16 @@ mod tests {
     }
 
     fn run_pick(x: &[Complex32], pick: Pick) -> Vec<f32> {
+        run_from(x, pick, 1.0) // let the covariance settle
+    }
+
+    /// The output from `skip_s` on; the per-side noise needs ~3 s (covariance
+    /// settled, then two seconds of line fit).
+    fn run_from(x: &[Complex32], pick: Pick, skip_s: f64) -> Vec<f32> {
         let mut m = SidebandMrc::new(RATE, pick);
         let mut out = Vec::new();
         m.process(x, &mut out);
-        out[RATE as usize..].to_vec() // let the covariance settle
+        out[(skip_s * RATE) as usize..].to_vec()
     }
 
     #[test]
@@ -396,6 +600,67 @@ mod tests {
             let before = out.len();
             m.process(&vec![Complex32::new(1.0, 0.0); len], &mut out);
             assert_eq!(out.len() - before, len);
+        }
+    }
+
+    /// AM tone at `f`, white noise `noise` in both sidebands, and extra noise
+    /// `extra` in the upper sideband only (positive frequencies 200..4000 Hz).
+    fn dsb_one_sided(f: f64, noise: f32, extra: f32, len: usize, seed: u64) -> Vec<Complex32> {
+        let mut x = dsb(f, 1.0, 1.0, noise, len, seed);
+        let mut s = seed ^ 0x9e37_79b9;
+        let mut rnd = || {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            (s as f64 / u64::MAX as f64 - 0.5) as f32 * 3.464
+        };
+        let mut planner = FftPlanner::<f32>::new();
+        let mut e: Vec<Complex32> = (0..len).map(|_| Complex32::new(rnd(), rnd())).collect();
+        planner.plan_fft_forward(len).process(&mut e);
+        for (i, z) in e.iter_mut().enumerate() {
+            let fr = i as f64 * RATE / len as f64;
+            if !(200.0..4000.0).contains(&fr) {
+                *z = Complex32::new(0.0, 0.0);
+            }
+        }
+        planner.plan_fft_inverse(len).process(&mut e);
+        let sc = extra / (len as f32).sqrt() * (RATE as f32 / 3800.0).sqrt();
+        x.iter_mut().zip(e).for_each(|(v, z)| *v += z * sc);
+        x
+    }
+
+    #[test]
+    fn noise_on_one_side_is_weighted_out() {
+        // The upper sideband carries 20 dB more noise in 200..4000 Hz: plain
+        // SAM takes half of it, the repaired MRC leans on the lower side.
+        let len = 8 * RATE as usize;
+        let x = dsb_one_sided(1000.0, 0.01, 0.1, len, 3);
+        let y = run_from(&x, Pick::Mrc, 4.0);
+        let (t_mrc, n_mrc) = tone_and_rest(&y, 1000.0);
+        let sam: Vec<f32> = x[4 * RATE as usize..].iter().map(|z| z.re - 1.0).collect();
+        let (t_sam, n_sam) = tone_and_rest(&sam, 1000.0);
+        let gain_db = 10.0 * ((t_mrc / n_mrc) / (t_sam / n_sam)).log10();
+        assert!(gain_db > 6.0, "MRC over SAM with one-sided noise {gain_db:.2} dB");
+    }
+
+    #[test]
+    fn nr_lowers_the_noise_and_keeps_the_tone() {
+        let len = 8 * RATE as usize;
+        let x = dsb(700.0, 0.3, 0.3, 0.02, len, 11);
+        let (t0, n0) = tone_and_rest(&run_from(&x, Pick::Mrc, 4.0), 700.0);
+        let (t1, n1) = tone_and_rest(&run_from(&x, Pick::MrcNr, 4.0), 700.0);
+        let tone_db = 10.0 * (t1 / t0).log10();
+        let noise_db = 10.0 * (n0 / n1).log10();
+        assert!(tone_db.abs() < 1.5, "tone changed by {tone_db:.2} dB");
+        assert!(noise_db > 6.0, "noise lowered by only {noise_db:.2} dB");
+    }
+
+    #[test]
+    fn e1_matches_known_values() {
+        for (x, want) in
+            [(0.1, 1.822_923_9), (0.5, 0.559_773_6), (1.0, 0.219_383_9), (2.0, 0.048_900_5)]
+        {
+            assert!((e1(x) - want).abs() < 2e-4 * want.max(0.1), "E1({x}) = {}", e1(x));
         }
     }
 }

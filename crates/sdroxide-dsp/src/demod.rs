@@ -739,6 +739,7 @@ impl Demodulator for SamDemod {
         let pick = match sideband {
             S::Both => None,
             S::Mrc => Some(Pick::Mrc),
+            S::MrcNr => Some(Pick::MrcNr),
             S::Upper => Some(Pick::Upper),
             S::Lower => Some(Pick::Lower),
         };

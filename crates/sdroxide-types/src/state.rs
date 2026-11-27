@@ -215,6 +215,9 @@ pub enum SamSideband {
     /// Both, combined per frequency by how well each came through.
     #[default]
     Mrc,
+    /// MRC, then a noise filter whose noise is measured per sideband.
+    // Why: HDZ 2026-11-27: "rauschen bekämpfen, mach a, repariere mrc".
+    MrcNr,
     /// The upper sideband alone.
     Upper,
     /// The lower sideband alone.
@@ -223,8 +226,13 @@ pub enum SamSideband {
 
 impl SamSideband {
     /// Display order of the picker.
-    pub const ALL: [SamSideband; 4] =
-        [SamSideband::Both, SamSideband::Mrc, SamSideband::Upper, SamSideband::Lower];
+    pub const ALL: [SamSideband; 5] = [
+        SamSideband::Both,
+        SamSideband::Mrc,
+        SamSideband::MrcNr,
+        SamSideband::Upper,
+        SamSideband::Lower,
+    ];
 }
 
 /// FM-Decrackle sensitivity: the bench optimum, and the range the NR menu
