@@ -176,10 +176,8 @@ pub struct RxState {
     /// steadier. Ignored by DSB, USB and LSB.
     #[serde(default = "sam_mrc_default_tau")]
     pub sam_mrc_tau_s: f32,
-    /// MRC+MEM's strength, 0–3: 0 lets the memory rest (MRC+NR, delayed),
-    /// 1 is the tuned setting, above it holds longer, averages more look-
-    /// alikes and adds the remembered sound beside the fades. Not kept per
-    /// mode: a knob for getting to know the effect.
+    /// MRC+MEM's strength, 0–1: 0 lets the memory rest (MRC+NR, delayed),
+    /// 1 is full. Not kept per mode: a knob for getting to know the effect.
     // Why: HDZ 2026-11-27: "ich würde gerne einen regler für noch mehr bumm
     //      haben, um den effekt kennenzulernen".
     #[serde(default = "sam_mem_default_boost")]
@@ -200,7 +198,7 @@ fn sam_mrc_default_tau() -> f32 {
 
 /// MRC+MEM's strength to start with, and its range.
 pub const SAM_MEM_DEFAULT_BOOST: f32 = 1.0;
-pub const SAM_MEM_BOOST_RANGE: (f32, f32) = (0.0, 3.0);
+pub const SAM_MEM_BOOST_RANGE: (f32, f32) = (0.0, 1.0);
 
 fn sam_mem_default_boost() -> f32 {
     SAM_MEM_DEFAULT_BOOST

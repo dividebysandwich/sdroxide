@@ -280,9 +280,9 @@ impl SidebandMrc {
 
     /// Switch between combining and one sideband; the covariance keeps
     /// running in every case, so a switch back to MRC starts settled.
-    /// MRC+MEM's strength, 0–3 (1 = the tuned setting).
+    /// MRC+MEM's strength, 0–1 (1 = full).
     pub fn set_mem_boost(&mut self, boost: f32) {
-        self.mem_boost = if boost.is_finite() { boost.clamp(0.0, 3.0) } else { 1.0 };
+        self.mem_boost = if boost.is_finite() { boost.clamp(0.0, 1.0) } else { 1.0 };
     }
 
     pub fn set_pick(&mut self, pick: Pick) {

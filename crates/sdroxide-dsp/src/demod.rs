@@ -74,7 +74,7 @@ pub trait Demodulator: Send {
     /// must be cheap when nothing changes.
     fn set_sam_sideband(&mut self, _sideband: sdroxide_types::SamSideband, _tau_s: f32) {}
 
-    /// MRC+MEM's strength (0–3); only SAM acts on it, called every block.
+    /// MRC+MEM's strength (0–1); only SAM acts on it, called every block.
     fn set_sam_mem_boost(&mut self, _boost: f32) {}
 
     /// How much of the difference channel is currently mixed in (0 = mono,
