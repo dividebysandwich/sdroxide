@@ -39,9 +39,19 @@
 //!    fade, no change: the output is MRC+NR's. A fade longer than 0.4 s is
 //!    filled for another 0.4 s at falling strength, then let through — the
 //!    memory should bridge, not loop.
-//! 5. **Phase.** Where the observation is reliable its phase is kept; inside a
-//!    fill each bin runs on with its last reliable phase advance (phase
-//!    vocoder), so a held partial goes on at its own frequency.
+//! 5. **Continuation, not freeze.** When most of the band goes, the fill is
+//!    not the look-alikes' average (that stands still, "a synth with a bad
+//!    loop") but a continuation: the memory finds a moment at least 0.3 s
+//!    back that sounded like the last good frame before the gap, and plays
+//!    what came after it, frame by frame — the beat goes on, nothing loops.
+//! 6. **Phase.** The fill takes its phase *evolution* from its source frame
+//!    (each partial at its own frequency, not the bin centre), with identity
+//!    phase locking (Laroche & Dolson 1999): a spectral peak advances by its
+//!    instantaneous frequency, the bins around it keep their phase offsets
+//!    from the source, so a partial stays one partial. Observation and fill
+//!    are mixed as complex numbers by their weights — no switching between
+//!    observed and continued phase, which made half-filled bins flutter
+//!    ("metallisch", HDZ 2026-11-28).
 //
 // Why: HDZ 2026-11-27: "es müsste doch möglich sein, dass ein musikstück wie
 //      2-3 sek gut durchgehen, genug information hat um das fading
@@ -80,8 +90,16 @@ const PEN_PER_S: f32 = 0.3;
 const FADE_BINS: usize = 6;
 /// Full-strength fill this long, then falling over the same again.
 const HOLD_S: f64 = 0.4;
-/// Below this reliability the observed phase is not trusted inside a fill.
-const PHASE_RHO: f32 = 0.3;
+/// A frame with at least this mean band reliability counts as good; below it
+/// a gap begins and the fill becomes a continuation.
+const FRAME_RELIABLE: f32 = 0.5;
+/// The continuation's source lies at least this far before the last good
+/// frame (a beat or so: shorter would loop a sustained tone).
+const MIN_PERIOD_S: f64 = 0.3;
+/// A gap is continued from the last good frame only this long.
+const MAX_GAP_S: f64 = 1.0;
+/// Share of the continuation in the fill magnitude (rest: look-alike mean).
+const SEQ_SHARE: f32 = 0.7;
 
 struct Frame {
     y: Vec<Complex32>,
@@ -99,11 +117,15 @@ pub(crate) struct PatternMemory {
     ahead: usize,
     back: usize,
     band_of: Vec<Option<usize>>,
-    /// Per bin: bin-centre phase advance per hop, the last reliable advance,
-    /// the phase put out, and how many frames the bin has been filled.
+    /// Per bin: bin-centre phase advance per hop, the phase put out, and how
+    /// many frames the bin has been filled.
     omega: Vec<f32>,
-    dphi: Vec<f32>,
     phase: Vec<f32>,
+    /// The continuation: (source frame, last good frame) while in a gap.
+    anchor: Option<(usize, usize)>,
+    last_good: Option<usize>,
+    min_period: usize,
+    max_gap: usize,
     held: Vec<u32>,
     hold: f32,
     fps: f32,
@@ -115,6 +137,9 @@ pub(crate) struct PatternMemory {
     mu: Vec<f32>,
     pi: Vec<f32>,
     cand: Vec<(f32, usize)>,
+    fillmu: Vec<f32>,
+    peaks: Vec<usize>,
+    owner: Vec<usize>,
 }
 
 impl PatternMemory {
@@ -153,10 +178,11 @@ impl PatternMemory {
             omega: (0..half)
                 .map(|k| (std::f64::consts::TAU * k as f64 * hop as f64 / n as f64) as f32)
                 .collect(),
-            dphi: (0..half)
-                .map(|k| (std::f64::consts::TAU * k as f64 * hop as f64 / n as f64) as f32)
-                .collect(),
             phase: vec![0.0; half],
+            anchor: None,
+            last_good: None,
+            min_period: (MIN_PERIOD_S * fps).round() as usize,
+            max_gap: (MAX_GAP_S * fps).round() as usize,
             held: vec![0; half],
             hold: (HOLD_S * fps) as f32,
             fps: fps as f32,
@@ -165,6 +191,9 @@ impl PatternMemory {
             mu: vec![0.0; half],
             pi: vec![0.0; half],
             cand: Vec::with_capacity(cap),
+            fillmu: vec![0.0; half],
+            peaks: Vec::with_capacity(half / 2),
+            owner: (0..half).collect(),
         }
     }
 
@@ -291,8 +320,98 @@ impl PatternMemory {
             self.pi[k] = if wsum > 0.0 { self.pi[k] / wsum } else { 0.0 };
         }
 
-        // 3.–5. fade per bin from the smooth log ratio, fill, phase
-        let prev = &self.ring[(tau + cap - 1) % cap];
+        // 3. the fill's source: in a gap a continuation, else the best match
+        if target.relmean >= FRAME_RELIABLE {
+            self.anchor = None;
+            self.last_good = Some(tau);
+        } else if self.anchor.is_none()
+            && let Some(l) = self.last_good.filter(|&l| tau - l <= self.max_gap)
+            && l >= first + self.min_period
+        {
+            let lf = &self.ring[l % cap];
+            let mut best = (f32::INFINITY, None);
+            for j in first..=(l - self.min_period) {
+                let f = &self.ring[j % cap];
+                if f.relmean < FRAME_RELIABLE {
+                    continue;
+                }
+                let (mut num, mut den) = (0.0f32, 0.0f32);
+                for b in 0..BANDS {
+                    let w = lf.rel[b] * f.rel[b];
+                    let d = lf.feat[b] - f.feat[b];
+                    num += w * d * d;
+                    den += w;
+                }
+                if den > 0.0 && num / den < best.0 {
+                    best = (num / den, Some(j));
+                }
+            }
+            if let Some(j) = best.1 {
+                self.anchor = Some((j, l));
+            }
+        }
+        let seq = self.anchor.and_then(|(j, l)| {
+            let s = j + (tau - l);
+            (s > first && s < tau && self.ring[s % cap].relmean >= FRAME_RELIABLE).then_some(s)
+        });
+        let src = seq.or_else(|| (np > 0 && picked[0].1 > first).then_some(picked[0].1));
+
+        // 4. fill magnitude, its peaks and their regions (for phase locking)
+        for k in self.lo_bin..half {
+            self.fillmu[k] = match seq {
+                Some(s) => SEQ_SHARE * self.ring[s % cap].a[k] + (1.0 - SEQ_SHARE) * self.mu[k],
+                None => self.mu[k],
+            };
+        }
+        self.peaks.clear();
+        let fm = &self.fillmu;
+        let mx = fm[self.lo_bin..half].iter().cloned().fold(0.0f32, f32::max);
+        for k in (self.lo_bin + 2)..half.saturating_sub(2) {
+            let v = fm[k];
+            if v > 1e-3 * mx && v >= fm[k - 1] && v >= fm[k + 1] && v >= fm[k - 2] && v >= fm[k + 2]
+            {
+                self.peaks.push(k);
+            }
+        }
+        if self.peaks.is_empty() {
+            for k in 0..half {
+                self.owner[k] = k;
+            }
+        } else {
+            let (p0, pl) = (self.peaks[0], *self.peaks.last().unwrap());
+            for k in 0..=p0 {
+                self.owner[k] = p0;
+            }
+            for w in self.peaks.windows(2) {
+                let (p, q) = (w[0], w[1]);
+                let m = (p..=q).min_by(|&x, &y| fm[x].total_cmp(&fm[y])).unwrap_or(p);
+                for k in p..m {
+                    self.owner[k] = p;
+                }
+                for k in m..=q {
+                    self.owner[k] = q;
+                }
+            }
+            for k in pl..half {
+                self.owner[k] = pl;
+            }
+        }
+        // phase of the fill: from the source's evolution, locked to its peaks
+        let srcs = src.map(|s| (&self.ring[s % cap], &self.ring[(s + cap - 1) % cap]));
+        let arg = |z: Complex32| z.im.atan2(z.re);
+        let mut peak_psi = vec![0.0f32; 0];
+        if let Some((sf, sp)) = srcs {
+            peak_psi = self
+                .peaks
+                .iter()
+                .map(|&p| {
+                    let om = self.omega[p] + wrap(arg(sf.y[p]) - arg(sp.y[p]) - self.omega[p]);
+                    wrap(self.phase[p] + om)
+                })
+                .collect();
+        }
+
+        // 5. fade per bin from the smooth log ratio, then mix
         for k in self.lo_bin..half {
             let lo = k.saturating_sub(FADE_BINS).max(self.lo_bin);
             let hi = (k + FADE_BINS).min(half - 1);
@@ -308,7 +427,11 @@ impl PatternMemory {
             }
             let g = if den > 0.0 { (0.5 * num / den).exp() } else { 1.0 }; // amplitude
             let b = self.boost;
-            let mut phi = ((1.0 - g) * self.pi[k] * b).min(1.0);
+            let pik = match seq {
+                Some(s) => self.pi[k].max(self.ring[s % cap].rho[k]),
+                None => self.pi[k],
+            };
+            let mut phi = ((1.0 - g) * pik * b).min(1.0);
             if phi > 0.5 {
                 self.held[k] += 1;
             } else {
@@ -322,32 +445,32 @@ impl PatternMemory {
 
             let a = target.a[k];
             let rho = target.rho[k];
-            let mu = self.mu[k];
-            let eq = if g > 0.05 { (a / g).min(2.0 * mu.max(a)) } else { mu };
-            let fill = (rho * eq + (1.0 - rho) * mu).max(a);
+            let fmk = self.fillmu[k];
+            let eq = if g > 0.05 { (a / g).min(2.0 * fmk.max(a)) } else { fmk };
+            let fill = (rho * eq + (1.0 - rho) * fmk).max(a);
             let mut mag = (1.0 - phi) * a + phi * fill;
             // Above 1: the remembered sound laid beside, not only into, the
             // fades — sustain, the "Bumm".
-            let beside = ((b - 1.0) / 2.0).clamp(0.0, 1.0) * 0.6 * self.pi[k];
+            let beside = ((b - 1.0) / 2.0).clamp(0.0, 1.0) * 0.6 * pik;
             if beside > 0.0 {
-                mag = (1.0 - beside) * mag + beside * mag.max(mu);
+                mag = (1.0 - beside) * mag + beside * mag.max(fmk);
             }
 
-            // phase: observed where trusted, else run on
-            let obs = target.y[k];
-            let ph = if rho >= PHASE_RHO || phi < 0.3 {
-                let p = obs.im.atan2(obs.re);
-                if prev.rho[k] >= PHASE_RHO && rho >= PHASE_RHO {
-                    let q = prev.y[k].im.atan2(prev.y[k].re);
-                    let dev = wrap(p - q - self.omega[k]);
-                    self.dphi[k] = self.omega[k] + dev;
+            let psi = match srcs {
+                Some((sf, _)) if !self.peaks.is_empty() => {
+                    let o = self.owner[k];
+                    let i = self.peaks.binary_search(&o).unwrap_or(0);
+                    wrap(peak_psi[i] + arg(sf.y[k]) - arg(sf.y[o]))
                 }
-                p
-            } else {
-                wrap(self.phase[k] + self.dphi[k])
+                _ => wrap(self.phase[k] + self.omega[k]),
             };
-            self.phase[k] = ph;
-            out[k] = Complex32::new(mag * ph.cos(), mag * ph.sin());
+            // Mixed as complex numbers by weight: no flip between phases.
+            let zo = target.y[k] * (1.0 - phi);
+            let zf = Complex32::new(psi.cos(), psi.sin()) * (fill * phi);
+            let z = zo + zf;
+            let th = if z.norm() > 1e-12 * (mag + 1e-30) { arg(z) } else { psi };
+            self.phase[k] = th;
+            out[k] = Complex32::new(mag * th.cos(), mag * th.sin());
         }
     }
 }
