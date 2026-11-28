@@ -836,9 +836,26 @@ menu. Ordinary dragging and keyboard adjustment still work.
     frequency, each in proportion to how well it came through
     (maximal-ratio combining), so where one sideband is in a notch the other
     carries that frequency; on a channel without fading it sounds exactly
-    like DSB. Beside it, **0.2 s**, **0.5 s** and **1 s** set how long MRC
+    like DSB. MRC measures the noise of each sideband separately, so a
+    neighbour that splashes into one side is weighted out instead of
+    steering the combination; for the first three seconds after switching
+    it combines as if both sides were equally noisy, while that estimate
+    settles. Beside it, **0.2 s**, **0.5 s** and **1 s** set how long MRC
     averages each sideband's quality: 0.2 s (the start) follows fast fading,
-    longer is steadier. **USB** and **LSB** take one sideband
+    longer is steadier.
+    **MRC+NR** is MRC with a noise filter on the combined sidebands. Its
+    noise is measured from the two sidebands rather than guessed from pauses,
+    so it also works on music, which has none. It works before the audio and
+    can be combined with a low NR engine above.
+    **MRC+MEM** is MRC+NR with a pattern memory for music: where both
+    sidebands fade at once, the gap is filled from moments of the last few
+    seconds that sounded alike, or with what followed a similar moment a beat
+    or so earlier. A fill dies away like a reverberation and never holds more
+    energy than the sound before the gap. It delays the audio by another half
+    second. **Grad** (0–1, live only in MRC+MEM) sets how much is filled: 0
+    lets the memory rest, 1 is full. Speech has no repetitions to draw on and
+    is spared on its own; for speech a low Grad or MRC+NR is the better
+    choice. Grad is not remembered. **USB** and **LSB** take one sideband
     alone, at the same level, for a neighbour that sits on the other side
     of the carrier. In MRC, USB and LSB the carrier loop also steers in
     proportion to the carrier's level, so it stays on frequency while the
