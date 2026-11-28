@@ -41,7 +41,11 @@
 //!    more energy than the last good frame would still hold, decaying. How
 //!    much is filled follows the memory's confidence (how close the best match
 //!    is): music finds near-twins, speech does not and is spared on its own.
-//!    Bins as steady as a hum line or a carrier are not filled at all.
+//!    Hum gets no special treatment.
+//
+// Why no hum rule: HDZ 2026-11-28: "das brummen mach mal nicht selber weg,
+//      wenn ein sender brummt, ist er nicht wert gehört zu werden" — and the
+//      rule also spared held organ and synth tones.
 //! 5. **Continuation, not freeze.** When most of the band goes, the fill is
 //!    not the look-alikes' average (that stands still, "a synth with a bad
 //!    loop") but a continuation: the memory finds a moment at least 0.3 s
@@ -99,11 +103,6 @@ const DECAY_S: f64 = 0.15;
 /// log band difference. Music finds near-twins (d ≈ 0.05–0.2), speech does
 /// not (d ≈ 0.5–2), so speech is filled little on its own.
 const D_CONF: f32 = 0.4;
-/// A bin whose level stays this constant (squared coefficient of variation
-/// over STAT_TAU_S) is a hum line or a carrier: the memory leaves it alone,
-/// it would only make it ring (HDZ: "der hum resoniert … besonders").
-const STAT_TAU_S: f64 = 1.5;
-const STAT_CV2: f32 = 0.05;
 /// A frame with at least this mean band reliability counts as good; below it
 /// a gap begins and the fill becomes a continuation.
 const FRAME_RELIABLE: f32 = 0.5;
@@ -140,10 +139,6 @@ pub(crate) struct PatternMemory {
     anchor: Option<(usize, usize)>,
     /// The anchor match's mean squared log band difference.
     anchor_d: f32,
-    /// Running mean of |A| and |A|² per bin (stationarity).
-    m1: Vec<f32>,
-    m2: Vec<f32>,
-    alpha_stat: f32,
     decay: f32,
     mags: Vec<f32>,
     last_good: Option<usize>,
@@ -204,9 +199,6 @@ impl PatternMemory {
             phase: vec![0.0; half],
             anchor: None,
             anchor_d: f32::INFINITY,
-            m1: vec![0.0; half],
-            m2: vec![0.0; half],
-            alpha_stat: (1.0 - (-1.0 / (STAT_TAU_S * fps)).exp()) as f32,
             mags: vec![0.0; half],
             last_good: None,
             min_period: (MIN_PERIOD_S * fps).round() as usize,
@@ -273,11 +265,6 @@ impl PatternMemory {
             }
             f.relmean = f.rel.iter().sum::<f32>() / BANDS as f32;
             f.energy = f.a[self.lo_bin..].iter().map(|v| v * v).sum();
-            for k in self.lo_bin..half {
-                let v = f.a[k];
-                self.m1[k] += self.alpha_stat * (v - self.m1[k]);
-                self.m2[k] += self.alpha_stat * (v * v - self.m2[k]);
-            }
         }
         self.count += 1;
         out.iter_mut().for_each(|z| *z = Complex32::new(0.0, 0.0));
@@ -472,10 +459,7 @@ impl PatternMemory {
                 Some(s) => self.pi[k].max(self.ring[s % cap].rho[k]),
                 None => self.pi[k],
             };
-            let m1 = self.m1[k];
-            let stationary = m1 > 0.0 && self.m2[k] / (m1 * m1) - 1.0 < STAT_CV2;
-            let free = if stationary { 0.0 } else { 1.0 };
-            let mut phi = ((1.0 - g) * pik * b * conf).min(1.0) * free;
+            let mut phi = ((1.0 - g) * pik * b * conf).min(1.0);
             if phi > 0.3 {
                 self.held[k] += 1;
             } else {
