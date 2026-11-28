@@ -2627,11 +2627,31 @@ impl ZoomLane {
         let offset_hz = center_hz - dev_center_hz;
         ddc.set_offset_hz(offset_hz);
         let rate_hz = ddc.out_rate();
-        // How much signal one transform looks at — set by what is on screen and
-        // not by how many columns are drawing it, which is the whole of issue
-        // #302. The rest of `fft` is zero padding, so the trace still has a
-        // point per column.
         let window = analysis_window(fft, rate_hz, view_span_hz);
+        let analyzer = Self::build_lane_analyzer(fft, window, rate_hz, avg_tc, rows_per_sec);
+        ZoomLane {
+            ddc,
+            analyzer,
+            center_hz,
+            rate_hz,
+            in_rate_hz,
+            decim,
+            offset_hz,
+            buf: Vec::new(),
+        }
+    }
+
+    /// The lane's analyser. How much signal one transform looks at (`window`)
+    /// is set by what is on screen and not by how many columns are drawing it,
+    /// which is the whole of issue #302. The rest of `fft` is zero padding, so
+    /// the trace still has a point per column.
+    fn build_lane_analyzer(
+        fft: usize,
+        window: usize,
+        rate_hz: f64,
+        avg_tc: f32,
+        rows_per_sec: f64,
+    ) -> SpectrumAnalyzer {
         // The same rule the device-wide lane uses, and asked about the window
         // rather than the transform: the hop is a step through the *signal*.
         // At the rates a zoom lane runs at it returns the eighth-hop this used
@@ -2643,16 +2663,27 @@ impl ZoomLane {
         // LO leakage, so the usual spike suppression would punch a hole through
         // whatever they had centred.
         analyzer.set_dc_suppress(false);
-        ZoomLane {
-            ddc,
-            analyzer,
-            center_hz,
-            rate_hz,
-            in_rate_hz,
-            decim,
-            offset_hz,
-            buf: Vec::new(),
+        analyzer
+    }
+
+    /// Give the lane the analysis window `view_span_hz` calls for.
+    ///
+    /// One decimation step covers about a factor of two of zoom, and the window
+    /// that suits one end of it is not the one that suits the other. Left as it
+    /// was built, the resolution on screen depended on the side the operator had
+    /// come from: coarse zooming in, twice as fine zooming back out.
+    ///
+    /// The filters stay. Only the analyser is replaced, and only when the window
+    /// really changes — a pan keeps the span and so keeps the lane.
+    fn rewindow(&mut self, view_span_hz: f64, avg_tc: f32, rows_per_sec: f64) {
+        let fft = self.analyzer.fft_size();
+        let window = analysis_window(fft, self.rate_hz, view_span_hz);
+        if window == self.analyzer.window_len() {
+            return;
         }
+        let mut next = Self::build_lane_analyzer(fft, window, self.rate_hz, avg_tc, rows_per_sec);
+        next.seed_from(&self.analyzer, (0.0, 1.0));
+        self.analyzer = next;
     }
 
     /// Whether this lane is the one `want` asks for, on a front end streaming
@@ -6397,8 +6428,15 @@ impl Engine {
             }
             Some(want) => match self.zoom.as_mut() {
                 // The same lane: the window, the front end, or both may have
-                // moved under it, and re-pointing is all either needs.
-                Some(z) if z.serves(want, in_rate) => z.aim(want.0, dev_center),
+                // moved under it, and re-pointing is all that takes. A zoom
+                // inside the lane's step may also call for another analysis
+                // window.
+                Some(z) if z.serves(want, in_rate) => {
+                    z.aim(want.0, dev_center);
+                    if let Some((lo, hi)) = self.cfg.viewport {
+                        z.rewindow(hi - lo, self.cfg.avg_tc, f64::from(self.cfg.rows()));
+                    }
+                }
                 _ => {
                     let fft = zoom_lane_fft(self.cfg.bins());
                     // The window the client is actually looking at, which is
@@ -22298,6 +22336,33 @@ mod tap_level_tests {
         // An empty block asks nothing and changes nothing.
         let (mut level, mut gain) = (f32::NAN, 3.0f32);
         assert_eq!(tap_gain_for(&mut level, &mut gain, &[], 48_000.0), 3.0);
+    }
+}
+
+#[cfg(test)]
+mod zoom_lane_window_tests {
+    use super::{ZoomLane, zoom_lane_fft};
+
+    /// The window a view gets must not depend on the zoom steps that led there.
+    #[test]
+    fn the_window_is_the_same_from_either_side() {
+        let (full, decim, fft) = (192_000.0, 8u32, zoom_lane_fft(2560));
+        let lane = |view| ZoomLane::new(full, decim, 0.0, 0.0, 0.1, fft, view, 28.0);
+        // The two ends of the step this decimation covers, and between them.
+        let spans = [17_000.0, 14_000.0, 11_500.0, 9_000.0];
+        let fresh: Vec<usize> = spans.iter().map(|&v| lane(v).analyzer.window_len()).collect();
+        assert!(fresh.first() < fresh.last(), "the step needs two windows: {fresh:?}");
+
+        let mut zooming_in = lane(spans[0]);
+        for (&view, &want) in spans.iter().zip(&fresh) {
+            zooming_in.rewindow(view, 0.1, 28.0);
+            assert_eq!(zooming_in.analyzer.window_len(), want, "zooming in to {view}");
+        }
+        let mut zooming_out = lane(spans[3]);
+        for (&view, &want) in spans.iter().zip(&fresh).rev() {
+            zooming_out.rewindow(view, 0.1, 28.0);
+            assert_eq!(zooming_out.analyzer.window_len(), want, "zooming out to {view}");
+        }
     }
 }
 
