@@ -2225,7 +2225,7 @@ topbar-sam-mrcnr-chip = MRC+NR
 topbar-sam-mrcnr-hint = MRC plus Rauschfilter; Rauschen je Seitenband gemessen statt aus Pausen geschätzt, daher auch für Musik
 topbar-sam-mrcmem-chip = MRC+MEM
 topbar-sam-mrcmem-hint = MRC+NR plus Musterspeicher; Fading-Kerben aus ähnlichen Momenten der letzten 3 s gefüllt, 0,5 s Verzögerung
-topbar-sam-mem-boost = Bumm
+topbar-sam-mem-boost = Grad
 topbar-sam-mem-boost-hint = Stärke Musterspeicher: 0 ruht, 1 voll; Nachhall klingt ab, Sprache wird selbsttätig geschont
     Meist beste Wahl gegen selektives Fading; ~27 ms Verzögerung
 topbar-sam-usb = USB

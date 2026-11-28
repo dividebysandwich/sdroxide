@@ -2273,7 +2273,7 @@ topbar-sam-mrcnr-chip = MRC+NR
 topbar-sam-mrcnr-hint = MRC plus noise filter; noise measured per sideband instead of guessed from pauses, so music works too
 topbar-sam-mrcmem-chip = MRC+MEM
 topbar-sam-mrcmem-hint = MRC+NR plus pattern memory; fading notches filled from similar moments of the last 3 s, 0.5 s delay
-topbar-sam-mem-boost = Boom
+topbar-sam-mem-boost = Degree
 topbar-sam-mem-boost-hint = Pattern memory strength: 0 rests, 1 full; fills decay, speech is spared on its own
     Usually the best choice against selective fading; ~27 ms delay
 topbar-sam-usb = USB
