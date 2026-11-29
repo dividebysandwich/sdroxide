@@ -74,7 +74,10 @@ impl BacklogGuard {
                 self.reserve = (self.reserve * 2).min(self.reserve_max);
                 self.limit = self.limit.max(self.reserve * 2);
                 self.after_cut = false;
-                tracing::info!(frames = self.reserve, "speaker ring ran dry after a cut, keeping more");
+                tracing::info!(
+                    frames = self.reserve,
+                    "speaker ring ran dry after a cut, keeping more"
+                );
             }
             self.lowest = self.lowest.min(queued);
             self.seen += n;
