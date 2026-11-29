@@ -20,7 +20,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use num_complex::Complex32;
-use sdroxide_dsp::ComplexResampler;
+use sdroxide_dsp::{ComplexFir, ComplexResampler, lowpass_taps};
 use sdroxide_types::{HdAudioService, HdRadioStatus};
 use tracing::{debug, warn};
 
@@ -286,8 +286,38 @@ fn run(
     }
 }
 
+/// Low-pass taps for [`Feed::guard`], per channel sample in its transition
+/// band.
+///
+/// The transition runs from the sideband edge to the decoder's Nyquist — 198.4
+/// to 372.1 kHz in FM — and the taps a windowed sinc needs to fall across it
+/// grow with the rate the filter runs at over the width it falls across. At
+/// 8.4 (49 taps for an FM channel at 1 Msps) a Blackman-Harris sinc is flat to
+/// 0.001 dB at 198.4 kHz and at least 107 dB down everywhere above 372.1 kHz,
+/// from the 800 kS/s to the 2.98 Msps an FM channel arrives at — worked out
+/// from its taps rather than read off a window table.
+const GUARD_TAPS_PER_TRANSITION: f64 = 8.4;
+
 /// Resampling and level normalisation ahead of the decoder.
 struct Feed {
+    /// A low-pass at the decoder's own band, ahead of the resampler, when the
+    /// channel arrives faster than the decoder runs.
+    ///
+    /// The resampler is a polynomial interpolator and filters nothing, so
+    /// whatever the channel holds beyond the decoder's Nyquist folds into its
+    /// band. On an RSPdx at a low IF, 2 Msps, tuned to WVPS on 107.9 MHz, the
+    /// engine hands over 1 Msps in which CITE-FM on 107.3 sits at +400 kHz,
+    /// some 19 dB above WVPS's digital sidebands. Folded onto them it held the
+    /// decoder at an MER of -10 / -7 dB: sync found and lost ten times in
+    /// 25 s, never any audio. The same samples low-passed first decode at
+    /// 14.1 / 13.8 dB with no bit errors. A zero IF hid it only because the
+    /// LO offset put 107.3 outside the tuner's own filter.
+    ///
+    /// It also keeps a neighbour out of the level normalisation below, which
+    /// measured it along with the station and turned the station down to suit.
+    guard: Option<ComplexFir>,
+    /// The channel after the guard filter.
+    guarded: Vec<Complex32>,
     resampler: Option<ComplexResampler>,
     /// Channel IQ resampled to the decoder's rate.
     rs_buf: Vec<Complex32>,
@@ -311,6 +341,8 @@ impl Feed {
     fn new(channel_rate: f64, mode: Mode) -> Self {
         let native = mode.native_rate_hz();
         Feed {
+            guard: guard_filter(channel_rate, mode),
+            guarded: Vec::new(),
             resampler: ComplexResampler::new(channel_rate, native),
             rs_buf: Vec::new(),
             iq_buf: Vec::new(),
@@ -322,6 +354,14 @@ impl Feed {
 
     /// Resample the block to the decoder's rate, normalise it and pipe it in.
     fn pipe(&mut self, iq: &[Complex32], receiver: &HdReceiver) {
+        let iq = match self.guard.as_mut() {
+            Some(fir) => {
+                self.guarded.clear();
+                fir.process(iq, &mut self.guarded);
+                &self.guarded[..]
+            }
+            None => iq,
+        };
         self.rs_buf.clear();
         match self.resampler.as_mut() {
             Some(rs) => rs.push(iq, &mut self.rs_buf),
@@ -358,6 +398,25 @@ impl Feed {
             warn!(?e, "the HD Radio decoder rejected a block of samples");
         }
     }
+}
+
+/// The low-pass [`Feed::guard`] runs, or `None` where nothing can fold: a
+/// channel at or under the decoder's rate is interpolated up, and holds nothing
+/// beyond its Nyquist to bring in.
+///
+/// The cutoff sits halfway between the sideband edge and the decoder's
+/// Nyquist, 285 kHz in FM, so the transition band is split evenly between
+/// keeping the outermost subcarriers and rejecting what would fold.
+fn guard_filter(channel_rate: f64, mode: Mode) -> Option<ComplexFir> {
+    let nyquist = 0.5 * mode.native_rate_hz();
+    if channel_rate <= 2.0 * nyquist {
+        return None;
+    }
+    let edge = mode.sideband_edge_hz();
+    let cutoff = 0.5 * (edge + nyquist);
+    let ntaps = (GUARD_TAPS_PER_TRANSITION * channel_rate / (nyquist - edge)).ceil() as usize | 1;
+    let taps = lowpass_taps(ntaps, cutoff / channel_rate);
+    Some(ComplexFir::new(taps.into_iter().map(|t| Complex32::new(t, 0.0)).collect()))
 }
 
 /// Publish whatever the decoder queued while the last block was piped in.
@@ -461,6 +520,53 @@ fn apply(status: &mut HdRadioStatus, ev: Event) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Power of a tone at `hz` through the guard filter, relative to its
+    /// power going in, in dB — measured after the filter has filled.
+    fn guard_gain_db(channel_rate: f64, hz: f64) -> f64 {
+        let mut fir = guard_filter(channel_rate, Mode::Fm).expect("a guard at this rate");
+        let n = 20_000;
+        let tone: Vec<Complex32> = (0..n)
+            .map(|i| {
+                Complex32::from_polar(
+                    1.0,
+                    // Wrapped in f64 first: an f32 phase tens of thousands of
+                    // radians long smears the tone itself at about -60 dB.
+                    ((std::f64::consts::TAU * hz * i as f64 / channel_rate) % std::f64::consts::TAU)
+                        as f32,
+                )
+            })
+            .collect();
+        let mut out = Vec::new();
+        fir.process(&tone, &mut out);
+        let tail = &out[out.len() / 2..];
+        let p = tail.iter().map(|z| f64::from(z.norm_sqr())).sum::<f64>() / tail.len() as f64;
+        10.0 * p.log10()
+    }
+
+    /// The case the guard is for: an RSPdx at 2 Msps hands the decoder 1 Msps,
+    /// with a strong second-adjacent station 400 kHz off. The outermost
+    /// subcarrier must come through whole and the neighbour must not.
+    #[test]
+    fn the_guard_keeps_the_sidebands_and_drops_a_second_adjacent_station() {
+        for rate in [1_000_000.0, 2_000_000.0] {
+            let edge = guard_gain_db(rate, -Mode::Fm.sideband_edge_hz());
+            assert!(edge > -0.01, "{rate}: outermost subcarrier {edge:.3} dB");
+            for hz in [400_000.0, -400_000.0, 0.5 * Mode::Fm.native_rate_hz()] {
+                let g = guard_gain_db(rate, hz);
+                assert!(g < -90.0, "{rate}: {hz} Hz only {g:.1} dB down");
+            }
+        }
+    }
+
+    /// Nothing folds when the channel is interpolated up, so no filter is
+    /// spent on it.
+    #[test]
+    fn no_guard_where_the_channel_is_not_decimated() {
+        assert!(guard_filter(Mode::Fm.native_rate_hz(), Mode::Fm).is_none());
+        assert!(guard_filter(500_000.0, Mode::Fm).is_none());
+        assert!(guard_filter(1_000_000.0, Mode::Fm).is_some());
+    }
 
     /// The silence nrsc5 fills a missing packet with is not audio decoding.
     #[test]
