@@ -8,10 +8,10 @@
 
 use sdroxide_types::{
     AlertReply, AlertSound, AmpModel, AudioRoute, Backend, BandplanKind, CallsignStyle, CatFamily,
-    ChromeStyle, CwKeying, DigiMode, EladTxInput, ExternalPtt, FontSize, FreqStyle, IcomModel, KenwoodSend,
-    LayoutMode, LineState, ModeControl, PanadapterAudio, PanadapterTap, Parity, PlutoAgc,
-    PlutoDuplex, PlutoPtt, RotatorProtocol, RtlSdrAgc, RtlSdrHfMode, SdrPlayAgc, SdrPlayDuoRole,
-    SdrPlayDuoTuner, SoundFormat, SpyServerFormat, TrUsdxAudio, UiTheme, Verbosity,
+    ChromeStyle, CwKeying, DigiMode, EladTxInput, ExternalPtt, FontSize, FreqStyle, IcomModel,
+    KenwoodSend, LayoutMode, LineState, ModeControl, PanadapterAudio, PanadapterTap, Parity,
+    PlutoAgc, PlutoDuplex, PlutoPtt, RotatorProtocol, RtlSdrAgc, RtlSdrHfMode, SdrPlayAgc,
+    SdrPlayDuoRole, SdrPlayDuoTuner, SoundFormat, SpyServerFormat, TrUsdxAudio, UiTheme, Verbosity,
 };
 
 use sdroxide_types::{

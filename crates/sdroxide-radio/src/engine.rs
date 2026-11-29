@@ -11529,7 +11529,8 @@ impl Engine {
                 // an over already under way, and hearing our own overs is
                 // taken at the next key-down.
                 self.elad_hear_own_tx = cfg.elad.hear_own_tx;
-                self.allow_external_ptt = cfg.cat.external_ptt == sdroxide_types::ExternalPtt::Allow;
+                self.allow_external_ptt =
+                    cfg.cat.external_ptt == sdroxide_types::ExternalPtt::Allow;
                 if !self.allow_external_ptt {
                     self.adopt_rig_tx(false, "external PTT being disabled");
                 }
@@ -18130,8 +18131,8 @@ impl Engine {
     fn reopen_source(&mut self) {
         // The settings tab only saves the file; this is how the engine learns
         // of a change to whether the radio's own PTT is followed.
-        self.allow_external_ptt = self.store.load_radio_config().cat.external_ptt
-            == sdroxide_types::ExternalPtt::Allow;
+        self.allow_external_ptt =
+            self.store.load_radio_config().cat.external_ptt == sdroxide_types::ExternalPtt::Allow;
         let center = self.state.active_freq_hz();
         let Some(factory) = self.reopen.clone() else {
             warn!("runtime interface switching unavailable in this build");
