@@ -1789,7 +1789,11 @@ use sdroxide_types::{
 /// gain a trailing `Perseus` variant, and [`sdroxide_types::RadioConfig`] gains
 /// a `perseus` block (`PerseusConfig`) on its tail, which changes
 /// `ServerMsg::RadioConfig` and `Command::SetRadioConfig`.
-pub const PROTO_VERSION: u16 = 226;
+///
+/// v227: HPSDR ATU diagnostics. `AtuState` gains `reg7_supported`,
+/// `reg7_status`, `reg7_fresh` and `command_error`, changing the serialized
+/// `RadioState` layout.
+pub const PROTO_VERSION: u16 = 227;
 const VERSION_BYTE: u8 = 0x13;
 
 #[derive(Debug, thiserror::Error)]
