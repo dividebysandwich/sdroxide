@@ -90,7 +90,9 @@ impl IqSource for MockRig {
         Ok(RATE)
     }
     fn tx_end(&mut self) -> Result<()> {
-        self.rig.lock().unwrap().tx_ends += 1;
+        let mut rig = self.rig.lock().unwrap();
+        rig.tx_ends += 1;
+        rig.unkeyed_by_us += 1;
         Ok(())
     }
     /// Take the blocks, and do nothing with them.
@@ -112,10 +114,6 @@ impl IqSource for MockRig {
     }
     fn feeds_audio_on_rig_tx(&self) -> bool {
         self.rig.lock().unwrap().lan_input
-    }
-    fn tx_end(&mut self) -> Result<()> {
-        self.rig.lock().unwrap().unkeyed_by_us += 1;
-        Ok(())
     }
 }
 
