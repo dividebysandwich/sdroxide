@@ -1331,8 +1331,6 @@ fn utc_stamp(now: i64) -> String {
 mod tests {
     use super::*;
 
-    /// The altitude colours: the stops as read off the legend, mixed between
-    /// them, and held at both ends.
     /// The symbol's level is the mean of the latest three frames; a snapshot
     /// repeating the same frame adds nothing, and an aircraft gone from the
     /// table is forgotten.
@@ -1364,6 +1362,8 @@ mod tests {
         assert_eq!(sig_color(-12.5), Color32::from_rgb(0xB0, 0xCA, 0x41));
     }
 
+    /// The altitude colours: the stops as read off the legend, mixed between
+    /// them, and held at both ends.
     #[test]
     fn altitude_colours_follow_the_legend() {
         assert_eq!(alt_color(0), Color32::from_rgb(0xDB, 0x72, 0x31));
