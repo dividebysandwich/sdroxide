@@ -50,6 +50,7 @@ use sdroxide_types::{
 use sdroxide_vdl2::{Vdl2Action, Vdl2Controller};
 use sdroxide_wxsat::WxsatLane;
 
+use crate::backlog::BacklogGuard;
 use crate::recorder::{Recorder, RecorderFault, RecordingChannels};
 use crate::voice::VoiceKeyer;
 use crate::{Complex32, ControlUpdate, IqSource};
@@ -1513,6 +1514,8 @@ enum ScanTarget {
 /// a WFM stereo broadcast; with neither, the first goes to both ears.
 struct StereoMixer {
     out: rtrb::Producer<f32>,
+    /// Keeps `out` from running late — see [`crate::backlog`].
+    backlog: BacklogGuard,
     main_q: Vec<f32>,
     sub_q: Vec<f32>,
     dropped: u64,
@@ -1607,9 +1610,10 @@ fn route_frame(route: sdroxide_types::AudioRoute, l: f32, r: f32, dual: bool) ->
 const MIXER_CAP: usize = 12_000;
 
 impl StereoMixer {
-    fn new(out: rtrb::Producer<f32>) -> Self {
+    fn new(out: rtrb::Producer<f32>, out_rate: f64) -> Self {
         StereoMixer {
             out,
+            backlog: BacklogGuard::new(out_rate),
             main_q: Vec::new(),
             sub_q: Vec::new(),
             dropped: 0,
@@ -1728,9 +1732,11 @@ impl StereoMixer {
         }
 
         if n > 0 {
-            if self.out.slots() >= n * 2 {
+            let queued = (self.out.buffer().capacity() - self.out.slots()) / 2;
+            let skip = self.backlog.frames_to_skip(queued, n);
+            if self.out.slots() >= (n - skip) * 2 {
                 let g = if self.tx_muted { 0.0 } else { self.duck * self.trim };
-                for i in 0..n {
+                for i in skip..n {
                     // Clamped because `trim` may be above unity, and a sample
                     // past full scale does not merely distort: the conversion
                     // to a device's own sample format is free to wrap it, and a
@@ -4540,7 +4546,7 @@ fn engine_thread(
     let (main, mixer, audio_out_rate, audio_resampler) = match engine_cfg.audio {
         Some(audio) if audio_mode => {
             let rs = MonoResampler::new(radio_fs, audio.out_rate);
-            (None, Some(StereoMixer::new(audio.producer)), audio.out_rate, rs)
+            (None, Some(StereoMixer::new(audio.producer, audio.out_rate)), audio.out_rate, rs)
         }
         Some(audio) => {
             let chain = RxChain::new(
@@ -4550,7 +4556,12 @@ fn engine_thread(
                 state.active_freq_hz(),
             );
             info!(channel_rate = chain.ddc.out_rate(), out_rate = audio.out_rate, "audio chain up");
-            (Some(chain), Some(StereoMixer::new(audio.producer)), audio.out_rate, None)
+            (
+                Some(chain),
+                Some(StereoMixer::new(audio.producer, audio.out_rate)),
+                audio.out_rate,
+                None,
+            )
         }
         None => (None, None, 48_000.0, None),
     };
@@ -17759,7 +17770,7 @@ impl Engine {
                     a.out_rate,
                     self.state.rx_freq_hz(),
                 ));
-                let mut mixer = StereoMixer::new(a.producer);
+                let mut mixer = StereoMixer::new(a.producer, a.out_rate);
                 // A swap mid-announcement must not come back at full volume.
                 mixer.set_duck(self.speech_duck);
                 // Nor may it come back without the operator's trim: a rig whose
@@ -21368,7 +21379,7 @@ mod recording_tap_tests {
         use sdroxide_types::AudioRoute;
         let (out, mut speaker) = rtrb::RingBuffer::<f32>::new(64);
         let (tap, mut rec) = rtrb::RingBuffer::<f32>::new(64);
-        let mut mixer = StereoMixer::new(out);
+        let mut mixer = StereoMixer::new(out, 48_000.0);
         mixer.rec_tap = Some(tap);
 
         mixer.set_route(AudioRoute::Left);
@@ -21393,7 +21404,7 @@ mod recording_tap_tests {
     fn one_receiver_records_dual_mono() {
         let (out, _speaker) = rtrb::RingBuffer::<f32>::new(64);
         let (tap, mut rec) = rtrb::RingBuffer::<f32>::new(64);
-        let mut mixer = StereoMixer::new(out);
+        let mut mixer = StereoMixer::new(out, 48_000.0);
         mixer.rec_tap = Some(tap);
 
         // Receive, no sub: the same sample in both channels.
@@ -21429,7 +21440,7 @@ mod recording_tap_tests {
     fn the_receive_trim_lifts_the_speakers_and_not_the_recording() {
         let (out, mut speaker) = rtrb::RingBuffer::<f32>::new(64);
         let (tap, mut rec) = rtrb::RingBuffer::<f32>::new(64);
-        let mut mixer = StereoMixer::new(out);
+        let mut mixer = StereoMixer::new(out, 48_000.0);
         mixer.rec_tap = Some(tap);
         mixer.rec_mono = true;
 
@@ -21465,7 +21476,7 @@ mod recording_tap_tests {
     fn mono_recording_stays_one_channel() {
         let (out, _speaker) = rtrb::RingBuffer::<f32>::new(64);
         let (tap, mut rec) = rtrb::RingBuffer::<f32>::new(64);
-        let mut mixer = StereoMixer::new(out);
+        let mut mixer = StereoMixer::new(out, 48_000.0);
         mixer.rec_tap = Some(tap);
         mixer.rec_mono = true;
 
