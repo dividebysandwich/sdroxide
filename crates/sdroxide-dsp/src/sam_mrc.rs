@@ -514,7 +514,7 @@ fn e1(x: f64) -> f64 {
             term *= -x / k as f64;
             s += term / k as f64;
         }
-        -0.577_215_664_9 - x.ln() - s
+        -std::f64::consts::EULER_GAMMA - x.ln() - s
     } else {
         (-x).exp() / x * (x * x + 2.334_733 * x + 0.250_621) / (x * x + 3.330_657 * x + 1.681_534)
     }
