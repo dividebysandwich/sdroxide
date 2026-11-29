@@ -1,0 +1,24 @@
+sdroxide-voili
+Copyright 2026 Hans-Dieter Zucht
+
+Licensed under the Apache License, Version 2.0 (see LICENSE). Under section 4(d)
+of that license, every redistribution of this work or of a derivative work must
+carry this NOTICE file.
+
+Author
+  Hans-Dieter Zucht (GitHub @HDZucht), https://github.com/HDZucht
+  Code written with Claude Code (Argus, Aletheia; Claude Opus 5.5).
+  Taken from Mac Voili (voice-isolator-live/burn), the same author's
+  re-implementation in Rust with Burn (MIT OR Apache-2.0,
+  https://github.com/tracel-ai/burn).
+
+Model
+  Inworld Voice Isolator v1, realtime model (code and model weights,
+  Apache-2.0), Copyright 2026 Inworld AI.
+    Code:    https://github.com/inworld-ai/voice-isolator
+    Weights: https://huggingface.co/inworld/voice-isolator
+             (denoiser_realtime.safetensors, downloaded at first use, not
+             bundled)
+  The network is re-implemented here; the weights are Inworld's, read from
+  their checkpoint unchanged. Inworld's own NOTICE credits the training
+  datasets (VocalSet CC BY 4.0, IndicVoices-R CC BY 4.0, VCTK ODC-By 1.0).
