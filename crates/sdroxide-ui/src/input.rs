@@ -777,24 +777,33 @@ impl InputRuntime {
                 self.held
                     .iter()
                     .filter(|h| {
-                        if !focused || typing {
-                            return true;
-                        }
                         if timeout > 0.0 && (now - h.since) as f32 > timeout {
                             return true;
                         }
+                        // Window focus and a focused widget are about the
+                        // keyboard and the mouse, whose key-up the window may
+                        // never see. A MIDI or TMate control is pressed and let
+                        // go by its own messages, which arrive either way:
+                        // releasing it here as well cut every element of a MIDI
+                        // straight key to one frame while another window had
+                        // the focus, until a click brought it back (#961).
+                        let lost = !focused || typing;
                         match h.src {
-                            HeldSource::Key(ix) => keys
-                                .get(ix)
-                                .and_then(|b| Key::from_name(&b.chord.key))
-                                .map(|k| !i.key_down(k))
-                                .unwrap_or(true),
-                            HeldSource::Mouse(ix) => mouse
-                                .get(ix)
-                                .map(|b| !i.pointer.button_down(egui_button(b.button)))
-                                .unwrap_or(true),
+                            HeldSource::Key(ix) => {
+                                lost || keys
+                                    .get(ix)
+                                    .and_then(|b| Key::from_name(&b.chord.key))
+                                    .map(|k| !i.key_down(k))
+                                    .unwrap_or(true)
+                            }
+                            HeldSource::Mouse(ix) => {
+                                lost || mouse
+                                    .get(ix)
+                                    .map(|b| !i.pointer.button_down(egui_button(b.button)))
+                                    .unwrap_or(true)
+                            }
                             // MIDI releases arrive as messages, not as polled
-                            // state; only the global conditions above end them.
+                            // state; only the hold timeout above ends them.
                             HeldSource::Midi(_) | HeldSource::Tmate2(_) => false,
                         }
                     })
@@ -1873,6 +1882,64 @@ mod tests {
         state.tx.ptt = true;
         runtime.midi_button(0, false, 1.0, &mut state, &mut ui, &mut cmds);
         assert_eq!(cmds, vec![Command::SetPtt(false)]);
+    }
+
+    /// #961: a MIDI straight key held while the window is not focused, or
+    /// while a widget has the keyboard, stays down until its own note-off.
+    #[test]
+    fn a_midi_hold_survives_lost_focus_and_ends_on_its_note_off() {
+        let mut runtime = InputRuntime {
+            cfg: InputSettings::default(),
+            held: Vec::new(),
+            accum: HashMap::new(),
+            key_capture: None,
+            midi_learn: None,
+            learn_values: Vec::new(),
+            last_midi: None,
+            midi: None,
+            midi_sent: Default::default(),
+            last_tmate2: None,
+            tmate2: None,
+            tmate2_sent: false,
+            tmate2_shown: None,
+            tmate2_peak_w: 0.0,
+        };
+        runtime.cfg.ptt_hold_timeout_s = 0.0;
+        runtime.cfg.midi.bindings.push(sdroxide_types::MidiBinding {
+            action: Action::CwStraight,
+            button_mode: ButtonMode::Momentary,
+            ..Default::default()
+        });
+        let mut state = RadioState::default();
+        let mut view = ViewState::default();
+        let mut flags = [false; 6];
+        let mut speech_acts = Vec::new();
+        let mut ui = sink(&mut view, &mut flags, &mut speech_acts);
+        let mut cmds = Vec::new();
+        let ctx = eframe::egui::Context::default();
+        let unfocused = || eframe::egui::RawInput { focused: false, ..Default::default() };
+
+        runtime.midi_button(0, true, 0.0, &mut state, &mut ui, &mut cmds);
+        for _ in 0..3 {
+            ctx.run_ui(unfocused(), |eui| {
+                runtime.poll_pointer_and_keys(eui.ctx(), &mut state, &mut ui, &mut cmds);
+            })
+            .drop_without_applying_deltas();
+        }
+        assert!(runtime.cw_straight_midi_held(), "an unfocused window released the MIDI key");
+
+        runtime.midi_button(0, false, 1.0, &mut state, &mut ui, &mut cmds);
+        assert!(!runtime.cw_straight_midi_held(), "the note-off did not release it");
+
+        // The hold timeout still ends a hold whose note-off never came.
+        runtime.cfg.ptt_hold_timeout_s = 1.0;
+        runtime.midi_button(0, true, 0.0, &mut state, &mut ui, &mut cmds);
+        let late = eframe::egui::RawInput { focused: false, time: Some(5.0), ..Default::default() };
+        ctx.run_ui(late, |eui| {
+            runtime.poll_pointer_and_keys(eui.ctx(), &mut state, &mut ui, &mut cmds);
+        })
+        .drop_without_applying_deltas();
+        assert!(!runtime.cw_straight_midi_held(), "the hold timeout no longer releases it");
     }
 
     #[test]
