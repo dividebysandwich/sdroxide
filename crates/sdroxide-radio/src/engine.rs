@@ -5970,6 +5970,12 @@ fn adsb_prior_file() -> Option<std::path::PathBuf> {
 
 impl Drop for Engine {
     fn drop(&mut self) {
+        // Hand the device back before anything else. The source's own `Drop`
+        // does it too, but only after the uploads, saves and joins below, some
+        // of which wait on a network: a program closed and opened again in the
+        // meantime found an exclusively-claimed receiver still "in use"
+        // (from sdroxide-brown).
+        self.source.release();
         // A picture held for its FSK ID goes now rather than not at all, and
         // the web page is told the station has gone (QSSTV's offline marker).
         // Bounded: closing never waits more than a few seconds on a server.
@@ -18301,9 +18307,22 @@ impl Engine {
                 Ok(Err(e)) => {
                     // Back off: a rig that isn't there yet is the normal case
                     // here, so this must not turn into a busy retry loop.
+                    //
+                    // The first failure of an outage is logged at `warn`, with
+                    // its reason, and the rest at `debug`: that one is what an
+                    // operator reading the log the next morning has to find,
+                    // and after it the backoff only repeats itself (from
+                    // sdroxide-brown).
+                    if self.retry_every == RETRY_FIRST {
+                        warn!(
+                            "radio interface could not be opened ({e}) — retrying, every {:.0} s at most",
+                            RETRY_MAX.as_secs_f32()
+                        );
+                    } else {
+                        debug!("radio interface still unavailable: {e}");
+                    }
                     self.retry_every = (self.retry_every * 2).min(RETRY_MAX);
                     self.retry_at = Some(Instant::now() + self.retry_every);
-                    debug!("radio interface still unavailable: {e}");
                 }
                 // The worker died without answering (a panic inside a backend's
                 // open). Count it as a failed attempt; the backoff keeps that
