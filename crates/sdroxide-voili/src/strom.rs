@@ -236,7 +236,7 @@ impl Strom {
                 } else {
                     if self.sendet && p >= self.basis && self.nass_ab <= p {
                         // The model owed this sample and has not delivered it.
-                        if (p - self.basis) % STUECK as u64 == 0 {
+                        if (p - self.basis).is_multiple_of(STUECK as u64) {
                             self.geteilt.unterlaeufe.fetch_add(1, Ordering::Relaxed);
                         }
                         self.nass_ab = self.nass_ab.max(p + 1);

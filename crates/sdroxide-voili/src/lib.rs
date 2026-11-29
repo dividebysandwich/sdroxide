@@ -28,6 +28,16 @@
 //!           hence `pub(crate)`. The offline path is not affected by it.
 //! Tags:     voice-isolator, burn, rust
 
+// A one-to-one port of PyTorch numerics: index loops mirror the reference code
+// line by line (which keeps it checkable against it), and the stream's block
+// functions take the tensors the reference passes.
+#![allow(
+    clippy::needless_range_loop,
+    clippy::too_many_arguments,
+    clippy::type_complexity,
+    clippy::large_enum_variant
+)]
+
 use burn::prelude::*;
 use burn::tensor::activation::{gelu, silu, softmax, softplus, tanh};
 use burn::tensor::module::conv1d;
@@ -71,11 +81,15 @@ impl Roh {
             let d = v.data();
             let werte: Vec<f32> = match v.dtype() {
                 safetensors::Dtype::F32 => d
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
                     .collect(),
                 safetensors::Dtype::I32 => d
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f32)
                     .collect(),
                 other => panic!("{name}: dtype {other:?} not supported"),
@@ -102,11 +116,15 @@ impl Roh {
             let d = v.data();
             let werte: Vec<f32> = match v.dtype() {
                 safetensors::Dtype::F32 => d
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
                     .collect(),
                 safetensors::Dtype::I32 => d
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f32)
                     .collect(),
                 other => return Err(format!("{name}: dtype {other:?} not supported")),
@@ -588,7 +606,7 @@ impl Netz {
         let r = Roh::lade(pfad);
         let (_, e) = r.werte("edges");
         let edges: Vec<(usize, usize)> =
-            e.chunks_exact(2).map(|p| (p[0] as usize, p[1] as usize)).collect();
+            e.as_chunks::<2>().0.iter().map(|p| (p[0] as usize, p[1] as usize)).collect();
         let h = 8; // num_heads of the checkpoint (config), head_dim 64 at width 512
         let enc = (0..edges.len())
             .map(|i| {

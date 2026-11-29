@@ -226,8 +226,14 @@ impl Echtzeit {
     /// Builds the stream from weights already read — from the export or from
     /// Inworld's checkpoint through [`Roh::lade_hf`].
     pub fn aus_roh(r: Roh, dev: &Device, vorschau: usize, cache: Option<usize>) -> Self {
-        let edges: Vec<(usize, usize)> =
-            r.werte("edges").1.chunks_exact(2).map(|p| (p[0] as usize, p[1] as usize)).collect();
+        let edges: Vec<(usize, usize)> = r
+            .werte("edges")
+            .1
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|p| (p[0] as usize, p[1] as usize))
+            .collect();
         let h = r.werte("cfg.koepfe").1[0] as usize;
         let fenster = r.werte("cfg.attention_fenster").1[0] as usize;
         let wahl: Vec<usize> = r.werte("cfg.vorschau_wahl").1.iter().map(|&v| v as usize).collect();
@@ -895,8 +901,7 @@ impl Echtzeit {
     pub fn mamba(&self, i: usize) -> Option<(Vec<f32>, Vec<f32>)> {
         let Zust::Mamba { tail, h } = &self.zust[i] else { return None };
         let t = tail.clone().unwrap().into_data().try_into_vec::<f32>().expect("read");
-        let h =
-            h.clone().unwrap().swap_dims(1, 2).into_data().try_into_vec::<f32>().expect("read");
+        let h = h.clone().unwrap().swap_dims(1, 2).into_data().try_into_vec::<f32>().expect("read");
         Some((t, h))
     }
 

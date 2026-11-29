@@ -147,7 +147,7 @@ fn at_real_pace_the_gpu_keeps_up() {
 #[test]
 #[ignore]
 fn the_original_share_is_delayed_like_the_voice() {
-    use sdroxide_voili::strom::{LATENCY, MODEL_FILE, Strom, Zustand};
+    use sdroxide_voili::strom::{Strom, Zustand, LATENCY, MODEL_FILE};
     let (hf, dir) = paths();
     let gold = Roh::lade(&format!("{dir}/gold-echtzeit.safetensors"));
     let tmp = std::env::temp_dir().join(format!("voili-mix-{}", std::process::id()));
