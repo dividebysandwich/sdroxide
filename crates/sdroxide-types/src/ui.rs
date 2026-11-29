@@ -868,6 +868,13 @@ pub struct UiSettings {
     /// interpolated picture cannot be told apart from a genuinely wider signal
     /// (issue #375).
     pub waterfall_smooth: bool,
+    /// Whether the UTC times are written down the left of the waterfall.
+    ///
+    /// On by default: the time axis is how an operator says when something was
+    /// heard. Off leaves the faint gridlines, which still mark the round times,
+    /// and drops the labels, for a waterfall read as a picture rather than an
+    /// instrument (issue #952; from sdroxide-brown).
+    pub waterfall_time_labels: bool,
     /// How many columns the panadapter and its waterfall are drawn with.
     ///
     /// This screen's preference, like the frame rate above it and for the same
@@ -1174,6 +1181,7 @@ impl Default for UiSettings {
             spectrum_3d_speed: Speed::Medium,
             waterfall_palette: 0,
             waterfall_smooth: true,
+            waterfall_time_labels: true,
             tune_step_buttons: true,
             // 1 kHz: the round step the operators who asked for this tune in,
             // on a band where the stations sit 3 kHz apart.

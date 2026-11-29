@@ -738,6 +738,7 @@ impl SdroxideApp {
             spectrum_alpha,
             palette: s.waterfall_palette,
             smooth: s.waterfall_smooth,
+            time_labels: s.waterfall_time_labels,
             average: self.view.waterfall_average,
             welch_tc: rail_tc,
             reassign: self.view.waterfall_reassign,

@@ -13847,6 +13847,9 @@ spoken announcements below them under `[speech]`:
   (the **FFT** chip, [2.8](#28-the-display-and-fft-controls)) is the other half
   of that, and the two are worth setting together — which is why the same
   switch is also in the FFT popup, as **INTERPOLATE** beside the FFT sizes.
+- **Waterfall times** — on by default. The UTC time is written down the left
+  of the waterfall beside its faint time gridlines. Untick **UTC labels down the
+  left** to drop the labels; the gridlines stay and still mark the round times.
 - **Clock** — on by default. A wall clock at the panadapter's top-right shows
   UTC and your local time (`13:08:42 UTC · 14:08 local`; just UTC when you are
   on UTC). It steps aside while the pointer is near it.

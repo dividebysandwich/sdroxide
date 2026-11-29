@@ -518,6 +518,9 @@ pub struct WfTuning {
     /// Whether the waterfall is interpolated between bins and rows — see
     /// [`sdroxide_types::UiSettings::waterfall_smooth`].
     pub smooth: bool,
+    /// Whether the UTC time labels are drawn down the left of the waterfall —
+    /// see [`sdroxide_types::UiSettings::waterfall_time_labels`].
+    pub time_labels: bool,
     /// The SMOOTH chip: rows averaged lightly over their neighbours in
     /// time and frequency before they are drawn — see
     /// [`crate::view::ViewState::waterfall_average`].
@@ -3174,13 +3177,15 @@ pub fn show_ext(
                 } else {
                     format!("{:02}:{:02}", tod / 3600, (tod % 3600) / 60)
                 };
-                label_box(
-                    &painter,
-                    pos2(wf_rect.left() + 2.0, y + 1.0),
-                    &text,
-                    crate::theme::scope_gray(215),
-                    wf_rect,
-                );
+                if wf.time_labels {
+                    label_box(
+                        &painter,
+                        pos2(wf_rect.left() + 2.0, y + 1.0),
+                        &text,
+                        crate::theme::scope_gray(215),
+                        wf_rect,
+                    );
+                }
             }
             t += step;
         }
