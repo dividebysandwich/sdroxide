@@ -10,6 +10,9 @@ soapy = ["dep:soapysdr"]
 # The embedded rtl_433 ISM decoders. Needs a C compiler, CMake and the
 # vendor/rtl_433 submodule; turn off for a build without them.
 rtl433 = ["sdroxide-ism/rtl433"]
+# Voili (Inworld Voice Isolator) as an NR engine. Pulls in Burn and needs a GPU
+# at run time; without it, selecting Voili falls back to RNNoise with a notice.
+voili = ["sdroxide-dsp/voili"]
 
 [dependencies]
 sdroxide-types.workspace = true

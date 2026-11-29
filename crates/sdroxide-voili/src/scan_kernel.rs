@@ -18,12 +18,12 @@
 //!         `scan_kern` bleibt unverändert, damit der Offline-Weg bitgleich bleibt (Goldtests).
 //! Tags:   voice-isolator, cubecl, mamba, kernel
 
+use burn::backend::TensorMetadata;
 use burn::backend::{backend_extension, tensor::FloatTensor, Backend, Dispatch};
 use burn::Tensor as BTensor; // Pitfall: cubecl::prelude bringt ein eigenes Tensor mit
 use burn_cubecl::kernel::into_contiguous;
 use burn_cubecl::ops::numeric::empty_device_dtype;
 use burn_cubecl::CubeBackend;
-use burn::backend::TensorMetadata;
 use cubecl::prelude::*;
 use cubecl::{calculate_cube_count_elemwise, CubeDim};
 
@@ -238,7 +238,15 @@ impl ScanOps for CubeBackend {
 }
 
 /// Scan auf Burn-Tensoren: u, Δ, z [B, L, C]; a [C, N]; b, c [B, L, N]; D [C] → y [B, L, C].
-pub fn scan_kernel(u: BTensor<3>, delta: BTensor<3>, a: BTensor<2>, b: BTensor<3>, c: BTensor<3>, d: BTensor<1>, z: BTensor<3>) -> BTensor<3> {
+pub fn scan_kernel(
+    u: BTensor<3>,
+    delta: BTensor<3>,
+    a: BTensor<2>,
+    b: BTensor<3>,
+    c: BTensor<3>,
+    d: BTensor<1>,
+    z: BTensor<3>,
+) -> BTensor<3> {
     BTensor::from_dispatch(<Dispatch as ScanOps>::selective_scan(
         u.into_dispatch(),
         delta.into_dispatch(),
@@ -251,7 +259,16 @@ pub fn scan_kernel(u: BTensor<3>, delta: BTensor<3>, a: BTensor<2>, b: BTensor<3
 }
 
 /// Scan mit Zustand (V21): u, Δ, z [B, L, C]; a [C, N]; b, c [B, L, N]; D [C]; h0 [B, N, C] → (y [B, L, C], hT [B, N, C]).
-pub fn scan_kernel_zustand(u: BTensor<3>, delta: BTensor<3>, a: BTensor<2>, b: BTensor<3>, c: BTensor<3>, d: BTensor<1>, z: BTensor<3>, h0: BTensor<3>) -> (BTensor<3>, BTensor<3>) {
+pub fn scan_kernel_zustand(
+    u: BTensor<3>,
+    delta: BTensor<3>,
+    a: BTensor<2>,
+    b: BTensor<3>,
+    c: BTensor<3>,
+    d: BTensor<1>,
+    z: BTensor<3>,
+    h0: BTensor<3>,
+) -> (BTensor<3>, BTensor<3>) {
     let [_, l, _] = u.dims();
     let n = h0.dims()[1];
     let out: BTensor<3> = BTensor::from_dispatch(<Dispatch as ScanOps>::selective_scan_zustand(

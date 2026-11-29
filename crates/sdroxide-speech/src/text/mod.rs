@@ -254,6 +254,9 @@ impl<'a> Speaker<'a> {
             NrLevel::DfLow => "deep filter low".into(),
             NrLevel::DfMed => "deep filter medium".into(),
             NrLevel::DfHigh => "deep filter high".into(),
+            NrLevel::VoiliLow => "voily low".into(),
+            NrLevel::VoiliMed => "voily medium".into(),
+            NrLevel::VoiliHigh => "voily high".into(),
         };
         Self::sanitize(&s)
     }

@@ -36,7 +36,9 @@
 //! Tags:   voice-isolator, burn, echtzeit, streaming, v21
 
 use crate::scan_kernel::scan_kernel_zustand;
-use crate::{exclusive, heads_zurueck, teile_qkv, BandBlock, BiMamba, Lin, Ln, Mamba, Roh, ZeitBlock};
+use crate::{
+    exclusive, heads_zurueck, teile_qkv, BandBlock, BiMamba, Lin, Ln, Mamba, Roh, ZeitBlock,
+};
 use burn::prelude::*;
 use burn::tensor::activation::{gelu, silu, softmax, softplus};
 use burn::tensor::module::conv1d;
@@ -174,7 +176,13 @@ fn rotiere(t: Tensor<4>, cos: &Tensor<4>, sin: &Tensor<4>) -> Tensor<4> {
     let half = t.dims()[3] / 2;
     let x1 = t.clone().narrow(3, 0, half);
     let x2 = t.narrow(3, half, half);
-    Tensor::cat(vec![x1.clone() * cos.clone() - x2.clone() * sin.clone(), x1 * sin.clone() + x2 * cos.clone()], 3)
+    Tensor::cat(
+        vec![
+            x1.clone() * cos.clone() - x2.clone() * sin.clone(),
+            x1 * sin.clone() + x2 * cos.clone(),
+        ],
+        3,
+    )
 }
 
 /// LayerNorm über die letzte Achse mit je Band eigenem Gewicht/Bias [Bänder, 1, W] (gebündelte Decoder-Köpfe).
@@ -200,11 +208,15 @@ impl Echtzeit {
     /// Builds the stream from weights already read — from the export or from
     /// Inworld's checkpoint through [`Roh::lade_hf`].
     pub fn aus_roh(r: Roh, dev: &Device, vorschau: usize, cache: Option<usize>) -> Self {
-        let edges: Vec<(usize, usize)> = r.werte("edges").1.chunks_exact(2).map(|p| (p[0] as usize, p[1] as usize)).collect();
+        let edges: Vec<(usize, usize)> =
+            r.werte("edges").1.chunks_exact(2).map(|p| (p[0] as usize, p[1] as usize)).collect();
         let h = r.werte("cfg.koepfe").1[0] as usize;
         let fenster = r.werte("cfg.attention_fenster").1[0] as usize;
         let wahl: Vec<usize> = r.werte("cfg.vorschau_wahl").1.iter().map(|&v| v as usize).collect();
-        let idx = wahl.iter().position(|&v| v == vorschau).unwrap_or_else(|| panic!("Vorschau {vorschau} nicht in {wahl:?}"));
+        let idx = wahl
+            .iter()
+            .position(|&v| v == vorschau)
+            .unwrap_or_else(|| panic!("Vorschau {vorschau} nicht in {wahl:?}"));
         let (be_s, be) = r.werte("band_embedding");
         let (nb, w) = (be_s[0], be_s[1]);
         let max_ein = edges.iter().map(|(a, e)| 2 * (e - a)).max().unwrap();
@@ -215,7 +227,10 @@ impl Echtzeit {
         let (mut ew, mut eb) = (vec![0f32; nb * max_ein * w], vec![0f32; nb * w]);
         for (i, &(a, e)) in edges.iter().enumerate() {
             let n = 2 * (e - a);
-            enc_ln.push((r.werte(&format!("encoders.{i}.0.weight")).1.to_vec(), r.werte(&format!("encoders.{i}.0.bias")).1.to_vec()));
+            enc_ln.push((
+                r.werte(&format!("encoders.{i}.0.weight")).1.to_vec(),
+                r.werte(&format!("encoders.{i}.0.bias")).1.to_vec(),
+            ));
             let lw = r.werte(&format!("encoders.{i}.1.weight")).1; // [W, n]
             for o in 0..w {
                 for j in 0..n {
@@ -226,7 +241,8 @@ impl Echtzeit {
         }
         let le = r.werte("lookahead_embedding.weight").1;
         // Köpfe: LayerNorm, Linear W→W, GELU, Linear W→4b (aufgefüllt)
-        let (mut lw, mut lb, mut w1, mut b1) = (vec![0f32; nb * w], vec![0f32; nb * w], vec![0f32; nb * w * w], vec![0f32; nb * w]);
+        let (mut lw, mut lb, mut w1, mut b1) =
+            (vec![0f32; nb * w], vec![0f32; nb * w], vec![0f32; nb * w * w], vec![0f32; nb * w]);
         let (mut w2, mut b2) = (vec![0f32; nb * w * max_aus], vec![0f32; nb * max_aus]);
         for (i, &(a, e)) in edges.iter().enumerate() {
             let p = format!("denoise_decoder.heads.{i}");
@@ -250,7 +266,9 @@ impl Echtzeit {
         }
         let mut blocks = Vec::new();
         let mut i = 0;
-        while r.hat(&format!("blocks.{i}.time_transformer.norm1.weight")) || r.hat(&format!("blocks.{i}.time_mamba.norm.weight")) {
+        while r.hat(&format!("blocks.{i}.time_transformer.norm1.weight"))
+            || r.hat(&format!("blocks.{i}.time_mamba.norm.weight"))
+        {
             let p = format!("blocks.{i}");
             if r.hat(&format!("{p}.time_transformer.norm1.weight")) {
                 let t = format!("{p}.time_transformer");
@@ -258,20 +276,60 @@ impl Echtzeit {
                 blocks.push(EBlock::Attention(
                     ZeitBlock {
                         norm1: Ln::neu(&r, &format!("{t}.norm1"), dev),
-                        qkv: Lin::neu(&r, &format!("{t}.attn.qkv.weight"), Some(&format!("{t}.attn.qkv.bias")), dev),
-                        proj: Lin::neu(&r, &format!("{t}.attn.proj.weight"), Some(&format!("{t}.attn.proj.bias")), dev),
+                        qkv: Lin::neu(
+                            &r,
+                            &format!("{t}.attn.qkv.weight"),
+                            Some(&format!("{t}.attn.qkv.bias")),
+                            dev,
+                        ),
+                        proj: Lin::neu(
+                            &r,
+                            &format!("{t}.attn.proj.weight"),
+                            Some(&format!("{t}.attn.proj.bias")),
+                            dev,
+                        ),
                         norm2: Ln::neu(&r, &format!("{t}.norm2"), dev),
-                        ffn1: Lin::neu(&r, &format!("{t}.ffn.0.weight"), Some(&format!("{t}.ffn.0.bias")), dev),
-                        ffn2: Lin::neu(&r, &format!("{t}.ffn.3.weight"), Some(&format!("{t}.ffn.3.bias")), dev),
+                        ffn1: Lin::neu(
+                            &r,
+                            &format!("{t}.ffn.0.weight"),
+                            Some(&format!("{t}.ffn.0.bias")),
+                            dev,
+                        ),
+                        ffn2: Lin::neu(
+                            &r,
+                            &format!("{t}.ffn.3.weight"),
+                            Some(&format!("{t}.ffn.3.bias")),
+                            dev,
+                        ),
                         h,
                     },
                     BandBlock {
                         norm1: Ln::neu(&r, &format!("{b}.norm1"), dev),
-                        in_proj: Lin::neu(&r, &format!("{b}.self_attn.in_proj_weight"), Some(&format!("{b}.self_attn.in_proj_bias")), dev),
-                        out_proj: Lin::neu(&r, &format!("{b}.self_attn.out_proj.weight"), Some(&format!("{b}.self_attn.out_proj.bias")), dev),
+                        in_proj: Lin::neu(
+                            &r,
+                            &format!("{b}.self_attn.in_proj_weight"),
+                            Some(&format!("{b}.self_attn.in_proj_bias")),
+                            dev,
+                        ),
+                        out_proj: Lin::neu(
+                            &r,
+                            &format!("{b}.self_attn.out_proj.weight"),
+                            Some(&format!("{b}.self_attn.out_proj.bias")),
+                            dev,
+                        ),
                         norm2: Ln::neu(&r, &format!("{b}.norm2"), dev),
-                        lin1: Lin::neu(&r, &format!("{b}.linear1.weight"), Some(&format!("{b}.linear1.bias")), dev),
-                        lin2: Lin::neu(&r, &format!("{b}.linear2.weight"), Some(&format!("{b}.linear2.bias")), dev),
+                        lin1: Lin::neu(
+                            &r,
+                            &format!("{b}.linear1.weight"),
+                            Some(&format!("{b}.linear1.bias")),
+                            dev,
+                        ),
+                        lin2: Lin::neu(
+                            &r,
+                            &format!("{b}.linear2.weight"),
+                            Some(&format!("{b}.linear2.bias")),
+                            dev,
+                        ),
                         h,
                     },
                 ));
@@ -280,7 +338,12 @@ impl Echtzeit {
                 blocks.push(EBlock::Mamba(
                     ZeitMamba {
                         vor: Mamba::neu(&r, &format!("{t}.forward_blocks"), dev),
-                        out: Lin::neu(&r, &format!("{t}.output_proj.weight"), Some(&format!("{t}.output_proj.bias")), dev),
+                        out: Lin::neu(
+                            &r,
+                            &format!("{t}.output_proj.weight"),
+                            Some(&format!("{t}.output_proj.bias")),
+                            dev,
+                        ),
                         norm: Ln::neu(&r, &format!("{t}.norm"), dev),
                     },
                     BiMamba::neu(&r, &format!("{p}.freq_mamba"), dev),
@@ -305,7 +368,11 @@ impl Echtzeit {
         }
         let t4 = |v: Vec<f32>| Tensor::<4>::from_data(TensorData::new(v, [1, 1, kap, half]), dev);
         let mut p = RealFftPlanner::<f32>::new();
-        let fen = (0..N_FFT).map(|i| (0.5 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / N_FFT as f64).cos()) as f32).collect();
+        let fen = (0..N_FFT)
+            .map(|i| {
+                (0.5 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / N_FFT as f64).cos()) as f32
+            })
+            .collect();
         let mut e = Echtzeit {
             enc_ln,
             enc_w: t3(ew, [nb, max_ein, w]),
@@ -369,7 +436,11 @@ impl Echtzeit {
         let k = if khz == 0 {
             self.edges.len()
         } else {
-            self.edges.iter().filter(|&&(a, _)| (a as f64) * hz_bin < khz as f64 * 1000.0).count().max(1)
+            self.edges
+                .iter()
+                .filter(|&&(a, _)| (a as f64) * hz_bin < khz as f64 * 1000.0)
+                .count()
+                .max(1)
         };
         if k != self.k {
             self.k = k;
@@ -416,7 +487,10 @@ impl Echtzeit {
                     end: 0,
                 },
                 EBlock::Mamba(zm, _) => Zust::Mamba {
-                    tail: Some(Tensor::<3>::zeros([k, zm.vor.inner, zm.vor.conv_w.dims()[2] - 1], &dev)),
+                    tail: Some(Tensor::<3>::zeros(
+                        [k, zm.vor.inner, zm.vor.conv_w.dims()[2] - 1],
+                        &dev,
+                    )),
                     h: Some(Tensor::<3>::zeros([k, zm.vor.state, zm.vor.inner], &dev)),
                 },
             })
@@ -457,7 +531,11 @@ impl Echtzeit {
 
     /// Wie `schritt`; `melde` erhält Zwischenstände des (letzten) Netzdurchlaufs als flache CPU-Vektoren:
     /// spek_re/spek_im [F, bins], encoder und block{i} [Bänder, F, W], raw [bins, F, 4] (Goldtest).
-    pub fn schritt_mit(&mut self, block: &[f32], melde: Option<&mut dyn FnMut(&str, Vec<f32>)>) -> Vec<f32> {
+    pub fn schritt_mit(
+        &mut self,
+        block: &[f32],
+        melde: Option<&mut dyn FnMut(&str, Vec<f32>)>,
+    ) -> Vec<f32> {
         let mut leer = |_: &str, _: Vec<f32>| {};
         let an = melde.is_some();
         let m: &mut dyn FnMut(&str, Vec<f32>) = match melde {
@@ -502,7 +580,11 @@ impl Echtzeit {
                 let start = (f * HOP) as i64 - HALB as i64;
                 for i in 0..N_FFT {
                     let j = start + i as i64;
-                    let x = if j >= self.audio_basis as i64 && (j as usize) < ende { self.audio[j as usize - self.audio_basis] } else { 0.0 };
+                    let x = if j >= self.audio_basis as i64 && (j as usize) < ende {
+                        self.audio[j as usize - self.audio_basis]
+                    } else {
+                        0.0
+                    };
                     buf[i] = x * self.fen[i];
                 }
                 self.fwd.process(&mut buf, &mut spec).expect("rfft");
@@ -513,7 +595,12 @@ impl Echtzeit {
 
     /// Netz über n neue Rahmen: Encoder (LayerNorm CPU, Matmul GPU) → 7 Blöcke mit Zustand → Köpfe → je Rahmen
     /// [Bins unter der Grenze][4] auf der CPU.
-    fn netz(&mut self, spek: &[(Vec<f32>, Vec<f32>)], melde: &mut dyn FnMut(&str, Vec<f32>), an: bool) -> Vec<Vec<[f32; 4]>> {
+    fn netz(
+        &mut self,
+        spek: &[(Vec<f32>, Vec<f32>)],
+        melde: &mut dyn FnMut(&str, Vec<f32>),
+        an: bool,
+    ) -> Vec<Vec<[f32; 4]>> {
         let (k, f) = (self.k, spek.len());
         // Encoder-Eingang: je Band re/im verschränkt (view_as_real), LayerNorm, auf max_ein aufgefüllt
         let mut ein = vec![0f32; k * f * self.max_ein];
@@ -533,9 +620,13 @@ impl Echtzeit {
         }
         let nb = self.edges.len();
         // Bandgrenze: nur die ersten k Bänder der gestapelten Gewichte (Sicht auf die vorderen Zeilen, zusammenhängend)
-        let schnitt = move |t: &Tensor<3>| if k < nb { t.clone().narrow(0, 0, k) } else { t.clone() };
+        let schnitt =
+            move |t: &Tensor<3>| if k < nb { t.clone().narrow(0, 0, k) } else { t.clone() };
         let x = Tensor::<3>::from_data(TensorData::new(ein, [k, f, self.max_ein]), &self.dev);
-        let mut x = x.matmul(schnitt(&self.enc_w)) + schnitt(&self.enc_b) + schnitt(&self.band_emb) + self.vor_emb.clone();
+        let mut x = x.matmul(schnitt(&self.enc_w))
+            + schnitt(&self.enc_b)
+            + schnitt(&self.band_emb)
+            + self.vor_emb.clone();
         let lies = |t: &Tensor<3>| t.clone().into_data().try_into_vec::<f32>().expect("lesen");
         if an {
             melde("encoder", lies(&x));
@@ -693,7 +784,10 @@ impl Echtzeit {
                     let (c0, c1) = (r[2].tanh(), r[3].tanh());
                     let n = (c0 * c0 + c1 * c1).sqrt().max(1.0);
                     let betrag = GRENZE * (sr * sr + si * si).sqrt();
-                    Complex::new(sr * m0 - si * m1 + c0 / n * betrag, sr * m1 + si * m0 + c1 / n * betrag)
+                    Complex::new(
+                        sr * m0 - si * m1 + c0 / n * betrag,
+                        sr * m1 + si * m0 + c1 / n * betrag,
+                    )
                 } else {
                     // oberhalb der Bandgrenze: Korrektur = −Spektrum, Ausgang dort still (bandgrenze.py)
                     Complex::new(-sr, -si)
@@ -758,7 +852,9 @@ impl Echtzeit {
     /// Attention-Zustand von Block i für den Goldtest: (Schlüssel, Werte) je [Bänder, H, end, hd] und end.
     pub fn kv(&self, i: usize) -> Option<(Vec<f32>, Vec<f32>, usize)> {
         let Zust::Kv { k, v, end } = &self.zust[i] else { return None };
-        let lies = |t: &Option<Tensor<4>>| t.clone().unwrap().narrow(2, 0, *end).into_data().try_into_vec::<f32>().expect("lesen");
+        let lies = |t: &Option<Tensor<4>>| {
+            t.clone().unwrap().narrow(2, 0, *end).into_data().try_into_vec::<f32>().expect("lesen")
+        };
         Some((lies(k), lies(v), *end))
     }
 
@@ -767,7 +863,8 @@ impl Echtzeit {
     pub fn mamba(&self, i: usize) -> Option<(Vec<f32>, Vec<f32>)> {
         let Zust::Mamba { tail, h } = &self.zust[i] else { return None };
         let t = tail.clone().unwrap().into_data().try_into_vec::<f32>().expect("lesen");
-        let h = h.clone().unwrap().swap_dims(1, 2).into_data().try_into_vec::<f32>().expect("lesen");
+        let h =
+            h.clone().unwrap().swap_dims(1, 2).into_data().try_into_vec::<f32>().expect("lesen");
         Some((t, h))
     }
 

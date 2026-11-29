@@ -60,8 +60,14 @@ impl Roh {
             let shape = v.shape().to_vec();
             let d = v.data();
             let werte: Vec<f32> = match v.dtype() {
-                safetensors::Dtype::F32 => d.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect(),
-                safetensors::Dtype::I32 => d.chunks_exact(4).map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f32).collect(),
+                safetensors::Dtype::F32 => d
+                    .chunks_exact(4)
+                    .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                    .collect(),
+                safetensors::Dtype::I32 => d
+                    .chunks_exact(4)
+                    .map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f32)
+                    .collect(),
                 other => panic!("{name}: Typ {other:?} nicht vorgesehen"),
             };
             t.insert(name.to_string(), (shape, werte));
@@ -77,14 +83,22 @@ impl Roh {
     /// and the three `cfg.*` values. A file that already carries them is left as is.
     pub fn lade_hf(pfad: &str) -> Result<Self, String> {
         let bytes = std::fs::read(pfad).map_err(|e| format!("{pfad}: {e}"))?;
-        let (_, meta) = safetensors::SafeTensors::read_metadata(&bytes).map_err(|e| format!("{pfad}: {e}"))?;
+        let (_, meta) =
+            safetensors::SafeTensors::read_metadata(&bytes).map_err(|e| format!("{pfad}: {e}"))?;
         let mut r = Roh { t: HashMap::new() };
-        let st = safetensors::SafeTensors::deserialize(&bytes).map_err(|e| format!("{pfad}: {e}"))?;
+        let st =
+            safetensors::SafeTensors::deserialize(&bytes).map_err(|e| format!("{pfad}: {e}"))?;
         for (name, v) in st.tensors() {
             let d = v.data();
             let werte: Vec<f32> = match v.dtype() {
-                safetensors::Dtype::F32 => d.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect(),
-                safetensors::Dtype::I32 => d.chunks_exact(4).map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f32).collect(),
+                safetensors::Dtype::F32 => d
+                    .chunks_exact(4)
+                    .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                    .collect(),
+                safetensors::Dtype::I32 => d
+                    .chunks_exact(4)
+                    .map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f32)
+                    .collect(),
                 other => return Err(format!("{name}: dtype {other:?} not supported")),
             };
             r.t.insert(name.to_string(), (v.shape().to_vec(), werte));
@@ -98,14 +112,17 @@ impl Roh {
             .and_then(|m| m.get("config"))
             .ok_or("checkpoint carries no config")
             .and_then(|s| serde_json::from_str(s).map_err(|_| "config is not JSON"))?;
-        let num = |k: &str| cfg.get(k).and_then(|v| v.as_f64()).ok_or(format!("config.{k} missing"));
+        let num =
+            |k: &str| cfg.get(k).and_then(|v| v.as_f64()).ok_or(format!("config.{k} missing"));
         let (sr, n_fft) = (num("sample_rate")?, num("n_fft")? as usize);
-        let plan = cfg.get("band_plan").and_then(|v| v.as_array()).ok_or("config.band_plan missing")?;
+        let plan =
+            cfg.get("band_plan").and_then(|v| v.as_array()).ok_or("config.band_plan missing")?;
         let (n_bins, hz_bin) = (n_fft / 2 + 1, sr / n_fft as f64);
         let mut edges: Vec<f32> = Vec::new();
         let mut start = 0usize;
         for pair in plan {
-            let pr = pair.as_array().filter(|a| a.len() == 2).ok_or("band_plan entry is not a pair")?;
+            let pr =
+                pair.as_array().filter(|a| a.len() == 2).ok_or("band_plan entry is not a pair")?;
             let (w_hz, upto_hz) = (pr[0].as_f64().unwrap_or(0.0), pr[1].as_f64().unwrap_or(0.0));
             // Python's round() is banker's rounding; every value in the shipped
             // plan is a whole number of bins plus a fraction away from .5, so
@@ -135,12 +152,20 @@ impl Roh {
         r.t.insert("decoder.shift".into(), (vec![half], out[half..].to_vec()));
         let ints = |k: &str| -> Result<Vec<f32>, String> {
             match cfg.get(k) {
-                Some(serde_json::Value::Array(a)) => Ok(a.iter().filter_map(|v| v.as_f64()).map(|v| v as f32).collect()),
-                Some(v) => v.as_f64().map(|v| vec![v as f32]).ok_or(format!("config.{k} is not a number")),
+                Some(serde_json::Value::Array(a)) => {
+                    Ok(a.iter().filter_map(|v| v.as_f64()).map(|v| v as f32).collect())
+                }
+                Some(v) => {
+                    v.as_f64().map(|v| vec![v as f32]).ok_or(format!("config.{k} is not a number"))
+                }
                 None => Err(format!("config.{k} missing")),
             }
         };
-        for (k, name) in [("lookahead_frames_choices", "cfg.vorschau_wahl"), ("attention_window_frames", "cfg.attention_fenster"), ("num_heads", "cfg.koepfe")] {
+        for (k, name) in [
+            ("lookahead_frames_choices", "cfg.vorschau_wahl"),
+            ("attention_window_frames", "cfg.attention_fenster"),
+            ("num_heads", "cfg.koepfe"),
+        ] {
             let v = ints(k)?;
             r.t.insert(name.into(), (vec![v.len()], v));
         }
@@ -205,14 +230,18 @@ pub(crate) struct Ln {
 impl Ln {
     /// Gewicht und Bias unter `{p}.weight` / `{p}.bias`.
     pub(crate) fn neu(r: &Roh, p: &str, dev: &Device) -> Self {
-        Ln { w: r.tensor::<1>(&format!("{p}.weight"), dev), b: r.tensor::<1>(&format!("{p}.bias"), dev) }
+        Ln {
+            w: r.tensor::<1>(&format!("{p}.weight"), dev),
+            b: r.tensor::<1>(&format!("{p}.bias"), dev),
+        }
     }
     /// Normiert über die letzte Achse: (x − Mittel) / √(Varianz + 1e-5) · w + b.
     pub(crate) fn f<const D: usize>(&self, x: Tensor<D>) -> Tensor<D> {
         let m = x.clone().mean_dim(D - 1);
         let d = x - m;
         let v = (d.clone() * d.clone()).mean_dim(D - 1);
-        d / v.add_scalar(1e-5).sqrt() * self.w.clone().unsqueeze::<D>() + self.b.clone().unsqueeze::<D>()
+        d / v.add_scalar(1e-5).sqrt() * self.w.clone().unsqueeze::<D>()
+            + self.b.clone().unsqueeze::<D>()
     }
 }
 
@@ -265,7 +294,13 @@ impl ZeitBlock {
             let half = t.dims()[3] / 2;
             let x1 = t.clone().narrow(3, 0, half);
             let x2 = t.narrow(3, half, half);
-            Tensor::cat(vec![x1.clone() * cos.clone() - x2.clone() * sin.clone(), x1 * sin.clone() + x2 * cos.clone()], 3)
+            Tensor::cat(
+                vec![
+                    x1.clone() * cos.clone() - x2.clone() * sin.clone(),
+                    x1 * sin.clone() + x2 * cos.clone(),
+                ],
+                3,
+            )
         };
         let o = exclusive(sdpa(rope(q), rope(k), v.clone()), v);
         let x = x + self.proj.f(heads_zurueck(o));
@@ -321,7 +356,12 @@ impl Mamba {
             conv_w: r.tensor::<3>(&format!("{p}.conv1d.weight"), dev),
             conv_b: r.tensor::<1>(&format!("{p}.conv1d.bias"), dev),
             x_proj: Lin::neu(r, &format!("{p}.x_proj.weight"), None, dev),
-            dt_proj: Lin::neu(r, &format!("{p}.dt_proj.weight"), Some(&format!("{p}.dt_proj.bias")), dev),
+            dt_proj: Lin::neu(
+                r,
+                &format!("{p}.dt_proj.weight"),
+                Some(&format!("{p}.dt_proj.bias")),
+                dev,
+            ),
             a: a_log.exp().neg(),
             d: r.tensor::<1>(&format!("{p}.D"), dev),
             out_proj: Lin::neu(r, &format!("{p}.out_proj.weight"), None, dev),
@@ -338,7 +378,9 @@ impl Mamba {
         let z = xz.narrow(2, self.inner, self.inner);
         // kausale Faltung: links k−1 Nullen, Länge bleibt (= padding k−1 und [..., :frames] in model.py)
         let opt = ConvOptions::new_with_padding([1], [(k - 1, 0)], [1], self.inner);
-        let u = silu(conv1d(u.swap_dims(1, 2), self.conv_w.clone(), Some(self.conv_b.clone()), opt)).swap_dims(1, 2);
+        let u =
+            silu(conv1d(u.swap_dims(1, 2), self.conv_w.clone(), Some(self.conv_b.clone()), opt))
+                .swap_dims(1, 2);
         let xp = self.x_proj.f(u.clone());
         let dt = xp.clone().narrow(2, 0, self.rank);
         let b = xp.clone().narrow(2, self.rank, self.state);
@@ -367,7 +409,15 @@ impl Mamba {
 ///       Schritte K + nch + K statt L (Zeit 176 → 16 + 11 + 16, Bänder 46 → 7 + 7 + 7); jeder Schritt arbeitet auf
 ///       [B, nch, 1, C, N], Spitzenspeicher ≈ 33 MB statt 530 MB je 5-D-Tensor.
 /// Ensures: gleiche Rechnung wie scan_schleife bis auf Rundung (e^{a·Σ} statt Π e^{a·Δ}; Exponent ≤ 0, kein Überlauf).
-fn scan_bloecke(u: Tensor<3>, delta: Tensor<3>, a: Tensor<2>, b: Tensor<3>, c: Tensor<3>, d: Tensor<1>, z: Tensor<3>) -> Tensor<3> {
+fn scan_bloecke(
+    u: Tensor<3>,
+    delta: Tensor<3>,
+    a: Tensor<2>,
+    b: Tensor<3>,
+    c: Tensor<3>,
+    d: Tensor<1>,
+    z: Tensor<3>,
+) -> Tensor<3> {
     let [bs, l, ch] = u.dims();
     let n = a.dims()[1];
     let k = ((l as f64).sqrt().ceil() as usize).max(1);
@@ -405,7 +455,7 @@ fn scan_bloecke(u: Tensor<3>, delta: Tensor<3>, a: Tensor<2>, b: Tensor<3>, c: T
         trag = blk(&p_end, j) * trag + blk(&h, j);
     }
     let ein = Tensor::cat(ein, 1); // [bs, nch, 1, ch, n]
-    // (3) getragenen Zustand jedem Rahmen zufügen
+                                   // (3) getragenen Zustand jedem Rahmen zufügen
     let mut cum = schritt(&dl, 0);
     for j in 0..k {
         if j > 0 {
@@ -420,7 +470,15 @@ fn scan_bloecke(u: Tensor<3>, delta: Tensor<3>, a: Tensor<2>, b: Tensor<3>, c: T
 
 /// Selektiver Scan als Schleife über die Rahmen (Referenz, langsam): h_t = e^{Δ_t A}·h + Δ_t u_t b_t,
 /// y_t = Σ_n c_t h_t + D u_t, y ·= silu(z). Gleiche Rechnung wie scan.selective_scan_reference.
-fn scan_schleife(u: Tensor<3>, delta: Tensor<3>, a: Tensor<2>, b: Tensor<3>, c: Tensor<3>, d: Tensor<1>, z: Tensor<3>) -> Tensor<3> {
+fn scan_schleife(
+    u: Tensor<3>,
+    delta: Tensor<3>,
+    a: Tensor<2>,
+    b: Tensor<3>,
+    c: Tensor<3>,
+    d: Tensor<1>,
+    z: Tensor<3>,
+) -> Tensor<3> {
     let [bs, l, ch] = u.dims();
     let n = a.dims()[1];
     let da = (delta.clone().unsqueeze_dim::<4>(3) * a.unsqueeze::<4>()).exp(); // [B, L, C, N]
@@ -428,8 +486,10 @@ fn scan_schleife(u: Tensor<3>, delta: Tensor<3>, a: Tensor<2>, b: Tensor<3>, c: 
     let mut h = Tensor::<3>::zeros([bs, ch, n], &u.device());
     let mut ys = Vec::with_capacity(l);
     for t in 0..l {
-        h = da.clone().narrow(1, t, 1).reshape([bs, ch, n]) * h + du.clone().narrow(1, t, 1).reshape([bs, ch, n]);
-        ys.push((h.clone() * c.clone().narrow(1, t, 1).reshape([bs, 1, n])).sum_dim(2)); // [B, C, 1]
+        h = da.clone().narrow(1, t, 1).reshape([bs, ch, n]) * h
+            + du.clone().narrow(1, t, 1).reshape([bs, ch, n]);
+        ys.push((h.clone() * c.clone().narrow(1, t, 1).reshape([bs, 1, n])).sum_dim(2));
+        // [B, C, 1]
     }
     let y = Tensor::cat(ys, 2).swap_dims(1, 2); // [B, L, C]
     (y + u * d.unsqueeze::<3>()) * silu(z)
@@ -450,7 +510,12 @@ impl BiMamba {
         BiMamba {
             vor: Mamba::neu(r, &format!("{p}.forward_blocks"), dev),
             rueck: Mamba::neu(r, &format!("{p}.backward_blocks"), dev),
-            out: Lin::neu(r, &format!("{p}.output_proj.weight"), Some(&format!("{p}.output_proj.bias")), dev),
+            out: Lin::neu(
+                r,
+                &format!("{p}.output_proj.weight"),
+                Some(&format!("{p}.output_proj.bias")),
+                dev,
+            ),
             norm: Ln::neu(r, &format!("{p}.norm"), dev),
         }
     }
@@ -490,18 +555,30 @@ impl Netz {
     pub fn lade(pfad: &str, dev: &Device) -> Self {
         let r = Roh::lade(pfad);
         let (_, e) = r.werte("edges");
-        let edges: Vec<(usize, usize)> = e.chunks_exact(2).map(|p| (p[0] as usize, p[1] as usize)).collect();
+        let edges: Vec<(usize, usize)> =
+            e.chunks_exact(2).map(|p| (p[0] as usize, p[1] as usize)).collect();
         let h = 8; // num_heads des Checkpoints (config), head_dim 64 bei Breite 512
         let enc = (0..edges.len())
-            .map(|i| (Ln::neu(&r, &format!("encoders.{i}.0"), dev),
-                      Lin::neu(&r, &format!("encoders.{i}.1.weight"), Some(&format!("encoders.{i}.1.bias")), dev)))
+            .map(|i| {
+                (
+                    Ln::neu(&r, &format!("encoders.{i}.0"), dev),
+                    Lin::neu(
+                        &r,
+                        &format!("encoders.{i}.1.weight"),
+                        Some(&format!("encoders.{i}.1.bias")),
+                        dev,
+                    ),
+                )
+            })
             .collect();
         let be = r.tensor::<2>("band_embedding", dev);
         let [nb, w] = be.dims();
         let band_emb = be.reshape([1, nb, 1, w]);
         let mut blocks = Vec::new();
         let mut i = 0;
-        while r.hat(&format!("blocks.{i}.time_transformer.norm1.weight")) || r.hat(&format!("blocks.{i}.time_mamba.norm.weight")) {
+        while r.hat(&format!("blocks.{i}.time_transformer.norm1.weight"))
+            || r.hat(&format!("blocks.{i}.time_mamba.norm.weight"))
+        {
             let p = format!("blocks.{i}");
             if r.hat(&format!("{p}.time_transformer.norm1.weight")) {
                 let t = format!("{p}.time_transformer");
@@ -509,34 +586,79 @@ impl Netz {
                 blocks.push(Block::Attention(
                     ZeitBlock {
                         norm1: Ln::neu(&r, &format!("{t}.norm1"), dev),
-                        qkv: Lin::neu(&r, &format!("{t}.attn.qkv.weight"), Some(&format!("{t}.attn.qkv.bias")), dev),
-                        proj: Lin::neu(&r, &format!("{t}.attn.proj.weight"), Some(&format!("{t}.attn.proj.bias")), dev),
+                        qkv: Lin::neu(
+                            &r,
+                            &format!("{t}.attn.qkv.weight"),
+                            Some(&format!("{t}.attn.qkv.bias")),
+                            dev,
+                        ),
+                        proj: Lin::neu(
+                            &r,
+                            &format!("{t}.attn.proj.weight"),
+                            Some(&format!("{t}.attn.proj.bias")),
+                            dev,
+                        ),
                         norm2: Ln::neu(&r, &format!("{t}.norm2"), dev),
-                        ffn1: Lin::neu(&r, &format!("{t}.ffn.0.weight"), Some(&format!("{t}.ffn.0.bias")), dev),
-                        ffn2: Lin::neu(&r, &format!("{t}.ffn.3.weight"), Some(&format!("{t}.ffn.3.bias")), dev),
+                        ffn1: Lin::neu(
+                            &r,
+                            &format!("{t}.ffn.0.weight"),
+                            Some(&format!("{t}.ffn.0.bias")),
+                            dev,
+                        ),
+                        ffn2: Lin::neu(
+                            &r,
+                            &format!("{t}.ffn.3.weight"),
+                            Some(&format!("{t}.ffn.3.bias")),
+                            dev,
+                        ),
                         h,
                     },
                     BandBlock {
                         norm1: Ln::neu(&r, &format!("{b}.norm1"), dev),
-                        in_proj: Lin::neu(&r, &format!("{b}.self_attn.in_proj_weight"), Some(&format!("{b}.self_attn.in_proj_bias")), dev),
-                        out_proj: Lin::neu(&r, &format!("{b}.self_attn.out_proj.weight"), Some(&format!("{b}.self_attn.out_proj.bias")), dev),
+                        in_proj: Lin::neu(
+                            &r,
+                            &format!("{b}.self_attn.in_proj_weight"),
+                            Some(&format!("{b}.self_attn.in_proj_bias")),
+                            dev,
+                        ),
+                        out_proj: Lin::neu(
+                            &r,
+                            &format!("{b}.self_attn.out_proj.weight"),
+                            Some(&format!("{b}.self_attn.out_proj.bias")),
+                            dev,
+                        ),
                         norm2: Ln::neu(&r, &format!("{b}.norm2"), dev),
-                        lin1: Lin::neu(&r, &format!("{b}.linear1.weight"), Some(&format!("{b}.linear1.bias")), dev),
-                        lin2: Lin::neu(&r, &format!("{b}.linear2.weight"), Some(&format!("{b}.linear2.bias")), dev),
+                        lin1: Lin::neu(
+                            &r,
+                            &format!("{b}.linear1.weight"),
+                            Some(&format!("{b}.linear1.bias")),
+                            dev,
+                        ),
+                        lin2: Lin::neu(
+                            &r,
+                            &format!("{b}.linear2.weight"),
+                            Some(&format!("{b}.linear2.bias")),
+                            dev,
+                        ),
                         h,
                     },
                 ));
             } else {
-                blocks.push(Block::Mamba(BiMamba::neu(&r, &format!("{p}.time_mamba"), dev), BiMamba::neu(&r, &format!("{p}.freq_mamba"), dev)));
+                blocks.push(Block::Mamba(
+                    BiMamba::neu(&r, &format!("{p}.time_mamba"), dev),
+                    BiMamba::neu(&r, &format!("{p}.freq_mamba"), dev),
+                ));
             }
             i += 1;
         }
         let heads = (0..edges.len())
             .map(|i| {
                 let p = format!("denoise_decoder.heads.{i}");
-                (Ln::neu(&r, &format!("{p}.0"), dev),
-                 Lin::neu(&r, &format!("{p}.1.weight"), Some(&format!("{p}.1.bias")), dev),
-                 Lin::neu(&r, &format!("{p}.3.weight"), Some(&format!("{p}.3.bias")), dev))
+                (
+                    Ln::neu(&r, &format!("{p}.0"), dev),
+                    Lin::neu(&r, &format!("{p}.1.weight"), Some(&format!("{p}.1.bias")), dev),
+                    Lin::neu(&r, &format!("{p}.3.weight"), Some(&format!("{p}.3.bias")), dev),
+                )
             })
             .collect();
         Netz {
@@ -567,8 +689,10 @@ impl Netz {
                 s.push(ang.sin());
             }
         }
-        (Tensor::<4>::from_data(TensorData::new(c, [1, 1, f, half]), &self.dev),
-         Tensor::<4>::from_data(TensorData::new(s, [1, 1, f, half]), &self.dev))
+        (
+            Tensor::<4>::from_data(TensorData::new(c, [1, 1, f, half]), &self.dev),
+            Tensor::<4>::from_data(TensorData::new(s, [1, 1, f, half]), &self.dev),
+        )
     }
 
     /// Spektrum re/im [1, bins, F] → Korrektur re/im [1, bins, F]; `melde` erhält jeden Zwischenstand.
@@ -579,7 +703,11 @@ impl Netz {
         self.k = if khz == 0 {
             self.edges.len()
         } else {
-            self.edges.iter().filter(|&&(a, _)| (a as f64) * hz_bin < khz as f64 * 1000.0).count().max(1)
+            self.edges
+                .iter()
+                .filter(|&&(a, _)| (a as f64) * hz_bin < khz as f64 * 1000.0)
+                .count()
+                .max(1)
         };
         self.k
     }
@@ -591,16 +719,26 @@ impl Netz {
 
     /// Spektrum re/im [1, bins, F] → Korrektur re/im [1, bins, F]; `melde` erhält jeden Zwischenstand.
     /// Oberhalb der Bandgrenze ist die Korrektur −Spektrum (Ausgang dort still; das Original liefert der Mix).
-    pub fn stufen(&self, s_re_voll: Tensor<3>, s_im_voll: Tensor<3>, mut melde: impl FnMut(&str, &Tensor<4>)) -> (Tensor<3>, Tensor<3>) {
+    pub fn stufen(
+        &self,
+        s_re_voll: Tensor<3>,
+        s_im_voll: Tensor<3>,
+        mut melde: impl FnMut(&str, &Tensor<4>),
+    ) -> (Tensor<3>, Tensor<3>) {
         let k = self.k.min(self.edges.len());
         let edges = &self.edges[..k];
         let [_, bins_voll, f] = s_re_voll.dims();
         let cut = edges[k - 1].1;
-        let (s_re, s_im) = (s_re_voll.clone().narrow(1, 0, cut), s_im_voll.clone().narrow(1, 0, cut));
+        let (s_re, s_im) =
+            (s_re_voll.clone().narrow(1, 0, cut), s_im_voll.clone().narrow(1, 0, cut));
         let bins = cut;
         let comps = Tensor::stack::<4>(vec![s_re.clone(), s_im.clone()], 3).swap_dims(1, 2); // [1, F, bins, 2]
-        let toks: Vec<Tensor<3>> = edges.iter().zip(&self.enc)
-            .map(|(&(a, e), (ln, lin))| lin.f(ln.f(comps.clone().narrow(2, a, e - a).reshape([1, f, 2 * (e - a)]))))
+        let toks: Vec<Tensor<3>> = edges
+            .iter()
+            .zip(&self.enc)
+            .map(|(&(a, e), (ln, lin))| {
+                lin.f(ln.f(comps.clone().narrow(2, a, e - a).reshape([1, f, 2 * (e - a)])))
+            })
             .collect();
         let mut x = Tensor::stack::<4>(toks, 1) + self.band_emb.clone().narrow(1, 0, k); // [1, bands, F, W]
         melde("encoder", &x);
@@ -624,7 +762,10 @@ impl Netz {
             melde(&format!("block{i}"), &x);
         }
         let x = x * self.dec_scale.clone() + self.dec_shift.clone();
-        let roh: Vec<Tensor<4>> = edges.iter().zip(&self.heads).enumerate()
+        let roh: Vec<Tensor<4>> = edges
+            .iter()
+            .zip(&self.heads)
+            .enumerate()
             .map(|(i, (&(a, e), (ln, l1, l2)))| {
                 let t = x.clone().narrow(1, i, 1).reshape([1, f, w]);
                 l2.f(gelu(l1.f(ln.f(t)))).reshape([1, f, e - a, 4])
@@ -635,8 +776,12 @@ impl Netz {
         let kanal = |i: usize| raw.clone().narrow(3, i, 1).reshape([1, bins, f]);
         let (md_re, md_im) = (tanh(kanal(0)).mul_scalar(2.0), tanh(kanal(1)).mul_scalar(2.0));
         let (c_re, c_im) = (tanh(kanal(2)), tanh(kanal(3)));
-        let norm = (c_re.clone() * c_re.clone() + c_im.clone() * c_im.clone()).sqrt().clamp_min(1.0);
-        let skal = (s_re.clone() * s_re.clone() + s_im.clone() * s_im.clone()).sqrt().mul_scalar(self.bound) / norm;
+        let norm =
+            (c_re.clone() * c_re.clone() + c_im.clone() * c_im.clone()).sqrt().clamp_min(1.0);
+        let skal = (s_re.clone() * s_re.clone() + s_im.clone() * s_im.clone())
+            .sqrt()
+            .mul_scalar(self.bound)
+            / norm;
         let re = s_re.clone() * md_re.clone() - s_im.clone() * md_im.clone() + c_re * skal.clone();
         let im = s_re * md_im + s_im * md_re + c_im * skal;
         if cut < bins_voll {
@@ -653,7 +798,6 @@ impl Netz {
         self.stufen(s_re, s_im, |_, _| {})
     }
 }
-
 
 /// Ein Fenster Ton → isolierter Ton: STFT → Netz → Audio + iSTFT(Korrektur), wie VoiceIsolatorNetwork.forward.
 pub struct Isolator {
@@ -680,7 +824,10 @@ impl Isolator {
         let t = |v: Vec<f32>| Tensor::<3>::from_data(TensorData::new(v, [1, b, f]), &self.dev);
         let (k_re, k_im) = self.netz.vorwaerts(t(re), t(im));
         // Pitfall: beide Teile in einem Stück lesen (ein Abschluss des Fusion-Stroms).
-        let k = Tensor::cat(vec![k_re, k_im], 0).into_data().try_into_vec::<f32>().expect("Korrektur lesen");
+        let k = Tensor::cat(vec![k_re, k_im], 0)
+            .into_data()
+            .try_into_vec::<f32>()
+            .expect("Korrektur lesen");
         let (kr, ki) = k.split_at(b * f);
         let d = self.stft.zurueck(kr, ki, f, x.len());
         x.iter().zip(d).map(|(a, b)| a + b).collect()

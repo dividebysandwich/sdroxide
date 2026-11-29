@@ -30,7 +30,9 @@ impl Stft {
     /// Plant rFFT/irFFT und rechnet das periodische Hann-Fenster (in f64, gespeichert f32).
     pub fn neu(n: usize, hop: usize) -> Self {
         let mut p = RealFftPlanner::<f32>::new();
-        let win = (0..n).map(|i| (0.5 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / n as f64).cos()) as f32).collect();
+        let win = (0..n)
+            .map(|i| (0.5 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / n as f64).cos()) as f32)
+            .collect();
         Stft { n, hop, win, fwd: p.plan_fft_forward(n), inv: p.plan_fft_inverse(n) }
     }
 
@@ -86,7 +88,8 @@ impl Stft {
         let norm = 1.0 / n as f32;
         for t in 0..frames {
             for k in 0..b {
-                spec[k] = realfft::num_complex::Complex::new(re[k * frames + t], im[k * frames + t]);
+                spec[k] =
+                    realfft::num_complex::Complex::new(re[k * frames + t], im[k * frames + t]);
             }
             spec[0].im = 0.0;
             spec[b - 1].im = 0.0;
@@ -100,7 +103,11 @@ impl Stft {
         (0..len)
             .map(|i| {
                 let j = h + i;
-                if j < total && wsum[j] > 1e-11 { ola[j] / wsum[j] } else { 0.0 }
+                if j < total && wsum[j] > 1e-11 {
+                    ola[j] / wsum[j]
+                } else {
+                    0.0
+                }
             })
             .collect()
     }

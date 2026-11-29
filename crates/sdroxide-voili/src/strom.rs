@@ -22,8 +22,8 @@
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
 use crate::echtzeit::{Echtzeit, STUECK};
@@ -145,11 +145,13 @@ impl Strom {
 
     pub fn zustand(&self) -> Zustand {
         match self.geteilt.status.load(Ordering::Acquire) {
-            S_DOWNLOAD => {
-                Zustand::Herunterladen(self.geteilt.promille.load(Ordering::Relaxed) as f32 / 1000.0)
-            }
+            S_DOWNLOAD => Zustand::Herunterladen(
+                self.geteilt.promille.load(Ordering::Relaxed) as f32 / 1000.0,
+            ),
             S_BEREIT => Zustand::Bereit,
-            S_FEHLER => Zustand::Fehler(self.geteilt.fehler.lock().map(|s| s.clone()).unwrap_or_default()),
+            S_FEHLER => {
+                Zustand::Fehler(self.geteilt.fehler.lock().map(|s| s.clone()).unwrap_or_default())
+            }
             _ => Zustand::Laden,
         }
     }
@@ -299,7 +301,9 @@ fn arbeiter(dir: PathBuf, g: Arc<Geteilt>, rx: Receiver<Auftrag>, tx: Sender<(u6
                     rt.zuruecksetzen();
                 }
                 gen_jetzt = Some(gen);
-                let y = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| rt.schritt(&block))) {
+                let y = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    rt.schritt(&block)
+                })) {
                     Ok(y) => y,
                     Err(_) => return fehler(&g, "the GPU step failed".into()),
                 };

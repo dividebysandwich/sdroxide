@@ -283,7 +283,7 @@ rtrb.workspace = true
 nu-ansi-term = "0.50"
 
 [features]
-default = ["soapy", "rtl433"]
+default = ["soapy", "rtl433", "voili"]
 # SoapySDR device support. Turn off (`--no-default-features`) for a CAT-only
 # binary that builds and runs without libSoapySDR installed.
 soapy = ["sdroxide-radio/soapy"]
@@ -294,6 +294,9 @@ rtl433 = ["sdroxide-radio/rtl433"]
 # Bundle the trunk-built web client into the binary (run `trunk build
 # --release` in crates/sdroxide-web first).
 embed-web = ["sdroxide-server/embed-web"]
+# Voili, the Inworld Voice Isolator as an NR engine (Burn on the GPU; the model
+# is fetched once at first use). Turn off for a build without Burn.
+voili = ["sdroxide-radio/voili"]
 
 # `cargo deb` packaging (used by the release workflow with --no-build after a
 # `--features embed-web` release build).

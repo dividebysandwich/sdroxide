@@ -8827,6 +8827,7 @@ dependencies = [
  "rubato 5.0.0",
  "rustfft",
  "sdroxide-types",
+ "sdroxide-voili",
 ]
 
 [[package]]

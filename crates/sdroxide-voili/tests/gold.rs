@@ -14,7 +14,8 @@ use sdroxide_voili::Roh;
 
 fn paths() -> (String, String) {
     let hf = std::env::var("VOILI_HF").expect("VOILI_HF: path of denoiser_realtime.safetensors");
-    let dir = std::env::var("VOILI_DIR").expect("VOILI_DIR: directory of the Python export and gold");
+    let dir =
+        std::env::var("VOILI_DIR").expect("VOILI_DIR: directory of the Python export and gold");
     (hf, dir)
 }
 
@@ -32,7 +33,14 @@ fn the_checkpoint_loader_derives_what_the_export_wrote() {
     let (hf, dir) = paths();
     let ours = Roh::lade_hf(&hf).expect("checkpoint loads");
     let export = Roh::lade(&format!("{dir}/echtzeit.safetensors"));
-    for name in ["edges", "decoder.scale", "decoder.shift", "cfg.vorschau_wahl", "cfg.attention_fenster", "cfg.koepfe"] {
+    for name in [
+        "edges",
+        "decoder.scale",
+        "decoder.shift",
+        "cfg.vorschau_wahl",
+        "cfg.attention_fenster",
+        "cfg.koepfe",
+    ] {
         let (a, b) = (ours.werte(name).1, export.werte(name).1);
         let d = max_abs(a, b);
         println!("{name}: {} values, max |Δ| {d:e}", a.len());
@@ -70,7 +78,7 @@ fn the_stream_from_the_checkpoint_matches_pytorch() {
 #[test]
 #[ignore]
 fn the_stream_filter_is_pytorch_delayed_by_its_latency() {
-    use sdroxide_voili::strom::{LATENCY, MODEL_FILE, Strom, Zustand};
+    use sdroxide_voili::strom::{Strom, Zustand, LATENCY, MODEL_FILE};
     let (hf, dir) = paths();
     let gold = Roh::lade(&format!("{dir}/gold-echtzeit.safetensors"));
     let tmp = std::env::temp_dir().join(format!("voili-test-{}", std::process::id()));
@@ -105,7 +113,7 @@ fn the_stream_filter_is_pytorch_delayed_by_its_latency() {
 #[test]
 #[ignore]
 fn at_real_pace_the_gpu_keeps_up() {
-    use sdroxide_voili::strom::{MODEL_FILE, Strom, Zustand};
+    use sdroxide_voili::strom::{Strom, Zustand, MODEL_FILE};
     let (hf, dir) = paths();
     let gold = Roh::lade(&format!("{dir}/gold-echtzeit.safetensors"));
     let tmp = std::env::temp_dir().join(format!("voili-pace-{}", std::process::id()));
