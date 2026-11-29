@@ -230,7 +230,8 @@ fn report_constellation(c: &sdroxide_types::DrmConstellation) {
     let rms = (sum_sq / n).sqrt();
     let half_spacing = levels.first().copied().unwrap_or(0.5);
     println!(
-        "constel {}-QAM {} pts \u{00b7} rms |z|={:.3} (ideal 1.000) \u{00b7}          rms error={:.3} worst={:.3} (half-spacing {:.3})",
+        "constel {}-QAM {} pts \u{00b7} rms |z|={:.3} (ideal 1.000) \u{00b7} \
+         rms error={:.3} worst={:.3} (half-spacing {:.3})",
         c.qam,
         c.len(),
         (rms_mag / n).sqrt(),

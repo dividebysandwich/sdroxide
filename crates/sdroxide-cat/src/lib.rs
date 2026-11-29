@@ -1780,7 +1780,8 @@ fn with_family_serial_limits(mut cfg: CatConfig) -> CatConfig {
             warn!(
                 asked = cfg.serial.baud,
                 using = RS_HFIQ_BAUD,
-                "an RS-HFIQ's serial port runs at one rate and has no setting for it;                  opening at that rate instead"
+                "an RS-HFIQ's serial port runs at one rate and has no setting for it; \
+                 opening at that rate instead"
             );
         }
         cfg.serial.baud = RS_HFIQ_BAUD;

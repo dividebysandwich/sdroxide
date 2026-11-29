@@ -624,7 +624,8 @@ impl IcomNetSource {
         self.pending.retain(|u| !matches!(u, ControlUpdate::Freq(_)));
         if self.dial.vfo == 0.0 {
             tracing::warn!(
-                "Icom LAN: the radio did not report its frequency at connect; the display                  will adopt it on the first poll instead"
+                "Icom LAN: the radio did not report its frequency at connect; the display \
+                 will adopt it on the first poll instead"
             );
         }
     }

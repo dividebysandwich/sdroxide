@@ -4039,10 +4039,14 @@ impl Qo100AutoStop {
     fn notice(self) -> &'static str {
         match self {
             Qo100AutoStop::NotConverging => {
-                "QO-100 auto-correct switched off: the offset is being written but the beacon is                  not moving. If this station has a transverter row covering 10489.750 MHz, check                  that it is the one being corrected; otherwise check that the receiver reopens."
+                "QO-100 auto-correct switched off: the offset is being written but the beacon is \
+                 not moving. If this station has a transverter row covering 10489.750 MHz, check \
+                 that it is the one being corrected; otherwise check that the receiver reopens."
             }
             Qo100AutoStop::Runaway => {
-                "QO-100 auto-correct switched off: it has moved the converter offset further than                  any LNB should need. The offset it has written is unlikely to be right — check                  Settings ▸ Radio ▸ Converter."
+                "QO-100 auto-correct switched off: it has moved the converter offset further than \
+                 any LNB should need. The offset it has written is unlikely to be right — check \
+                 Settings ▸ Radio ▸ Converter."
             }
         }
     }

@@ -489,7 +489,8 @@ pub const CELESTRAK_GROUPS: &[CelestrakGroup] = &[
     CelestrakGroup {
         name: "Amateur radio",
         url: "https://celestrak.org/NORAD/elements/gp.php?GROUP=amateur&FORMAT=tle",
-        hint: "Every amateur-radio satellite. The curated few keep their orbit rings and                labels; the rest are dots unless ALL SATS is on.",
+        hint: "Every amateur-radio satellite. The curated few keep their orbit rings and \
+               labels; the rest are dots unless ALL SATS is on.",
         default_on: true,
         // Ninety rings at once is unreadable, and no rings at all leaves ninety
         // anonymous dots — so the curated few, which is the middle position.
@@ -498,7 +499,8 @@ pub const CELESTRAK_GROUPS: &[CelestrakGroup] = &[
     CelestrakGroup {
         name: "ISS",
         url: "https://celestrak.org/NORAD/elements/gp.php?CATNR=25544&FORMAT=tle",
-        hint: "The ISS on its own, from its own element set — fresher than the copy in the                amateur group, and it keeps working if you unsubscribe from that.",
+        hint: "The ISS on its own, from its own element set — fresher than the copy in the \
+               amateur group, and it keeps working if you unsubscribe from that.",
         default_on: true,
         orbits: OrbitRings::All,
     },
@@ -526,7 +528,8 @@ pub const CELESTRAK_GROUPS: &[CelestrakGroup] = &[
     CelestrakGroup {
         name: "Last 30 days' launches",
         url: "https://celestrak.org/NORAD/elements/gp.php?GROUP=last-30-days&FORMAT=tle",
-        hint: "Anything launched in the last month — where a brand-new amateur satellite shows                up first",
+        hint: "Anything launched in the last month — where a brand-new amateur satellite shows \
+               up first",
         default_on: false,
         orbits: OrbitRings::Curated,
     },

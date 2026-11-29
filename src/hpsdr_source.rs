@@ -229,9 +229,13 @@ impl HpsdrSource {
             // operator of a Hermes, an ANAN or a Red Pitaya after a
             // Hermes-Lite 2's IO board gives them nowhere to look.
             let wiring = if board.has_io_board() {
-                "on a Hermes-Lite 2 that is the IO board's PureSignal input, with the IO board's                  receive input set to match"
+                "on a Hermes-Lite 2 that is the IO board's PureSignal input, with the IO board's \
+                 receive input set to match"
             } else {
-                "this board has no IO board to switch it in, so the coupler and its attenuator                  have to reach a receive input the T/R switch does not take away on transmit —                  an ANAN's RX port, or an external relay that switches the coupler into the                  receive input for the length of the over"
+                "this board has no IO board to switch it in, so the coupler and its attenuator \
+                 have to reach a receive input the T/R switch does not take away on transmit — \
+                 an ANAN's RX port, or an external relay that switches the coupler into the \
+                 receive input for the length of the over"
             };
             tracing::info!(
                 "HPSDR: PureSignal is on — this receiver, the first one, is the feedback path, \

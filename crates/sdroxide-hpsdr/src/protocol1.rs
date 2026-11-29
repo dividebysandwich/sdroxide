@@ -629,7 +629,8 @@ pub(crate) fn run(ctx: ThreadCtx) {
     }
     if stale > 0 {
         tracing::info!(
-            "HPSDR P1: the radio was already streaming — {stale} datagram(s) from the previous              session dropped before starting"
+            "HPSDR P1: the radio was already streaming — {stale} datagram(s) from the previous \
+             session dropped before starting"
         );
     }
 
