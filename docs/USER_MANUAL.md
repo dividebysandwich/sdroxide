@@ -15364,9 +15364,14 @@ the meter switches to transmit, and the interlock that stops sdroxide keying on
 top of you starts working, at the same speed.
 
 Most opto-isolated interfaces pull the line *down* when the rig keys, so leave
-**Transmitting is a high line** off unless yours does the opposite. On a station
-with more than one radio, **Belongs to radio** says which tab the sensed
-transceiver is.
+**Transmitting is a high line** off unless yours does the opposite. The sense
+input always belongs to the radio whose tab the switch is set up on.
+
+**Upgrading a multi-radio station:** before switches were per radio, one switch
+served every tab and its sense input named the tab of the transceiver it was
+wired to. That switch now belongs to the first radio. If it was wired to another
+tab's transceiver, a notice says so at start-up: set the switch up again on that
+radio's **Settings → Radio** tab and turn it off on the first one.
 
 #### 6.11.4 Wire it so that a dead relay is the safe one
 
@@ -17602,7 +17607,7 @@ and not the station's.
 | `input.json` | JSON | Control inputs: keyboard bindings, panadapter mouse behaviour, mouse-button bindings, and the MIDI controller mapping. Belongs to the machine running the user interface, not the engine. |
 | `remote_login.json` | JSON | A sign-in to *somebody else's* server that you asked this client to remember ([§8.3](#83-sign-in-who-may-operate-the-station)). Written only when the **Remember on this device** box is ticked, holds the password in plaintext, and deleted when you untick it or the server refuses it. Belongs to the user interface, like `input.json`; the browser client keeps the same thing in local storage instead. |
 | `satellites.json` | JSON | Satellite additions for the 3D tracker: subscribed element-set listings, element sets pasted in by hand, and frequency entries that override the built-in table. Belongs to the engine, like `net.json`: the listings are fetched and cached where the radio is, so remote and browser clients track the same satellites. |
-| `relay.json` | JSON | The station's external transmit/receive switch ([§6.11](#611-tr-switch-protecting-the-receiver-on-transmit)): which relay board or contact closure, the contact table, the sequencer's lead and hold times, what to do if it stops answering, and the transmit sense input. Belongs to the engine — the relay is bolted to the antenna — so remote and browser clients set up the real one. |
+| `relay.json` | JSON | Per radio (`radio-N/relay.json`; the first radio's is at the root): that radio's external transmit/receive switch ([§6.11](#611-tr-switch-protecting-the-receiver-on-transmit)): which relay board or contact closure, the contact table, the sequencer's lead and hold times, what to do if it stops answering, and the transmit sense input. Belongs to the engine — the relay is bolted to the antenna — so remote and browser clients set up the real one. |
 | `broadcast_stations.json` | JSON | *Your own* broadcast stations and corrections, merged over the downloaded schedule ([§10.6](#106-broadcast-stations-on-longwave-and-shortwave)). Never written by sdroxide, and absent until you create it. |
 | `broadcast/` | CSV | The broadcasting season's schedule as downloaded from eibispace.de, one file per season. Managed by sdroxide: refetched when the season changes, and safe to delete. |
 | `sstv_messages.json` | JSON | The overlay message stored for each of the ten SSTV transmit slots. |

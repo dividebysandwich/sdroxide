@@ -233,7 +233,7 @@ fn station_owned(n: u32, owner: usize, cfg: RelayConfig, caps: DeviceCaps) -> St
     // install below landed first and the engine then replaced the fake board
     // with the `None` its (empty) `relay.json` asked for. Three of these tests
     // failed that way, and only when the whole suite was running.
-    st.wait(owner, "the  engine's own T/R switch to settle", |ev| {
+    st.wait(owner, "the engine's own T/R switch to settle", |ev| {
         matches!(ev, RadioEvent::RelayStatus(_))
     });
     st.hub.install(

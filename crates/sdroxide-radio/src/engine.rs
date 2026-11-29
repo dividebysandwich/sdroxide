@@ -11360,7 +11360,10 @@ impl Engine {
                 self.emit_station_config();
                 return;
             }
-            SetRelayConfig(cfg) => {
+            SetRelayConfig(mut cfg) => {
+                // The legacy tab index means nothing per radio; saving clears
+                // it, so the operator's own save ends the notice in `sync_relay`.
+                cfg.sense.radio = 0;
                 if let Err(e) = self.store.save_relay_config(&cfg) {
                     warn!("saving T/R switch config: {e}");
                 }
@@ -14813,6 +14816,22 @@ impl Engine {
         // this radio's, so whatever tab number a configuration carried over
         // from the shared-switch days says, the edge is this engine's.
         let mut cfg = self.relay_cfg.clone();
+        if cfg.enabled() && cfg.sense.line != sdroxide_types::SenseLine::Off && cfg.sense.radio != 0
+        {
+            // A shared switch from before switches were per radio, whose sense
+            // line was wired to the transceiver on another tab (`sense.radio`
+            // was that tab's zero-based index). It now follows this radio's
+            // key-downs alone, which on such a station is the wrong one: say
+            // so rather than ground the wrong antenna quietly.
+            let why = format!(
+                "the T/R switch is now per radio: this one was set up for the transmitter on \
+                 radio tab {} and now follows this radio only — set it up on that radio's \
+                 Settings → Radio tab instead",
+                cfg.sense.radio + 1
+            );
+            warn!("T/R switch: {why}");
+            self.notice(&why);
+        }
         cfg.sense.radio = self.instance;
         // Close the old one *first*. Its thread owns a serial port or a device
         // node, and the new configuration is very often the same one with a
