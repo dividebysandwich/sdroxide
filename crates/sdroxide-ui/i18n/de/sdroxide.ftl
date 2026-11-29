@@ -2233,24 +2233,7 @@ topbar-sam-tau-mid = 0,5 s
 topbar-sam-tau-long = 1 s
 topbar-sam-tau-hint = MRC-Mittelungszeit der Seitenbandgüte; kürzer folgt schnellem Fading, länger ruhiger
 topbar-nr-filters = FILTER
-topbar-sk-filter-hint = SK-Nachfilter verfeinert neuronale oder andere Rauschentfernung: bestraft Restrauschen
-    (Filter resoniert, dadurch Echo) · Filter von HDZ
-topbar-sk-filter-tau-hint = Zeitkonstante tau: lang = Filterkurve, kurz (0,1 s) = auch Silbentor
-topbar-sk-filter-open = auf
-topbar-sk-filter-close = zu
-topbar-sk-filter-open-hint = Öffnen: wie schnell ein Bin aufgeht, wenn dort gesprochen wird
-topbar-sk-filter-close-hint = Schließen: wie schnell es danach zugeht; kurz = weniger Nachhall
-topbar-sk-filter-width = Breite
-topbar-sk-filter-width-hint = Glättung der Maske, ±Bins à 47 Hz; breiter = weniger Klingeln, gröber
-topbar-sk-filter-after-nr = nach NR
-topbar-sk-filter-after-nr-hint = SK hinter RNN/DFNR — und damit hinter der AGC: was das Filter wegnimmt, bleibt weg (dafür der Booster daneben); aus: vor der AGC, die den Pegel ausgleicht
-topbar-sk-filter-boost-hint = Anhebung nach dem SK-Filter, 0–18 dB (5 dB), weich unter Vollaussteuerung begrenzt: hinter NR gleicht sonst niemand den Pegel aus, den das Filter wegnimmt
-topbar-sk-filter-boost-before-nr = Vor NR gleicht die AGC den Pegel aus; der Booster wirkt nur hinter NR
-topbar-sk-filter-caption = SK-NACHFILTER
-topbar-sk-filter-reset-hint = SK auf Grundwerte: τ 0,1 s, auf 0,01 s, zu 1 s, Breite ±1, vor NR
-topbar-sk-filter-before-nr = vor NR
-topbar-sk-preset-hint = Klick lädt, Rechtsklick speichert die aktuellen Werte
-    { $values }
+topbar-sk-filter-hint = SK-Nachfilter verfeinert neuronale oder andere Rauschentfernung: bestraft Restrauschen. Festes Rezept: τ 0,10 s, auf 0,010 s, zu 0,11 s, Breite ±3, nach NR, +6 dB.
 topbar-hum-filter-hint = Hochpass 300 Hz: Netzbrumm 50/60 Hz und Oberwellen
 topbar-tone = TON
 topbar-ctcss-dcs-no-sub-audible = CTCSS / DCS — kein Unterton auf diesem Signal

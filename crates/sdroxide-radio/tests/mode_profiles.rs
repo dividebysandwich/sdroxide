@@ -496,13 +496,13 @@ fn the_nr_filters_survive_a_restart() {
                 tau_s: 2.0,
                 open_s: f32::NAN,
                 close_s: f32::NAN,
-                width: 3,
+                width: 5,
                 after_nr: false,
-                boost_db: 6.0,
+                boost_db: 9.0,
             },
         );
         let _ = wait_for(&h, "USB's HUM and SK on", |s| {
-            s.rx[0].hum_filter && s.rx[0].sk_filter && s.rx[0].sk_filter_width == 3
+            s.rx[0].hum_filter && s.rx[0].sk_filter && s.rx[0].sk_filter_width == 5
         });
         stop(h);
     }
@@ -512,9 +512,9 @@ fn the_nr_filters_survive_a_restart() {
         s.rx[0].mode == Mode::Usb && s.rx[0].hum_filter && s.rx[0].sk_filter
     });
     assert!((s.rx[0].sk_filter_tau_s - 2.0).abs() < 1e-6, "the time constant comes back");
-    assert_eq!(s.rx[0].sk_filter_width, 3, "the width comes back");
+    assert_eq!(s.rx[0].sk_filter_width, 5, "the width comes back");
     assert!(!s.rx[0].sk_filter_after_nr, "the place before NR comes back");
-    assert!((s.rx[0].sk_filter_boost_db - 6.0).abs() < 1e-6, "the SK boost comes back");
+    assert!((s.rx[0].sk_filter_boost_db - 9.0).abs() < 1e-6, "the SK boost comes back");
     stop(h);
 
     // And another mode keeps its own: LSB never had them switched on.

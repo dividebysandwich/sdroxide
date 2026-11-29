@@ -254,7 +254,7 @@ pub const SK_FILTER_DEFAULT_AFTER_NR: bool = true;
 /// The SK boost the NR menu offers, in dB.
 pub const SK_FILTER_BOOST_RANGE_DB: (f32, f32) = (0.0, 18.0);
 /// The SK boost to start with, in dB.
-pub const SK_FILTER_DEFAULT_BOOST_DB: f32 = 5.0;
+pub const SK_FILTER_DEFAULT_BOOST_DB: f32 = 6.0;
 
 fn sk_filter_default_boost() -> f32 {
     SK_FILTER_DEFAULT_BOOST_DB
@@ -274,11 +274,18 @@ fn sk_filter_default_tau() -> f32 {
     SK_FILTER_DEFAULT_TAU_S
 }
 
-/// The SK filter's open and close times to start with, in seconds, and their
-/// ranges in the NR menu. Close starts long, so the filter sounds as it did
-/// before it had the control.
+/// The SK filter's open and close times, in seconds, and the ranges the
+/// engine clamps them to.
+///
+/// The SK row is one switch since 2026-11-29, and every `SK_FILTER_DEFAULT_*`
+/// is its one recipe: τ 0.10 s, open 0.010 s, close 0.11 s, width ±3, behind
+/// NR, +6 dB. The UI sends exactly these when SK goes on.
+// Why: HDZ 2026-11-29: "den sk filter vereinfachen, der ist zu kompliziert,
+//      ich denke wir kreieren einen preset nur mit diesen parametern" (his row
+//      at the time: τ 0.10 s, auf 0.010 s, zu 0.11 s, Breite ±3, nach NR,
+//      +6 dB).
 pub const SK_FILTER_DEFAULT_OPEN_S: f32 = 0.01;
-pub const SK_FILTER_DEFAULT_CLOSE_S: f32 = 1.0;
+pub const SK_FILTER_DEFAULT_CLOSE_S: f32 = 0.11;
 pub const SK_FILTER_OPEN_RANGE_S: (f32, f32) = (0.005, 1.0);
 pub const SK_FILTER_CLOSE_RANGE_S: (f32, f32) = (0.01, 5.0);
 
@@ -291,7 +298,7 @@ fn sk_filter_default_close() -> f32 {
 }
 
 /// The SK mask's smoothing width to start with, and the most the menu offers.
-pub const SK_FILTER_DEFAULT_WIDTH: u8 = 1;
+pub const SK_FILTER_DEFAULT_WIDTH: u8 = 3;
 pub const SK_FILTER_MAX_WIDTH: u8 = 16;
 
 fn sk_filter_default_width() -> u8 {
@@ -949,15 +956,15 @@ mod sk_filter_tests {
         assert!(read.sk_filter_after_nr, "a stored state without the field");
     }
 
-    /// The SK boost starts at +5 dB, for a fresh receiver and for one stored
-    /// before the boost existed.
+    /// The SK boost starts at the recipe's +6 dB, for a fresh receiver and
+    /// for one stored before the boost existed.
     #[test]
-    fn the_sk_boost_starts_at_five_db() {
+    fn the_sk_boost_starts_at_the_recipe() {
         let fresh = RxState::with_mode(Mode::Usb);
-        assert_eq!(fresh.sk_filter_boost_db, 5.0);
+        assert_eq!(fresh.sk_filter_boost_db, 6.0);
         let mut stored = serde_json::to_value(fresh).unwrap();
         stored.as_object_mut().unwrap().remove("sk_filter_boost_db");
         let read: RxState = serde_json::from_value(stored).unwrap();
-        assert_eq!(read.sk_filter_boost_db, 5.0, "a stored state without the field");
+        assert_eq!(read.sk_filter_boost_db, 6.0, "a stored state without the field");
     }
 }
