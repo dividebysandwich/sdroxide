@@ -387,7 +387,10 @@ popup with three rows:
 
 - **BAND:** `160M 80M 60M 40M 30M 20M 17M 15M 12M 10M 6M 4M 2M 1.25M 70CM 33CM
   23CM 13CM 9CM 6CM GEN`. Each
-  band remembers your last frequency, mode, and filter. A digital mode is the
+  band remembers your last frequency, mode, and filter — up to three of them,
+  a stack. Pressing the button of the band you are already on stores where you
+  are into the entry you are on and steps to the next one, so a few presses go
+  round the stack and come back to exactly where you left. A digital mode is the
   exception: a band left in FT8, WSPR or another mode with its own panel comes
   back in that mode only while you are in it. From SSB, AM or FM a band button
   passes those entries over and lands on its last SSB, CW, AM or FM entry, or on its

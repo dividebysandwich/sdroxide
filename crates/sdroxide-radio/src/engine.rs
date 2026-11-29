@@ -15932,6 +15932,20 @@ impl Engine {
         let recallable = |e: &BandStackEntry| !e.mode.has_bottom_panel() || e.mode == cur_mode;
 
         if band == cur_band {
+            // Pressing the band you are on stores where you are into the entry
+            // in use before moving on, as PowerSDR does. Without it, the dial
+            // and mode changed since the last press were dropped, and a cycle
+            // round the stack came back to the entry as it was recalled (#954).
+            if Band::containing(cur_entry.freq_hz) == band {
+                let stack = self.stacks.entry(band).or_default();
+                match stack.iter().position(|e| recallable(e)) {
+                    Some(i) => stack[i] = cur_entry,
+                    None => {
+                        stack.insert(0, cur_entry);
+                        stack.truncate(3);
+                    }
+                }
+            }
             if let Some(stack) = self.stacks.get_mut(&band) {
                 for _ in 1..stack.len() {
                     stack.rotate_left(1);
