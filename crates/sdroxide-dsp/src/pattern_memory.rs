@@ -156,6 +156,8 @@ pub(crate) struct PatternMemory {
     cand: Vec<(f32, usize, f32)>,
     fillmu: Vec<f32>,
     peaks: Vec<usize>,
+    /// Scratch for the fill's phase at each peak.
+    peak_psi: Vec<f32>,
     owner: Vec<usize>,
 }
 
@@ -213,6 +215,7 @@ impl PatternMemory {
             cand: Vec::with_capacity(cap),
             fillmu: vec![0.0; half],
             peaks: Vec::with_capacity(half / 2),
+            peak_psi: Vec::with_capacity(half / 2),
             owner: (0..half).collect(),
         }
     }
@@ -306,7 +309,9 @@ impl PatternMemory {
             let raw = if den > 0.0 { num / den } else { f32::INFINITY };
             self.cand.push((d, j, raw));
         }
-        self.cand.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // Unstable, with the frame as tie-break: a stable sort of this many
+        // entries allocates its scratch on every frame.
+        self.cand.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         let k_eff = ((4.0 + 4.0 * self.boost).round() as usize).clamp(2, K_MAX);
         let _ = K;
         let mut picked: [(f32, usize); K_MAX] = [(0.0, 0); K_MAX];
@@ -427,16 +432,14 @@ impl PatternMemory {
         // phase of the fill: from the source's evolution, locked to its peaks
         let srcs = src.map(|s| (&self.ring[s % cap], &self.ring[(s + cap - 1) % cap]));
         let arg = |z: Complex32| z.im.atan2(z.re);
-        let mut peak_psi = vec![0.0f32; 0];
+        // Reused from frame to frame: this runs on the audio thread.
+        let mut peak_psi = std::mem::take(&mut self.peak_psi);
+        peak_psi.clear();
         if let Some((sf, sp)) = srcs {
-            peak_psi = self
-                .peaks
-                .iter()
-                .map(|&p| {
-                    let om = self.omega[p] + wrap(arg(sf.y[p]) - arg(sp.y[p]) - self.omega[p]);
-                    wrap(self.phase[p] + om)
-                })
-                .collect();
+            peak_psi.extend(self.peaks.iter().map(|&p| {
+                let om = self.omega[p] + wrap(arg(sf.y[p]) - arg(sp.y[p]) - self.omega[p]);
+                wrap(self.phase[p] + om)
+            }));
         }
 
         // 5. fade per bin from the smooth log ratio, then mix
@@ -510,6 +513,7 @@ impl PatternMemory {
             let th = self.phase[k];
             out[k] = Complex32::new(m * th.cos(), m * th.sin());
         }
+        self.peak_psi = peak_psi;
     }
 }
 

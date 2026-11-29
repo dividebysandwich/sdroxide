@@ -233,6 +233,11 @@ pub enum SamSideband {
     /// Both, combined per frequency by how well each came through.
     #[default]
     Mrc,
+    /// The upper sideband alone.
+    Upper,
+    /// The lower sideband alone.
+    Lower,
+    // Appended, not beside `Mrc`: the wire carries the variant index.
     /// MRC, then a noise filter whose noise is measured per sideband.
     // Why: HDZ 2026-11-27: "rauschen bekämpfen, mach a, repariere mrc".
     MrcNr,
@@ -241,10 +246,6 @@ pub enum SamSideband {
     // Why: HDZ 2026-11-27: "wir bräuchten ein 'musterspeicher' … 0.5 sek
     //      sind gut vertretbar, entwickle was schönes dazu".
     MrcMem,
-    /// The upper sideband alone.
-    Upper,
-    /// The lower sideband alone.
-    Lower,
 }
 
 impl SamSideband {

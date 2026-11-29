@@ -278,13 +278,14 @@ impl SidebandMrc {
         self.alpha = (1.0 - (-(self.hop as f64) / (self.rate * tau_s as f64)).exp()) as f32;
     }
 
-    /// Switch between combining and one sideband; the covariance keeps
-    /// running in every case, so a switch back to MRC starts settled.
-    /// MRC+MEM's strength, 0–1 (1 = full).
+    /// MRC+MEM's strength, 0–1 (1 = full); not a number reads as off, the
+    /// engine's default.
     pub fn set_mem_boost(&mut self, boost: f32) {
-        self.mem_boost = if boost.is_finite() { boost.clamp(0.0, 1.0) } else { 1.0 };
+        self.mem_boost = if boost.is_finite() { boost.clamp(0.0, 1.0) } else { 0.0 };
     }
 
+    /// Switch between combining and one sideband; the covariance keeps
+    /// running in every case, so a switch back to MRC starts settled.
     pub fn set_pick(&mut self, pick: Pick) {
         if pick != Pick::MrcMem {
             self.mem = None; // a fresh memory on the way back in
@@ -491,8 +492,10 @@ impl SidebandMrc {
 /// `prev` holds |G·Y|² of the frame before and is updated. Returns the gain
 /// and the a-priori SNR ξ.
 fn lsa_gain(y2: f32, noise: f32, prev: &mut f32) -> (f32, f32) {
-    let gam = (y2 / noise) as f64;
-    let xi = (LSA_ALPHA as f64 * (*prev / noise) as f64
+    // In f64: with the noise floored near 1e-30 an f32 quotient overflows to
+    // infinity, and the gain below then turns NaN.
+    let gam = y2 as f64 / noise as f64;
+    let xi = (LSA_ALPHA as f64 * (*prev as f64 / noise as f64)
         + (1.0 - LSA_ALPHA as f64) * (gam - 1.0).max(0.0))
     .max(1e-3);
     let v = xi * gam / (1.0 + xi);
