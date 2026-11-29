@@ -375,13 +375,12 @@ impl IoBoard {
         let tuner_present =
             matches!(self.tuner_discovery, TunerDiscovery::Complete { present: true, .. });
 
-        let status_is_ready_and_fresh =
-            self.tuner_status.is_some_and(|(status, received_at)| {
-                TunerReg7Status::from(status).permits_command()
-                    && now
-                        .checked_duration_since(received_at)
-                        .is_some_and(|age| age <= TUNER_STATUS_MAX_AGE)
-            });
+        let status_is_ready_and_fresh = self.tuner_status.is_some_and(|(status, received_at)| {
+            TunerReg7Status::from(status).permits_command()
+                && now
+                    .checked_duration_since(received_at)
+                    .is_some_and(|age| age <= TUNER_STATUS_MAX_AGE)
+        });
 
         if !tuner_present || !status_is_ready_and_fresh || self.tuner_command_pending {
             tracing::debug!(
@@ -1354,7 +1353,10 @@ mod tests {
                     _ => unreachable!(),
                 };
 
-                assert!(accepted, "terminal status 0x{status:02X} must permit command 0x{command:02X}");
+                assert!(
+                    accepted,
+                    "terminal status 0x{status:02X} must permit command 0x{command:02X}"
+                );
                 assert_eq!(board.queue.back().map(|op| op.data), Some(command));
             }
         }
@@ -1374,7 +1376,10 @@ mod tests {
                     _ => unreachable!(),
                 };
 
-                assert!(!accepted, "active status 0x{status:02X} must reject command 0x{command:02X}");
+                assert!(
+                    !accepted,
+                    "active status 0x{status:02X} must reject command 0x{command:02X}"
+                );
                 assert_eq!(reply_rx.try_recv(), Ok(HpsdrAtuCommandResult::Rejected));
             }
         }
@@ -1395,7 +1400,8 @@ mod tests {
     #[test]
     fn terminal_tuner_fault_status_must_still_be_fresh() {
         let now = Instant::now();
-        let mut board = board_with_tuner_status(0xFC, now - TUNER_STATUS_MAX_AGE - Duration::from_millis(1));
+        let mut board =
+            board_with_tuner_status(0xFC, now - TUNER_STATUS_MAX_AGE - Duration::from_millis(1));
         let (reply_tx, reply_rx) = std::sync::mpsc::channel();
 
         assert!(!board.request_tune(now, reply_tx));

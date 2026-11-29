@@ -551,10 +551,8 @@ impl HpsdrSource {
         // Discovery has succeeded. Until the first status byte arrives,
         // report the default idle state.
         if self.atu_state.is_none() {
-            self.atu_state = Some(sdroxide_types::AtuState {
-                reg7_supported: true,
-                ..Default::default()
-            });
+            self.atu_state =
+                Some(sdroxide_types::AtuState { reg7_supported: true, ..Default::default() });
         }
 
         let (Some(status), Some(updated_at)) = (snapshot.raw_status, snapshot.updated_at) else {
@@ -607,8 +605,7 @@ impl HpsdrSource {
             now.checked_duration_since(updated_at).is_some_and(|age| age <= TUNER_STATUS_MAX_AGE)
         });
 
-        let status_allows_command =
-            matches!(snapshot.raw_status, Some(0x00 | 0xFA..=0xFD));
+        let status_allows_command = matches!(snapshot.raw_status, Some(0x00 | 0xFA..=0xFD));
 
         if snapshot.present != Some(true) || !status_allows_command || !fresh {
             return Err(RadioError::Msg(
