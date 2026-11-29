@@ -83,6 +83,21 @@ const SMETER_W: f32 = 250.0;
 /// and drawn from the same pair, so the box cannot be planned around a label
 /// it does not carry.
 const DIV_MODE_LABELS: [&str; 2] = ["CANCEL", "COMBINE"];
+/// Whether anything in the NR picker works on this receiver's audio: an
+/// engine, HUM or SK, DECRACKLE in NFM, MRC in SAM — each only where it acts.
+/// DE-EMPH is not counted: it is the receiver's match to the transmitter's
+/// pre-emphasis, on by default, not noise reduction.
+// Why: HDZ 2026-11-29: "der NR chip muss hell werden, wenn irgendwas in ihm an
+//      ist, auch ein Filter".
+fn nr_menu_works(rx: &sdroxide_types::RxState) -> bool {
+    use sdroxide_types::SamSideband as S;
+    rx.noise_reduction.is_on()
+        || rx.hum_filter
+        || rx.sk_filter
+        || (rx.mode == Mode::Nfm && rx.fm_decrackle)
+        || (rx.mode == Mode::Sam && matches!(rx.sam_sideband, S::Mrc | S::MrcNr | S::MrcMem))
+}
+
 
 /// Width of the sub-receiver box at its design size.
 const SUB_W: f32 = 404.0;
@@ -3447,10 +3462,16 @@ impl SdroxideApp {
                         }
                         None => tr!("topbar-noise-reduction-off-click-switch").to_string(),
                     };
-                    let lit =
-                        nr.is_on() || self.state.rx[0].sk_filter || self.state.rx[0].hum_filter;
+                    let lit = nr_menu_works(&self.state.rx[0]);
                     if crate::chrome::chip(ui, lit, "NR").on_hover_text(hover).clicked() {
-                        let next = nr.next();
+                        let next = if nr.is_on() {
+                            nr.next()
+                        } else {
+                            self.view.nr_last.unwrap_or(NrLevel::RnnLow)
+                        };
+                        if next.is_on() {
+                            self.view.nr_last = Some(next);
+                        }
                         self.state.rx[0].noise_reduction = next; // optimistic echo
                         cmds.push(Command::SetNoiseReduction { rx: RxId::Main, level: next });
                     }
@@ -3913,13 +3934,12 @@ impl SdroxideApp {
             Some(e) => tr!("topbar-nr-hover", strength = nr.tr(), engine = e.name()),
             None => tr!("topbar-noise-reduction-voice-off-click").to_string(),
         };
-        // Lit while anything in its picker works on the audio — an engine, or
-        // SK or HUM on their own — so a filter left running is never hidden
-        // behind a dark chip.
+        // Lit while anything in its picker works on the audio (see
+        // [`nr_menu_works`]), so a filter left running is never hidden behind
+        // a dark chip.
         // Why: HDZ 2026-11-10: "NR muss leuchten, wenn SK an ist, nicht aus
         //      lassen".
-        let rx = self.state.rx[0];
-        let lit = nr.is_on() || rx.sk_filter || rx.hum_filter;
+        let lit = nr_menu_works(&self.state.rx[0]);
         let btn = crate::chrome::chip(ui, lit, "NR").on_hover_text(hover);
 
         let popup_id = egui::Popup::default_response_id(&btn);
@@ -4374,7 +4394,13 @@ impl SdroxideApp {
     /// to inline this rather than open it as a popup — see [`Self::rx_controls`].
     fn nr_controls(&mut self, ui: &mut egui::Ui, cmds: &mut Vec<Command>) {
         let nr = self.state.rx[0].noise_reduction;
+        // From Off, an engine or a strength picks up the level that ran last;
+        // with none, the least (Low, on RNNoise for a strength).
+        let base = if nr.is_on() { nr } else { self.view.nr_last.unwrap_or(NrLevel::Off) };
         let pick = |app: &mut Self, cmds: &mut Vec<Command>, level: NrLevel| {
+            if level.is_on() {
+                app.view.nr_last = Some(level);
+            }
             app.state.rx[0].noise_reduction = level; // optimistic echo
             cmds.push(Command::SetNoiseReduction { rx: RxId::Main, level });
         };
@@ -4392,7 +4418,7 @@ impl SdroxideApp {
                     .on_hover_text(e.name())
                     .clicked()
                 {
-                    pick(self, cmds, nr.with_engine(e));
+                    pick(self, cmds, base.with_engine(e));
                 }
             }
         });
@@ -4404,7 +4430,7 @@ impl SdroxideApp {
                 // on RNNoise, which is what reaching for "Med" on a dead chip
                 // means.
                 if crate::chrome::chip(ui, nr.strength() == Some(st), st.tr()).clicked() {
-                    pick(self, cmds, nr.with_strength(st));
+                    pick(self, cmds, base.with_strength(st));
                 }
             }
         });

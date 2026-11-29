@@ -9345,8 +9345,13 @@ impl Engine {
             }
             SetSamMemBoost { rx, boost } => {
                 let (lo, hi) = sdroxide_types::SAM_MEM_BOOST_RANGE;
-                self.state.rx[rx.index()].sam_mem_boost =
-                    if boost.is_finite() { boost.clamp(lo, hi) } else { 1.0 };
+                let boost = if boost.is_finite() {
+                    boost.clamp(lo, hi)
+                } else {
+                    sdroxide_types::SAM_MEM_DEFAULT_BOOST
+                };
+                self.state.rx[rx.index()].sam_mem_boost = boost;
+                self.remember_mode_setting(rx, |p| p.sam_mem_boost = Some(boost));
             }
             SetHumFilter { rx, on } => {
                 self.state.rx[rx.index()].hum_filter = on;

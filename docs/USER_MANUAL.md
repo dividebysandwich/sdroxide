@@ -718,12 +718,15 @@ menu. Ordinary dragging and keyboard adjustment still work.
   programme are exactly what it cancels, so it took the station away with the
   whistle (issue #434).
 - **NR** — noise reduction on the audio, with five selectable engines. The button
-  always reads just `NR` and lights when noise reduction is in circuit, or the
-  **SK** or **HUM** filter from its picker — that is
-  all it tells you, and it never changes width under the buttons beside it. Click
-  it for a picker with an **Engine** row and a **Strength** row, which is where
-  you both read back what is running and change it, so any setting is two clicks
-  away; hovering the button names it too. A keyboard or MIDI binding cycles the
+  always reads just `NR` and lights when anything in its picker works on the
+  audio — an engine, **HUM** or **SK**, **DECRACKLE** in NFM, **MRC** in SAM — that
+  is all it tells you, and it never changes width under the buttons beside it.
+  Click it for a picker with an **Engine** row and a **Strength** row, which is
+  where you both read back what is running and change it, so any setting is two
+  clicks away; hovering the button names it too. Switching NR back on — an
+  engine or a strength picked from Off — returns to the engine and strength
+  that ran last, remembered across restarts; with none yet it starts at the
+  least, **Low**. A keyboard or MIDI binding cycles the
   *strength* within whichever engine is selected — Off → Low → Med → High → Off —
   and never changes the engine underneath you.
   - **RNN** — a neural **RNNoise** denoiser. Trained on speech, it recognises the
