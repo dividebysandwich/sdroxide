@@ -571,6 +571,7 @@ settings-controls-points-per-step = Scorrimento fluido per passo
 settings-controls-points-per-step-hover = Quanto scorrimento fluido vale un passo, in punti: un trackpad, una rotella laterale libera, una rotella che segnala uno scatto a pezzi. Più piccolo è più veloce. Una rotella che segnala scatti interi fa un passo per scatto qualunque sia questo valore.
 settings-controls-zoom-rate = Velocità di zoom
 settings-controls-click-tune-rounding = Arrotondamento della sintonia al clic
+settings-controls-click-tune-rounding-cw = Arrotondamento della sintonia al clic (CW)
 settings-controls-invert-wheel-direction = Inverti la direzione della rotella
 settings-controls-left-drag-tunes-well-pans = Il trascinamento sinistro sintonizza oltre a spostare la vista
 settings-controls-off-makes-left-drag-pan = Disattivato, il trascinamento sinistro sposta solo la vista, come quello destro.

@@ -228,6 +228,15 @@ pub(in crate::app) fn settings_controls_tab(
                 .suffix(" Hz"),
         );
         ui.end_row();
+
+        ui.label(tr!("settings-controls-click-tune-rounding-cw"));
+        ui.add(
+            egui::DragValue::new(&mut w.cw_click_tune_step_hz)
+                .speed(1.0)
+                .range(1.0..=10_000.0)
+                .suffix(" Hz"),
+        );
+        ui.end_row();
     });
     ui.add_space(4.0);
     crate::chrome::checkbox(ui, &mut w.invert, tr!("settings-controls-invert-wheel-direction"));

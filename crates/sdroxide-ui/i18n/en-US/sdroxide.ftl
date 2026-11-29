@@ -601,6 +601,7 @@ settings-controls-points-per-step = Smooth scrolling per step
 settings-controls-points-per-step-hover = How much smooth scrolling is one step, in points: a trackpad, a free-running thumb wheel, a wheel that reports a notch in pieces. Smaller is faster. A wheel that reports whole notches is one step a notch whatever this says.
 settings-controls-zoom-rate = Zoom rate
 settings-controls-click-tune-rounding = Click-tune rounding
+settings-controls-click-tune-rounding-cw = Click-tune rounding (CW)
 settings-controls-invert-wheel-direction = Invert wheel direction
 settings-controls-left-drag-tunes-well-pans = Left-drag tunes as well as pans
 settings-controls-off-makes-left-drag-pan = Off makes left-drag pan the view only, like right-drag.

@@ -566,6 +566,7 @@ settings-controls-points-per-step = Desplazamiento suave por paso
 settings-controls-points-per-step-hover = Cuánto desplazamiento suave es un paso, en puntos: un trackpad, una rueda lateral libre, una rueda que informa de una muesca por partes. Menos es más rápido. Una rueda que informa de muescas enteras da un paso por muesca diga lo que diga este valor.
 settings-controls-zoom-rate = Velocidad de zoom
 settings-controls-click-tune-rounding = Redondeo de la sintonía por clic
+settings-controls-click-tune-rounding-cw = Redondeo de la sintonía por clic (CW)
 settings-controls-invert-wheel-direction = Invertir el sentido de la rueda
 settings-controls-left-drag-tunes-well-pans = Arrastrar con el botón izquierdo sintoniza además de desplazar
 settings-controls-off-makes-left-drag-pan = Desactivado hace que arrastrar con el izquierdo solo desplace la vista, como con el derecho.

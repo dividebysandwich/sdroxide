@@ -30,6 +30,18 @@ fn scale_h() -> f32 {
 /// Tuning rounds to this step on click-tune, unless the operator has changed
 /// [`WheelSettings::click_tune_step_hz`].
 const CLICK_TUNE_STEP: f64 = 10.0;
+
+/// The dial a plain click sets, for a click on `clicked_hz` with the cursor
+/// `off_hz` from the dial.
+fn click_tuned_dial(mode: Mode, wheel: &WheelSettings, clicked_hz: f64, off_hz: f64) -> f64 {
+    let (step, fallback) = if mode == Mode::Cw {
+        (wheel.cw_click_tune_step_hz, 1.0)
+    } else {
+        (wheel.click_tune_step_hz, CLICK_TUNE_STEP)
+    };
+    let step = if step > 0.0 { step } else { fallback };
+    ((clicked_hz - off_hz) / step).round() * step
+}
 /// Whether this drag is asking to move one filter edge on its own.
 ///
 /// AM, FM and their relatives hold the two edges together, because in those
@@ -2328,8 +2340,10 @@ pub fn show_ext(
                     // on the dial. The dial in CW is a sidetone-pitch below what
                     // you hear, so tuning a signal to the dial is the one place
                     // it is guaranteed not to be audible.
+                    // RTTY and NAVTEX do the same with their tone pair.
                     let off = cursor_hz.map(f64::from).unwrap_or(0.0);
-                    let hz = ((view.x_to_freq(pos.x, &rect) - off) / step).round() * step;
+                    let clicked = view.x_to_freq(pos.x, &rect);
+                    let hz = click_tuned_dial(state.rx[0].mode, &wheel, clicked, off);
                     cmds.push(Command::TuneInSpan { vfo: state.active_vfo, hz });
                 }
             }
@@ -3220,7 +3234,7 @@ pub fn show_ext(
                 painter.vline(p.x, spec_rect.y_range(), Stroke::new(1.0, line));
             }
             painter.vline(p.x, wf_rect.y_range(), Stroke::new(1.0, line));
-            let text = click_tune_label(view, state, &rect, p.x, cursor);
+            let text = click_tune_label(view, state, &rect, p.x, cursor, &wheel);
             label_box(&painter, pos2(p.x + 8.0, p.y - 9.0), &text, Color32::WHITE, rect);
             // With the S/N guide on, its value under the pointer, from the
             // guide's memory, in a second box under the frequency.
@@ -3543,13 +3557,15 @@ pub(crate) fn label_box(p: &egui::Painter, top_left: Pos2, text: &str, fg: Color
 }
 
 /// The value a left-click at screen `x` would set: the audio TX offset in a
-/// digital mode, else the (10 Hz-rounded) dial frequency it would tune to.
+/// digital mode, else the frequency that would end up under the cursor —
+/// rounded to 10 Hz, or in CW as the click will really tune.
 fn click_tune_label(
     view: &ViewState,
     state: &RadioState,
     rect: &Rect,
     x: f32,
     cursor: Option<AudioCursor>,
+    wheel: &WheelSettings,
 ) -> String {
     let hz = view.x_to_freq(x, rect);
     if cursor.is_some_and(|c| c.click_sets_offset) {
@@ -3558,7 +3574,13 @@ fn click_tune_label(
     } else {
         // The label is the frequency of the *signal*, which in CW is a pitch
         // above the dial the click will actually set.
-        let tuned = (hz / CLICK_TUNE_STEP).round() * CLICK_TUNE_STEP;
+        let mode = state.rx[0].mode;
+        let tuned = if mode == Mode::Cw {
+            let off = cursor.map_or(0.0, |c| f64::from(c.hz));
+            click_tuned_dial(mode, wheel, hz, off) + off
+        } else {
+            (hz / CLICK_TUNE_STEP).round() * CLICK_TUNE_STEP
+        };
         format!("{e6:.5} MHz", e6 = tuned / 1e6)
     }
 }
@@ -4833,5 +4855,22 @@ mod tests {
             label_box(&p, pos2(50.0, 120.0), "S/N 4.2 dB", Color32::WHITE, bounds);
         }
         ctx.end_pass().drop_without_applying_deltas();
+    }
+}
+
+#[cfg(test)]
+mod click_tune_step_tests {
+    use super::*;
+
+    #[test]
+    fn cw_has_its_own_rounding() {
+        let mut wheel = WheelSettings::default();
+        assert_eq!(click_tuned_dial(Mode::Cw, &wheel, 7_030_123.4, 700.0), 7_029_423.0);
+        assert_eq!(click_tuned_dial(Mode::Usb, &wheel, 14_200_123.4, 0.0), 14_200_120.0);
+
+        wheel.cw_click_tune_step_hz = 10.0;
+        wheel.click_tune_step_hz = 500.0;
+        assert_eq!(click_tuned_dial(Mode::Cw, &wheel, 7_030_123.4, 700.0), 7_029_420.0);
+        assert_eq!(click_tuned_dial(Mode::Usb, &wheel, 14_200_123.4, 0.0), 14_200_000.0);
     }
 }

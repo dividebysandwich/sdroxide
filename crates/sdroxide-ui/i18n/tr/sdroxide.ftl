@@ -573,6 +573,7 @@ settings-controls-points-per-step = Adım başına yumuşak kaydırma
 settings-controls-points-per-step-hover = Ne kadar yumuşak kaydırmanın bir adım sayılacağı, punto olarak: dokunmatik yüzey, serbest dönen başparmak tekeri, bir çentiği parçalar hâlinde bildiren teker. Küçük değer daha hızlıdır. Tam çentik bildiren bir teker, bu değer ne olursa olsun çentik başına bir adım atar.
 settings-controls-zoom-rate = Yakınlaştırma hızı
 settings-controls-click-tune-rounding = Tıklayarak ayarda yuvarlama
+settings-controls-click-tune-rounding-cw = Tıklayarak ayarda yuvarlama (CW)
 settings-controls-invert-wheel-direction = Tekerlek yönünü ters çevir
 settings-controls-left-drag-tunes-well-pans = Sol sürükleme hem ayarlar hem kaydırır
 settings-controls-off-makes-left-drag-pan = Kapalıyken sol sürükleme, sağ sürükleme gibi yalnızca görünümü kaydırır.
