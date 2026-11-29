@@ -1316,15 +1316,68 @@ const LED_RED: Color32 = c(0xec4848);
 /// an operator reads off the top bar match. Both sit in the margin right of
 /// the 70 % block row, so neither crosses it. An overloaded converter prints
 /// `OVL` in red where the dBm was, as on the other faces.
+///
+/// Neither reading moves as the value changes. Chakra's figures are
+/// proportional (a 1 is narrower than an 8), so each character is drawn
+/// centred in a slot as wide as the widest of them, the way a monospace
+/// readout would be, but in the bold face. The S reading is a fixed field
+/// laid out by [`s_slots`], so the S, the `S9+` and the `dB` keep their places
+/// from S1 to S9+60; the dBm is right-aligned on its unit, so only a digit
+/// gained or lost on the left moves (-99 to -100).
 fn led_header(p: &Painter, rect: Rect, r: &Reading, k: f32) {
-    let x = rect.right() - 6.0 * k;
+    let right = rect.right() - 6.0 * k;
     let font = FontId::new(15.0 * k.max(0.85), FontFamily::Name("chakra-bold".into()));
-    let s = if r.chip.starts_with("S9+") { format!("{}dB", r.chip) } else { r.chip.clone() };
     let amber = super::freq_display::digit_ink();
-    let top = p.text(pos2(x, rect.top() + 3.0 * k), Align2::RIGHT_TOP, s, font.clone(), amber);
-    if !r.right.is_empty() {
-        let ink = if r.right_alert { RED() } else { amber };
-        p.text(pos2(x, top.bottom()), Align2::RIGHT_TOP, r.right.replace(' ', ""), font, ink);
+    let glyph = |ch: char, ink: Color32| p.layout_no_wrap(ch.to_string(), font.clone(), ink);
+    let slot = "0123456789S+-".chars().map(|ch| glyph(ch, amber).size().x).fold(0.0, f32::max);
+    let db_w = p.layout_no_wrap("dB".into(), font.clone(), amber).size().x;
+    let line_h = glyph('S', amber).size().y;
+    let draw_slots = |left: f32, y: f32, slots: &[(usize, char)], ink: Color32| {
+        for &(i, ch) in slots {
+            let g = glyph(ch, ink);
+            let x = left + slot * i as f32 + (slot - g.size().x) * 0.5;
+            p.galley(pos2(x, y), g, ink);
+        }
+    };
+
+    let top = rect.top() + 3.0 * k;
+    let field_left = right - (S_SLOTS as f32 * slot + db_w);
+    let (slots, db) = s_slots(&r.chip);
+    draw_slots(field_left, top, &slots, amber);
+    if db {
+        p.text(pos2(right, top), Align2::RIGHT_TOP, "dB", font.clone(), amber);
+    }
+
+    let y = top + line_h;
+    if r.right_alert {
+        p.text(pos2(right, y), Align2::RIGHT_TOP, &r.right, font, RED());
+    } else if let Some(num) = r.right.strip_suffix(" dBm") {
+        let unit = p.text(pos2(right, y), Align2::RIGHT_TOP, "dBm", font.clone(), amber);
+        let n = num.chars().count();
+        let slots: Vec<_> = num.chars().enumerate().collect();
+        draw_slots(unit.left() - slot * n as f32, y, &slots, amber);
+    } else if !r.right.is_empty() {
+        p.text(pos2(right, y), Align2::RIGHT_TOP, &r.right, font, amber);
+    }
+}
+
+/// Slots in the S reading's field, before its `dB`.
+const S_SLOTS: usize = 5;
+
+/// Where each character of an S reading goes in the field's [`S_SLOTS`]
+/// slots, and whether a `dB` follows. `S`, `9` and `+` always take the first
+/// three, and the dB over S9 is right-aligned in the last two, so `S9+5dB` and
+/// `S9+15dB` keep the `dB` in one place; below S9 the reading starts at the
+/// first slot like every other, so the S itself never moves.
+fn s_slots(chip: &str) -> (Vec<(usize, char)>, bool) {
+    match chip.strip_prefix("S9+") {
+        Some(over) if over.chars().count() <= S_SLOTS - 3 => {
+            let n = over.chars().count();
+            let head = "S9+".chars().enumerate();
+            let tail = over.chars().enumerate().map(|(i, ch)| (S_SLOTS - n + i, ch));
+            (head.chain(tail).collect(), true)
+        }
+        _ => (chip.chars().enumerate().collect(), false),
     }
 }
 
@@ -1948,6 +2001,22 @@ mod tests {
         assert!(
             super::passband_snr(7_000_000.0, 100.0, &cells, 8_000_000.0, 8_001_000.0).is_none()
         );
+    }
+
+    /// The S reading keeps its S, its `S9+` and its `dB` in fixed slots.
+    #[test]
+    fn the_s_reading_keeps_its_slots() {
+        use super::s_slots;
+        assert_eq!(s_slots("S7"), (vec![(0, 'S'), (1, '7')], false));
+        assert_eq!(s_slots("S9+5"), (vec![(0, 'S'), (1, '9'), (2, '+'), (4, '5')], true));
+        assert_eq!(
+            s_slots("S9+15"),
+            (vec![(0, 'S'), (1, '9'), (2, '+'), (3, '1'), (4, '5')], true)
+        );
+        // Past what the field holds it just runs on, unpadded, rather than
+        // overprinting.
+        assert_eq!(s_slots("S9+105").0.len(), 6);
+        assert!(!s_slots("S9+105").1);
     }
 
     #[test]

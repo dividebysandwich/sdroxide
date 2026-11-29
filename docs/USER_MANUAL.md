@@ -1686,7 +1686,10 @@ Clicking the meter cycles its faces:
   The held peak stays on as one brighter block. Above the blocks the
   reading is printed larger and in bold at the top right, in the frequency
   readout's amber: the S reading (`S9+15dB`) with the level under it
-  (`-80dBm`). On transmit the ALC
+  (`-80dBm`). Every character has a slot of the same width, so the
+  readings hold still as they change: the S, the `S9+` and the `dB` keep
+  their places, and the level's `dBm` stays put while its number grows to
+  the left. On transmit the ALC
   and PO/SWR rows are blocks too, in the bar's colours, under the usual
   transmit header.
 - **Trace** — the last fifteen seconds plotted as a scrolling graph, which is
