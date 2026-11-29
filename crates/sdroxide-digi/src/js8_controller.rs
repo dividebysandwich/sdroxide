@@ -483,6 +483,17 @@ impl Js8Controller {
         }
     }
 
+    /// Take a received frame into the message it belongs to, and return that
+    /// message once this frame completes it. One that this frame pushes out
+    /// unfinished stays in the conversation.
+    fn assemble(&mut self, d: &Js8Decode, slot_utc: i64) -> Option<Js8Msg> {
+        let done = self.assembler.push(d, slot_utc);
+        for old in self.assembler.take_abandoned() {
+            self.remember_message(old);
+        }
+        done
+    }
+
     fn outgoing_message(&self, mut msg: Js8Msg) -> Js8Msg {
         // Undirected text has no sender on the wire; we know who sent it.
         if msg.from.is_empty() {
@@ -499,10 +510,17 @@ impl Js8Controller {
         self.tx_assembler = Js8Assembler::new("");
     }
 
+    /// The conversation as shown: the finished messages, and those still coming
+    /// in or going out, as far as they have got.
     fn message_history(&self) -> Vec<Js8Msg> {
         let mut messages = self.messages.clone();
+        messages.extend(self.assembler.in_progress());
         messages
             .extend(self.tx_assembler.in_progress().into_iter().map(|m| self.outgoing_message(m)));
+        // By the time each row carries. An unfinished message whose end was
+        // lost then stays where it fell silent instead of sitting below
+        // everything heard since. Stable, so equal times keep their order.
+        messages.sort_by_key(|m| m.last_slot_utc);
         if messages.len() > MSG_CAP {
             messages.drain(..messages.len() - MSG_CAP);
         }
@@ -1220,7 +1238,7 @@ impl DigiEngine for Js8Controller {
 
             let mut shared = Vec::new();
             for d in &decodes {
-                if let Some(msg) = self.assembler.push(d, slot_utc) {
+                if let Some(msg) = self.assemble(d, slot_utc) {
                     let grid = grid_of(&msg);
                     self.note_heard(
                         &msg.from,
@@ -1621,6 +1639,88 @@ mod tests {
         let actions = c.poll(at(slot_utc as f64 + 1.0), 7_078_000.0);
         assert!(actions.iter().any(|a| matches!(a, DigiAction::KeyTx)));
         finish_burst(c);
+    }
+
+    /// The frames another station would send for `text`.
+    fn frames_from(call: &str, text: &str) -> Vec<Js8Payload> {
+        let other = DigiConfig { my_call: call.into(), ..cfg() };
+        let mut sender = Js8Controller::new(other, 48_000.0);
+        sender.send_text(text.into());
+        sender.tx_frames.iter().map(|f| f.payload).collect()
+    }
+
+    fn hear(c: &mut Js8Controller, payload: Js8Payload, audio_hz: f32, slot_utc: i64) {
+        let d = Js8Decode {
+            payload,
+            audio_hz,
+            dt_sec: 0.0,
+            snr_db: -5.0,
+            sync_score: 3.0,
+            hard_errors: 0,
+            speed: Js8Speed::Normal,
+        };
+        if let Some(msg) = c.assemble(&d, slot_utc) {
+            c.remember_message(msg);
+        }
+    }
+
+    const LONG: &str = "N0JDS HELLO FROM THE HILLS THIS IS A LONG MESSAGE IN SEVERAL FRAMES";
+
+    #[test]
+    fn a_message_being_received_is_shown_as_it_grows() {
+        let mut c = Js8Controller::new(cfg(), 48_000.0);
+        let frames = frames_from("KN4CRD", LONG);
+        assert!(frames.len() > 2);
+        let mut shown = String::new();
+        for (i, &f) in frames.iter().enumerate() {
+            hear(&mut c, f, 1500.0, 1_700_000_010 + i as i64 * 15);
+            let history = conversation(&c);
+            assert_eq!(history.len(), 1, "frame {i} duplicated the message");
+            assert_eq!(history[0].from, "KN4CRD");
+            assert_eq!(history[0].frames as usize, i + 1);
+            assert_eq!(history[0].complete, i == frames.len() - 1);
+            assert!(history[0].text.starts_with(&shown), "frame {i} rewrote the text");
+            shown = history[0].text.clone();
+        }
+        assert!(LONG.ends_with(shown.trim()));
+    }
+
+    #[test]
+    fn a_message_whose_end_is_lost_stays_once_and_in_its_place() {
+        let mut c = Js8Controller::new(cfg(), 48_000.0);
+        let frames = frames_from("KN4CRD", LONG);
+        hear(&mut c, frames[0], 1500.0, 1_700_000_010);
+        hear(&mut c, frames[1], 1500.0, 1_700_000_025);
+        // Another station, elsewhere in the passband, heard after that.
+        for f in frames_from("VK3ABC", "N0JDS SNR?") {
+            hear(&mut c, f, 900.0, 1_700_000_040);
+        }
+
+        let history = conversation(&c);
+        assert_eq!(history.len(), 2);
+        assert!(!history[0].complete && history[0].from == "KN4CRD", "{history:?}");
+
+        for gone in c.assembler.expire(1_700_100_000) {
+            c.remember_message(gone);
+        }
+        let history = conversation(&c);
+        assert_eq!(history.len(), 2, "{history:?}");
+        assert!(!history[0].complete && history[0].from == "KN4CRD", "{history:?}");
+    }
+
+    #[test]
+    fn a_new_message_on_the_same_frequency_keeps_the_unfinished_one() {
+        let mut c = Js8Controller::new(cfg(), 48_000.0);
+        let frames = frames_from("KN4CRD", LONG);
+        hear(&mut c, frames[0], 1500.0, 1_700_000_010);
+        hear(&mut c, frames[1], 1500.0, 1_700_000_025);
+        let before = conversation(&c)[0].text.clone();
+
+        hear(&mut c, frames[0], 1500.0, 1_700_000_055);
+        let history = conversation(&c);
+        assert_eq!(history.len(), 2, "{history:?}");
+        assert_eq!(history[0].text, before);
+        assert!(!history[0].complete && !history[1].complete);
     }
 
     #[test]

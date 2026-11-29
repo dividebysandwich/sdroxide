@@ -1029,10 +1029,18 @@ impl SdroxideApp {
                                         RichText::new(c).monospace().color(crate::theme::PINK()),
                                     );
                                 }
-                                let body = RichText::new(&m.text).monospace();
                                 // An incomplete message is still arriving; greying
                                 // it stops a half-sentence reading as the whole one.
-                                ui.label(if m.complete { body } else { body.weak() });
+                                //
+                                // Nothing at all when there is no text yet, as on
+                                // the first frame of a directed message: an empty
+                                // label in a wrapping row puts the cursor back at
+                                // the start of the line, and the frame count
+                                // after it was drawn over the time.
+                                if !m.text.is_empty() {
+                                    let body = RichText::new(&m.text).monospace();
+                                    ui.label(if m.complete { body } else { body.weak() });
+                                }
                                 if !m.complete {
                                     ui.label(
                                         RichText::new(if outgoing {
