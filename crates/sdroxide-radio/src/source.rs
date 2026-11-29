@@ -35,6 +35,45 @@ const LO_OFFSET_MIN_RATE: f64 = 1_000_000.0;
 /// The corollary for a backend that sets its own analog filter: set it *wide*.
 /// A device left at a filter narrower than a quarter of its span silently gets
 /// no offset at all, which looks identical to the offset not working.
+/// How far inside a preselector edge an LO kept on the VFO's side is parked.
+const PRESELECTOR_MARGIN_HZ: f64 = 50_000.0;
+
+/// Where to park the LO for `vfo`, best first: `offset` above the VFO, then
+/// below it; on a front end with preselector `edges` only where the LO stays
+/// behind the VFO's filter, then as close to the wanted place as that filter
+/// allows while keeping `guard` clear of the VFO; the VFO itself last.
+// Why: HDZ 2026-11-30: "der sender ist so nicht hörbar, bei anderen sample
+//      raten aber doch, bei 8 und 10 kommt er auch nicht, bei 2 M aber locker
+//      mit und ohne IF bei 693 kHz" — at 6/8/10 Msps the quarter-span offset
+//      put the LO above the RSP's 2 MHz low-pass edge.
+pub fn lo_centres(vfo: f64, offset: f64, guard: f64, edges: &[f64]) -> Vec<f64> {
+    let mut v = Vec::with_capacity(5);
+    if offset > 0.0 {
+        let above = edges.iter().copied().find(|&e| e > vfo);
+        let below = edges.iter().rev().copied().find(|&e| e <= vfo);
+        let same = |c: f64| above.is_none_or(|e| c < e) && below.is_none_or(|e| c >= e);
+        for c in [vfo + offset, vfo - offset] {
+            if same(c) {
+                v.push(c);
+            }
+        }
+        if let Some(e) = above.map(|e| e - PRESELECTOR_MARGIN_HZ)
+            && vfo + offset >= e + PRESELECTOR_MARGIN_HZ
+            && e - vfo >= guard
+        {
+            v.push(e);
+        }
+        if let Some(e) = below.map(|e| e + PRESELECTOR_MARGIN_HZ)
+            && vfo - offset < e - PRESELECTOR_MARGIN_HZ
+            && vfo - e >= guard
+        {
+            v.push(e);
+        }
+    }
+    v.push(vfo);
+    v
+}
+
 pub fn lo_offset_for(rate: f64, analog_bw: f64) -> f64 {
     if rate < LO_OFFSET_MIN_RATE {
         return 0.0;
@@ -158,6 +197,17 @@ pub trait IqSource: Send {
     /// (RTL-SDR, HPSDR, TCI) and for demod-audio rigs that have no DDC at all.
     fn lo_offset_hz(&self) -> f64 {
         0.0
+    }
+
+    /// Frequencies where the front end switches its RF preselection filter,
+    /// ascending. An LO parked across one from the VFO puts the VFO behind
+    /// the other filter: an RSP tuned to 693 kHz at 6 Msps parked its LO at
+    /// 2.19 MHz, selected the 2–12 MHz band-pass, and the station was gone.
+    /// The engine keeps the LO on the VFO's side (see [`lo_centres`]).
+    ///
+    /// Default: none.
+    fn preselector_edges(&self) -> &'static [f64] {
+        &[]
     }
 
     /// Blocking read. Returns the number of samples written to `buf`;
@@ -2167,6 +2217,24 @@ impl IqSource for FileSource {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_lo_stays_behind_the_vfos_preselector() {
+        const E: [f64; 3] = [2e6, 12e6, 30e6];
+        // 693 kHz at 6 Msps: 1.5 MHz above is over the 2 MHz edge, below is
+        // under zero; parked just inside the edge instead.
+        let c = lo_centres(693e3, 1.5e6, 6e3, &E);
+        assert_eq!(c, vec![693e3 - 1.5e6, 1.95e6, 693e3]);
+        // At 2 Msps the offset fits: unchanged.
+        assert_eq!(lo_centres(693e3, 0.5e6, 6e3, &E)[0], 1.193e6);
+        // Just above an edge: below would cross it, above is fine.
+        assert_eq!(lo_centres(2.1e6, 1.5e6, 6e3, &E), vec![3.6e6, 2.05e6, 2.1e6]);
+        // No edges, no offset: as before.
+        assert_eq!(lo_centres(7e6, 1e6, 6e3, &[]), vec![8e6, 6e6, 7e6]);
+        assert_eq!(lo_centres(7e6, 0.0, 6e3, &E), vec![7e6]);
+        // A VFO right under an edge, closer than the guard: no clamped place.
+        assert_eq!(lo_centres(1.949e6, 1.5e6, 6e3, &E), vec![1.949e6 - 1.5e6, 1.949e6]);
+    }
     use super::*;
 
     /// The zero-IF LO-offset policy, shared by every front end that has a DC
