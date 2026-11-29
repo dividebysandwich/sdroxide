@@ -2247,6 +2247,13 @@ impl SdroxideApp {
         self.state.tx.ptt || self.state.tx.tune
     }
 
+    /// Whether this radio is transmitting, by our doing or by its own: a
+    /// transceiver keyed at its microphone leaves our PTT alone, but its meters
+    /// are those of a transmission all the same.
+    pub(in crate::app) fn on_air(&self) -> bool {
+        self.tab_tx_on() || self.meters.as_ref().is_some_and(|m| m.tx.is_some())
+    }
+
     /// Whether this radio's engine reported a lost connection — the tab
     /// strip's warning badge.
     pub(crate) fn tab_error(&self) -> bool {
