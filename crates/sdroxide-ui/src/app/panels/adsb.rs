@@ -271,7 +271,18 @@ impl SdroxideApp {
                 self.view.adsb_map_airports,
                 small(tr!("adsb-chip-airports")),
             )
-            .on_hover_text(tr!("adsb-chip-airports-tip"))
+            // Where the airports come from, and what to do when none are in.
+            // Why: HDZ 2026-11-29: "flughafen chip, tooltip mit hinweis wie man
+            //      an die daten kommt".
+            .on_hover_text(format!(
+                "{}\n{}",
+                tr!("adsb-chip-airports-tip"),
+                match (self.adsb_routes.summary().map_airports, self.view.adsb_online_lookups) {
+                    (Some(n), _) => tr!("adsb-chip-airports-have", n = n),
+                    (None, false) => tr!("adsb-chip-airports-offline"),
+                    (None, true) => tr!("adsb-chip-airports-loading"),
+                }
+            ))
             .context_menu_link("https://ourairports.com/data/")
             .clicked()
             {
@@ -1480,6 +1491,42 @@ impl SdroxideApp {
                     ui.horizontal(|ui| {
                         ui.checkbox(&mut self.view.adsb_online_lookups, "");
                         ui.label(RichText::new(tr!("adsb-online-lookups-hint")).size(9.5).weak());
+                    });
+                    ui.end_row();
+
+                    // What the lookups hold, and a way to fetch it all again.
+                    ui.label(tr!("adsb-standing-data"));
+                    ui.horizontal(|ui| {
+                        let sum = self.adsb_routes.summary();
+                        let map =
+                            sum.map_airports.map_or_else(|| "–".to_string(), |n| n.to_string());
+                        let line = tr!(
+                            "adsb-standing-data-line",
+                            map = map,
+                            files = sum.files,
+                            pending = sum.pending,
+                            failed = sum.failed
+                        );
+                        let ink = if sum.failed > 0 {
+                            crate::theme::YELLOW()
+                        } else {
+                            ui.visuals().weak_text_color()
+                        };
+                        ui.label(RichText::new(line).size(9.5).color(ink));
+                        if ui
+                            .add_enabled(
+                                self.view.adsb_online_lookups,
+                                egui::Button::new(
+                                    RichText::new(tr!("adsb-standing-data-reload")).size(10.0),
+                                )
+                                .small(),
+                            )
+                            .on_hover_text(tr!("adsb-standing-data-reload-tip"))
+                            .on_disabled_hover_text(tr!("adsb-standing-data-offline"))
+                            .clicked()
+                        {
+                            self.adsb_routes.reload();
+                        }
                     });
                     ui.end_row();
 
