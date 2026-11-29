@@ -570,6 +570,7 @@ settings-controls-points-per-step = 每步的平滑滚动量
 settings-controls-points-per-step-hover = 多少点平滑滚动算作一步：触控板、无段落感的拇指滚轮、把一格分成几段上报的滚轮。数值越小越快。按整格上报的滚轮无论此值如何，都是一格一步。
 settings-controls-zoom-rate = 缩放速率
 settings-controls-click-tune-rounding = 点击调谐取整
+settings-controls-click-tune-rounding-cw = 点击调谐取整（CW）
 settings-controls-invert-wheel-direction = 反转滚轮方向
 settings-controls-left-drag-tunes-well-pans = 左键拖动同时调谐和平移
 settings-controls-off-makes-left-drag-pan = 关闭后，左键拖动仅平移视图，与右键拖动相同。

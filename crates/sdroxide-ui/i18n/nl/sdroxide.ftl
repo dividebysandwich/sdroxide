@@ -568,6 +568,7 @@ settings-controls-points-per-step = Vloeiend scrollen per stap
 settings-controls-points-per-step-hover = Hoeveel vloeiend scrollen één stap is, in punten: een trackpad, een vrijlopend duimwiel, een wiel dat een klik in stukjes meldt. Kleiner is sneller. Een wiel dat hele klikken meldt, doet één stap per klik, wat hier ook staat.
 settings-controls-zoom-rate = Zoomsnelheid
 settings-controls-click-tune-rounding = Afronding bij afstemmen met klikken
+settings-controls-click-tune-rounding-cw = Afronding bij afstemmen met klikken (CW)
 settings-controls-invert-wheel-direction = Richting van het wiel omkeren
 settings-controls-left-drag-tunes-well-pans = Links slepen stemt af én verschuift
 settings-controls-off-makes-left-drag-pan = Uit maakt links slepen een verschuiving van het beeld, net als rechts slepen.

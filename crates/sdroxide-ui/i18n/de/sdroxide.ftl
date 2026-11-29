@@ -593,6 +593,7 @@ settings-controls-points-per-step = Weiches Scrollen pro Schritt
 settings-controls-points-per-step-hover = Wie viel weiches Scrollen ein Schritt ist, in Punkten: ein Trackpad, ein frei laufendes Daumenrad, ein Rad, das eine Raste in Teilen meldet. Kleiner ist schneller. Ein Rad, das ganze Rasten meldet, macht einen Schritt pro Raste, was auch immer hier steht.
 settings-controls-zoom-rate = Zoomgeschwindigkeit
 settings-controls-click-tune-rounding = Runden beim Abstimmen per Klick
+settings-controls-click-tune-rounding-cw = Runden beim Abstimmen per Klick (CW)
 settings-controls-invert-wheel-direction = Radrichtung umkehren
 settings-controls-left-drag-tunes-well-pans = Ziehen mit links stimmt ab wie auch schwenkt
 settings-controls-off-makes-left-drag-pan = Aus macht das Ziehen mit links zum reinen Schwenken der Ansicht, wie das Ziehen mit rechts.

@@ -573,6 +573,7 @@ settings-controls-points-per-step = Rolagem suave por passo
 settings-controls-points-per-step-hover = Quanta rolagem suave vale um passo, em pontos: um trackpad, uma roda lateral livre, uma roda que informa um clique em partes. Menor é mais rápido. Uma roda que informa cliques inteiros dá um passo por clique, seja qual for este valor.
 settings-controls-zoom-rate = Velocidade do zoom
 settings-controls-click-tune-rounding = Arredondamento do clique para sintonizar
+settings-controls-click-tune-rounding-cw = Arredondamento do clique para sintonizar (CW)
 settings-controls-invert-wheel-direction = Inverter a direção da roda
 settings-controls-left-drag-tunes-well-pans = Arrastar com o botão esquerdo sintoniza além de deslocar
 settings-controls-off-makes-left-drag-pan = Desligado faz o arraste com o botão esquerdo apenas deslocar a visão, como o direito.

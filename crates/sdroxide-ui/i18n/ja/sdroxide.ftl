@@ -570,6 +570,7 @@ settings-controls-points-per-step = 1ステップあたりのスムーズスク�
 settings-controls-points-per-step-hover = スムーズスクロールの何ポイントを1ステップとするか：トラックパッド、クリックのないサムホイール、1ノッチを分割して報告するホイール。小さいほど速くなります。ノッチ単位で報告するホイールは、この値にかかわらず1ノッチで1ステップです。
 settings-controls-zoom-rate = ズーム速度
 settings-controls-click-tune-rounding = クリック同調の丸め
+settings-controls-click-tune-rounding-cw = クリック同調の丸め (CW)
 settings-controls-invert-wheel-direction = ホイールの方向を反転
 settings-controls-left-drag-tunes-well-pans = 左ドラッグで表示を移動するとともに同調する
 settings-controls-off-makes-left-drag-pan = オフにすると、左ドラッグは右ドラッグと同様に表示の移動のみを行います。

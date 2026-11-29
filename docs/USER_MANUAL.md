@@ -2460,11 +2460,10 @@ is audible.
   band-edge checks and the frequency `rigctld` publishes
   ([6.9](#69-servers-letting-other-programs-drive-the-radio)) all go on using
   it, so synchronising another radio over Hamlib still lands a sidetone away.
-  And a click on the waterfall rounds to **Click-tune rounding**
-  ([6.4.2](#642-panadapter-mouse-and-mouse-buttons), 10 Hz by default) *before*
-  the pitch is taken off, so a coarse step leaves the signal off the cursor by
-  up to half of it — which was always true, and only shows now that the readout
-  is claiming an exact number. The setting belongs to this screen and is
+  A click on the waterfall in CW rounds to **Click-tune rounding (CW)**
+  ([6.4.2](#642-panadapter-mouse-and-mouse-buttons), 1 Hz by default) *before*
+  the pitch is taken off, so a coarser step leaves the signal off the cursor by
+  up to half of it. The readout setting belongs to this screen and is
   remembered.
 - **On a transceiver that keys its own transmitter, that same figure is what
   the radio's VFO reads.** It has to be: the rig makes the carrier itself, on
@@ -14223,6 +14222,10 @@ back to receive rather than transmitting your office.
   to be worth a third of a step at rest and several when spun.
 - **Zoom rate** — scales how far one detent zooms.
 - **Click-tune rounding** — the step click-to-tune snaps to.
+- **Click-tune rounding (CW)** — the same for CW, where a click turns the dial
+  to put the signal on the pitch. 1 Hz by default, which puts the signal exactly
+  where you click, as finely as the zoom lets you point. A coarser step leaves
+  it up to half a step beside the pitch.
 - **Invert wheel direction** — flips both wheel actions.
 - **Left-drag tunes as well as pans** — turn it off to make left-drag pan only,
   like right-drag. It also turns off the dial's coast, since there is no longer a

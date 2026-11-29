@@ -568,6 +568,7 @@ settings-controls-points-per-step = Défilement fluide par pas
 settings-controls-points-per-step-hover = Quantité de défilement fluide qui vaut un pas, en points : un pavé tactile, une molette latérale libre, une molette qui signale un cran par morceaux. Plus petit, c'est plus rapide. Une molette qui signale des crans entiers fait un pas par cran, quelle que soit cette valeur.
 settings-controls-zoom-rate = Vitesse de zoom
 settings-controls-click-tune-rounding = Arrondi de l'accord au clic
+settings-controls-click-tune-rounding-cw = Arrondi de l'accord au clic (CW)
 settings-controls-invert-wheel-direction = Inverser le sens de la molette
 settings-controls-left-drag-tunes-well-pans = Le glissement gauche accorde en plus de déplacer la vue
 settings-controls-off-makes-left-drag-pan = Désactivé, le glissement gauche ne fait que déplacer la vue, comme le glissement droit.

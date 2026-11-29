@@ -574,6 +574,7 @@ settings-controls-points-per-step = Плавная прокрутка на ша�
 settings-controls-points-per-step-hover = Сколько плавной прокрутки составляет один шаг, в пунктах: трекпад, боковое колесо без щелчков, колесо, сообщающее о щелчке по частям. Меньше — быстрее. Колесо, сообщающее о целых щелчках, даёт один шаг на щелчок при любом значении.
 settings-controls-zoom-rate = Скорость масштабирования
 settings-controls-click-tune-rounding = Округление при настройке кликом
+settings-controls-click-tune-rounding-cw = Округление при настройке кликом (CW)
 settings-controls-invert-wheel-direction = Инвертировать направление колеса
 settings-controls-left-drag-tunes-well-pans = Перетаскивание левой кнопкой настраивает, а не только двигает вид
 settings-controls-off-makes-left-drag-pan = Выкл. — перетаскивание левой кнопкой только двигает вид, как правой.
