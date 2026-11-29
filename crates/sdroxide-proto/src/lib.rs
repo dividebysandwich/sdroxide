@@ -1798,7 +1798,11 @@ use sdroxide_types::{
 /// `RxState` gains `sam_mem_boost` (the pattern memory's Grad) at its tail and
 /// `Command` gains a trailing `SetSamMemBoost`; `RxState` rides whole inside
 /// `RadioState`, so a v227 peer fails to decode every state.
-pub const PROTO_VERSION: u16 = 228;
+///
+/// v229: panorama gain hold and FLAT. `ScannerConfig` gains `pano_hold_gain`
+/// and `pano_flatten` after `pano_pause_s`, which changes
+/// `Command::SetScannerConfig` and `ServerMsg::Scanner`.
+pub const PROTO_VERSION: u16 = 229;
 const VERSION_BYTE: u8 = 0x13;
 
 #[derive(Debug, thiserror::Error)]
