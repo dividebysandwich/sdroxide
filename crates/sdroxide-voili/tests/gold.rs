@@ -140,3 +140,37 @@ fn at_real_pace_the_gpu_keeps_up() {
     assert!(s.unterlaeufe() * 10 < steps as u64, "the GPU missed more than a tenth");
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+/// With original mixed in (Low: 20 %), the original is delayed exactly as much
+/// as the voice: the output is 0.8 · PyTorch's stream + 0.2 · input, both
+/// LATENCY behind. Needs a GPU.
+#[test]
+#[ignore]
+fn the_original_share_is_delayed_like_the_voice() {
+    use sdroxide_voili::strom::{LATENCY, MODEL_FILE, Strom, Zustand};
+    let (hf, dir) = paths();
+    let gold = Roh::lade(&format!("{dir}/gold-echtzeit.safetensors"));
+    let tmp = std::env::temp_dir().join(format!("voili-mix-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let _ = std::fs::remove_file(tmp.join(MODEL_FILE));
+    std::os::unix::fs::symlink(&hf, tmp.join(MODEL_FILE)).unwrap();
+    let mut s = Strom::new(tmp.clone());
+    s.warten = true;
+    s.set_original(0.2);
+    while s.zustand() != Zustand::Bereit {
+        assert!(!matches!(s.zustand(), Zustand::Fehler(_)), "{:?}", s.zustand());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let x = gold.werte("x").1.to_vec();
+    let mut y = x.clone();
+    for chunk in y.chunks_mut(480) {
+        s.process(chunk);
+    }
+    let voice = gold.werte("voll_6").1;
+    let n = (y.len() - LATENCY).min(voice.len());
+    let want: Vec<f32> = (0..n).map(|j| 0.8 * voice[j] + 0.2 * x[j]).collect();
+    let d = max_abs(&y[LATENCY..LATENCY + n], &want);
+    println!("{n} samples, max |Δ| {d:e}");
+    assert!(d < 1e-4, "mix differs by {d}");
+    let _ = std::fs::remove_dir_all(&tmp);
+}
