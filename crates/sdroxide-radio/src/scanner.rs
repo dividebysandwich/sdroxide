@@ -608,9 +608,230 @@ fn median(v: &[f32], scratch: &mut Vec<f32>) -> Option<f32> {
     Some(*m)
 }
 
+// ── Doppelblick: every other panorama sweep looks from half a stride further
+//    on, so each frequency is seen from two distances to the centre. What the
+//    band sends stays where it is; what the receiver makes of its own centre
+//    (DC residue, LO leakage, the image of a strong station, spurs) moves with
+//    it. A Bayes log-odds per bin collects the evidence sweep pair by sweep
+//    pair, and what reads as an artifact is lowered to the floor before the
+//    row goes to the strip and its S/N line.
+// Why: HDZ 2026-11-30: "beim pano scan das ganze ergebnis mit p echt
+//      ermitteln, und der s/n baut dann hinterher, mach mal den panoscan mit
+//      doppelblick im default, das ist eh so schnell, dass es nicht auffällt".
+
+/// A bin this far over its local floor holds a peak.
+pub const DOPPEL_PEAK_DB: f32 = 6.0;
+/// Two peaks within this many dB of each other are the same thing seen twice.
+const DOPPEL_MATCH_DB: f32 = 6.0;
+/// Log-odds added when both looks see the peak in the same place.
+const DOPPEL_BOTH: f32 = 1.2;
+/// Log-odds taken when one look sees it and the other sees it moved with the
+/// centre (by the centres' distance, or twice it for a mirror image).
+const DOPPEL_MOVED: f32 = 2.0;
+/// The evidence of older pairs weighs this much less each pair, so a station
+/// that comes on is believed within a few sweeps.
+const DOPPEL_KEEP: f32 = 0.8;
+/// A peak whose P(real) falls below this is taken for an artifact.
+pub const DOPPEL_ARTIFACT_P: f32 = 0.25;
+/// Bins per block for the local floor.
+const FLOOR_BLOCK: usize = 32;
+
+/// [`slice_centers_with`], or with `shifted` its twin from half a stride
+/// further on: the first slice stays at the bottom of the range so the whole
+/// range is still covered, the rest move up by half a stride. A range that
+/// fits one slice has no twin.
+pub fn slice_centers_shifted(
+    lo: f64,
+    hi: f64,
+    span_hz: f64,
+    usable_half: f64,
+    stride: f64,
+    shifted: bool,
+) -> Vec<f64> {
+    let plain = slice_centers_with(lo, hi, span_hz, usable_half, stride);
+    if !shifted || plain.len() < 2 {
+        return plain;
+    }
+    let usable = span_hz * usable_half;
+    let step = span_hz * stride;
+    let mut out = vec![lo + usable];
+    let mut c = lo + usable + step / 2.0;
+    while c + usable < hi {
+        out.push(c);
+        c += step;
+    }
+    out.push(hi - usable);
+    out
+}
+
+/// Note `center_hz` against every panorama bin of `lo..hi` a slice there
+/// writes (the same bins [`stitch_slice`] fills).
+pub fn mark_centers(
+    map: &mut [f64],
+    lo: f64,
+    hi: f64,
+    center_hz: f64,
+    span_hz: f64,
+    usable_half: f64,
+) {
+    let m = map.len();
+    if m == 0 || !(hi > lo) || !(span_hz > 0.0) {
+        return;
+    }
+    let pano_hz = (hi - lo) / m as f64;
+    let usable = span_hz * usable_half;
+    for (k, c) in map.iter_mut().enumerate() {
+        let mid = lo + (k as f64 + 0.5) * pano_hz;
+        if (mid - center_hz).abs() <= usable {
+            *c = center_hz;
+        }
+    }
+}
+
+/// The floor under each bin: the median of its block of [`FLOOR_BLOCK`] bins.
+pub fn local_floor(row: &[f32]) -> Vec<f32> {
+    let mut out = vec![f32::NAN; row.len()];
+    for (b, chunk) in row.chunks(FLOOR_BLOCK).enumerate() {
+        let mut v: Vec<f32> = chunk.iter().copied().filter(|x| x.is_finite()).collect();
+        if v.is_empty() {
+            continue;
+        }
+        let mid = v.len() / 2;
+        let (_, m, _) = v.select_nth_unstable_by(mid, |a, b| a.total_cmp(b));
+        let m = *m;
+        for o in &mut out[b * FLOOR_BLOCK..(b * FLOOR_BLOCK + chunk.len())] {
+            *o = m;
+        }
+    }
+    out
+}
+
+/// P(real) from a bin's log-odds.
+pub fn doppel_p(odds: f32) -> f32 {
+    1.0 / (1.0 + (-odds).exp())
+}
+
+/// Weigh one pair of looks — `rows[0]` from the plain sweep, `rows[1]` from the
+/// shifted one, each with the centre each bin was seen from — into the
+/// log-odds per bin. A peak both see in place is real; one only one sees,
+/// while the other sees it moved by the centres' distance (or twice it, a
+/// mirror image), is the receiver's own; one seen once with nothing moved
+/// is left as it was (a station that keyed up between the looks).
+pub fn doppelblick(rows: [&[f32]; 2], centers: [&[f64]; 2], lo: f64, hi: f64, odds: &mut [f32]) {
+    let m = odds.len();
+    if m == 0 || rows[0].len() != m || rows[1].len() != m || !(hi > lo) {
+        return;
+    }
+    let pano_hz = (hi - lo) / m as f64;
+    let floors = [local_floor(rows[0]), local_floor(rows[1])];
+    let over = |w: usize, k: usize| -> f32 { rows[w][k] - floors[w][k] };
+    // The strongest of a bin and its neighbours, as a peak may land a bin over.
+    let near = |w: usize, k: i64| -> Option<(f32, f32)> {
+        (k - 1..=k + 1)
+            .filter(|&j| j >= 0 && (j as usize) < m)
+            .map(|j| (over(w, j as usize), rows[w][j as usize]))
+            .filter(|(o, _)| o.is_finite())
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+    };
+    let peak = |w: usize, k: i64| near(w, k).is_some_and(|(o, _)| o >= DOPPEL_PEAK_DB);
+    for k in 0..m {
+        odds[k] *= DOPPEL_KEEP;
+        let seen = [over(0, k) >= DOPPEL_PEAK_DB, over(1, k) >= DOPPEL_PEAK_DB];
+        if !seen[0] && !seen[1] {
+            continue;
+        }
+        let ki = k as i64;
+        if seen[0] && peak(1, ki) || seen[1] && peak(0, ki) {
+            odds[k] += DOPPEL_BOTH;
+            continue;
+        }
+        // Seen by one look only: does the other see it where the centre took it?
+        let (w, o) = if seen[0] { (0, 1) } else { (1, 0) };
+        let d = centers[o][k] - centers[w][k];
+        if !d.is_finite() || d.abs() < pano_hz {
+            continue;
+        }
+        let level = rows[w][k];
+        let moved = [d, 2.0 * d, -2.0 * d].iter().any(|&shift| {
+            let j = ki + (shift / pano_hz).round() as i64;
+            near(o, j).is_some_and(|(ov, lv)| {
+                ov >= DOPPEL_PEAK_DB && (lv - level).abs() <= DOPPEL_MATCH_DB
+            })
+        });
+        if moved {
+            odds[k] -= DOPPEL_MOVED;
+        }
+    }
+}
+
+/// Lower to the floor every peak taken for an artifact; returns how many bins.
+pub fn drop_artifacts(row: &mut [f32], odds: &[f32]) -> usize {
+    if row.len() != odds.len() {
+        return 0;
+    }
+    let floor = local_floor(row);
+    let mut n = 0;
+    for k in 0..row.len() {
+        if row[k] - floor[k] >= DOPPEL_PEAK_DB && doppel_p(odds[k]) < DOPPEL_ARTIFACT_P {
+            row[k] = floor[k];
+            n += 1;
+        }
+    }
+    n
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_shifted_sweep_covers_the_range_from_other_centres() {
+        let (lo, hi, span) = (0.0, 10e6, 2e6);
+        let (uh, stride) = panorama_geometry(0.8);
+        let a = slice_centers_shifted(lo, hi, span, uh, stride, false);
+        let b = slice_centers_shifted(lo, hi, span, uh, stride, true);
+        assert_eq!(a, slice_centers_with(lo, hi, span, uh, stride));
+        assert_eq!((a[0], *a.last().unwrap()), (b[0], *b.last().unwrap()), "both cover the range");
+        assert!((b[1] - a[1]).abs() > 1.0, "the middle slices moved");
+        let one = slice_centers_shifted(0.0, 1e6, span, uh, stride, true);
+        assert_eq!(one.len(), 1, "a range one slice sees has no twin");
+        let mut map = vec![f64::NAN; 100];
+        for c in &b {
+            mark_centers(&mut map, lo, hi, *c, span, uh);
+        }
+        assert!(map.iter().all(|c| c.is_finite()), "every bin seen from some centre");
+    }
+
+    /// Two looks at 1000 bins: a station at bin 300 in both; an artifact that
+    /// rides 40 bins above the centre, which the shifted look moved by 100 bins;
+    /// a burst at bin 700 seen once only.
+    fn looks() -> ([Vec<f32>; 2], [Vec<f64>; 2]) {
+        let mut a = vec![-100.0f32; 1000];
+        let mut b = a.clone();
+        let (ca, cb) = (vec![460.0f64; 1000], vec![560.0f64; 1000]);
+        a[300] = -60.0;
+        b[300] = -61.0;
+        a[500] = -70.0; // centre 460 + 40
+        b[600] = -71.0; // centre 560 + 40
+        a[700] = -65.0;
+        ([a, b], [ca, cb])
+    }
+
+    #[test]
+    fn a_station_stays_and_the_receivers_own_moves_with_the_centre() {
+        let (rows, centers) = looks();
+        let mut odds = vec![0.0f32; 1000];
+        for _ in 0..3 {
+            doppelblick([&rows[0], &rows[1]], [&centers[0], &centers[1]], 0.0, 1000.0, &mut odds);
+        }
+        assert!(doppel_p(odds[300]) > 0.9, "the station: {}", doppel_p(odds[300]));
+        assert!(doppel_p(odds[500]) < DOPPEL_ARTIFACT_P, "the artifact: {}", doppel_p(odds[500]));
+        assert!(doppel_p(odds[600]) < DOPPEL_ARTIFACT_P, "and where it moved to");
+        assert!((doppel_p(odds[700]) - 0.5).abs() < 1e-6, "a burst seen once is no evidence");
+        let mut row = rows[0].clone();
+        assert_eq!(drop_artifacts(&mut row, &odds), 1);
+        assert_eq!((row[300], row[500], row[700]), (-60.0, -100.0, -65.0));
+    }
 
     const SPAN: f64 = 1_536_000.0;
 

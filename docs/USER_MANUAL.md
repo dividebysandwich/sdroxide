@@ -2232,7 +2232,8 @@ is transmitting. Three kinds:
 - **RANGE** — a slice of a band on a channel grid. Pick a **Band** from the
   list — every amateur band of your region plus the broadcast, CB and AM
   allocations — or give it a **From** and a **to** in MHz, a **Step** (5 / 6.25 / 8.33 / 10 / 12.5 / 25 kHz) and a mode.
-- **PANO** — a panorama: a range swept without stopping. Pick a **Band** or
+- **BUILD PANO** (PANO for short below) — a panorama: a range swept without
+  stopping. The chip says what it does, as the others say what they scan. Pick a **Band** or
   give it a **From** and a **to** in MHz; nothing else applies, because it
   stops nowhere. A new range starts the panorama afresh; **CLR** does the same
   on the range it has, throwing the picture away. Its status line names the
@@ -2266,6 +2267,18 @@ is transmitting. Three kinds:
   next, run the front end on a fixed gain. A range from 0 to 30 MHz on an
   RTL-SDR needs direct sampling (its settings, *Auto* does it); a slice the
   front end cannot reach is drawn from its neighbours.
+
+  **Doppelblick: real stations, not the receiver's own.** Every other sweep
+  takes its slices from half a stride further on, so each frequency is seen
+  from two distances to the centre. A station stays at its frequency; what the
+  receiver makes of its own centre — DC residue, LO leakage, the mirror image
+  of a strong station, spurs — moves with the centre. After each pair of
+  sweeps every bin's odds of being real are updated (a Bayes log-odds, older
+  pairs counting less), and a peak taken for the receiver's own is lowered to
+  the noise floor around it before the strip, its S/N line and a recording
+  get the row. A signal that keyed up between the two looks counts for
+  neither. The first sweep is shown as it is; the cleaning starts with the
+  second. A range one slice covers has no second look.
 
   ![PANO on an RTL-SDR in direct sampling: 1–16 MHz as one strip, S/N line on](images/pano-rtlsdr-hf.jpg)
 

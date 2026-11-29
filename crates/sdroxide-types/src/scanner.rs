@@ -36,7 +36,7 @@ impl ScanKind {
         match self {
             ScanKind::Memories => "MEM",
             ScanKind::Range => "RANGE",
-            ScanKind::Panorama => "PANO",
+            ScanKind::Panorama => "BUILD PANO",
         }
     }
 }
