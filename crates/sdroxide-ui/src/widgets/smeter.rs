@@ -17,8 +17,8 @@
 
 use crate::i18n::tr;
 use eframe::egui::{
-    Align2, Color32, FontId, Id, Painter, Pos2, Rangef, Rect, Response, Sense, Shape, Stroke,
-    StrokeKind, Ui, Vec2,
+    Align2, Color32, FontFamily, FontId, Id, Painter, Pos2, Rangef, Rect, Response, Sense, Shape,
+    Stroke, StrokeKind, Ui, Vec2,
     epaint::{Mesh, Vertex, WHITE_UV},
     pos2, vec2,
 };
@@ -254,11 +254,14 @@ pub fn show(
     let size = ui.available_size();
     match style {
         SmeterStyle::Needle => show_needle(ui, meters, size),
-        SmeterStyle::Bar => show_bar(ui, meters, size),
+        SmeterStyle::Bar => show_bar(ui, meters, size, false),
+        SmeterStyle::Leds => show_bar(ui, meters, size, true),
         SmeterStyle::Trace => show_trace(ui, meters, size, trace),
         // On transmit every face turns into the transmit meter; S/N has
         // nothing to say there, so the bar face's transmit rows stand in.
-        SmeterStyle::Snr if meters.is_some_and(|m| m.tx.is_some()) => show_bar(ui, meters, size),
+        SmeterStyle::Snr if meters.is_some_and(|m| m.tx.is_some()) => {
+            show_bar(ui, meters, size, false)
+        }
         SmeterStyle::Snr => show_snr(ui, size, snr),
     }
 }
@@ -969,16 +972,25 @@ fn reading(meters: Option<&Meters>) -> Reading {
 /// The backlight goes red on transmit — a cue that costs no space in a box this
 /// small, and that reads before any of the text does.
 fn face(ui: &mut Ui, size: Vec2, tx: bool) -> (Rect, Response) {
+    face_with(ui, size, tx, false)
+}
+
+/// [`face`], or with `bare` no glass at all: no gradient, no receive bloom and
+/// no specular line, so the panel behind shows through. The LED face is drawn
+/// this way. Transmit keeps its red wash even then, for the reason below.
+fn face_with(ui: &mut Ui, size: Vec2, tx: bool, bare: bool) -> (Rect, Response) {
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let p = ui.painter_at(rect);
     let m = meter();
-    grad_v(&p, rect, m.face_top, m.face_bot);
+    if !bare {
+        grad_v(&p, rect, m.face_top, m.face_bot);
+    }
     // Backlight bloom rising from behind the scale, and a hairline of specular
     // along the top edge so the glass reads as glass.
     //
     // Transmit keeps its red wash on every face — whether RF is leaving the
     // antenna is not decoration. Receive gets one only where the face blooms.
-    if tx || blooms() {
+    if tx || (blooms() && !bare) {
         glow(
             &p,
             pos2(rect.center().x, rect.top() + rect.height() * 0.72),
@@ -990,7 +1002,9 @@ fn face(ui: &mut Ui, size: Vec2, tx: bool) -> (Rect, Response) {
             },
         );
     }
-    p.hline(rect.x_range(), rect.top() + 0.5, Stroke::new(1.0, m.glass.linear_multiply(0.7)));
+    if !bare {
+        p.hline(rect.x_range(), rect.top() + 0.5, Stroke::new(1.0, m.glass.linear_multiply(0.7)));
+    }
     (rect, resp)
 }
 
@@ -1260,6 +1274,108 @@ fn bar_row(p: &Painter, rect: Rect, scale: &Scale, frac: f32, peak: Option<f32>)
     }
 }
 
+/// One row of the LED face: equal blocks with a small gap between them, no
+/// outline and nothing behind them, lit up to the reading. On the S scale they
+/// are flat green below S9 and flat red from S9 up; the transmit scales keep
+/// the bar's ramp colours. The blocks sit at their place on the scale, so the
+/// graduations under the row line up with them.
+fn led_row(p: &Painter, rect: Rect, scale: &Scale, frac: f32, peak: Option<f32>) {
+    let edges = led_edges(&scale.kind, rect.width());
+    let lit = leds_lit(&edges, frac);
+    let held = peak.map(|pk| led_of(&edges, pk));
+    let x = |f: f32| (rect.left() + rect.width() * f).round();
+    for (i, w) in edges.windows(2).enumerate() {
+        let seg =
+            Rect::from_min_max(pos2(x(w[0]), rect.top()), pos2(x(w[1]) - LED_GAP, rect.bottom()));
+        let mid = (w[0] + w[1]) * 0.5;
+        let col = match scale.kind {
+            ScaleKind::S if mid < frac_of(S9_DBM) => LED_GREEN,
+            ScaleKind::S => LED_RED,
+            _ => ramp(&scale.stops, mid),
+        };
+        let fill = if i < lit {
+            col
+        } else if held == Some(i) {
+            // The held peak: one block left on, a shade brighter than the lit
+            // run so it reads as a marker rather than as the run's end.
+            lift(col, 0.3)
+        } else {
+            unlit(col, 0.16)
+        };
+        p.rect_filled(seg, 1.0, fill);
+    }
+}
+
+/// The S scale's LED colours: below S9, and from S9 up.
+const LED_GREEN: Color32 = c(0x2ba83a);
+const LED_RED: Color32 = c(0xec4848);
+
+/// The LED face's receive header: the S reading at the top right (`S9+15dB`)
+/// and the dBm right under it (`-80dBm`), bold and a size up from the other
+/// faces' 11-point chip, in the frequency readout's amber so the two numbers
+/// an operator reads off the top bar match. Both sit in the margin right of
+/// the 70 % block row, so neither crosses it. An overloaded converter prints
+/// `OVL` in red where the dBm was, as on the other faces.
+fn led_header(p: &Painter, rect: Rect, r: &Reading, k: f32) {
+    let x = rect.right() - 6.0 * k;
+    let font = FontId::new(15.0 * k.max(0.85), FontFamily::Name("chakra-bold".into()));
+    let s = if r.chip.starts_with("S9+") { format!("{}dB", r.chip) } else { r.chip.clone() };
+    let amber = super::freq_display::digit_ink();
+    let top = p.text(pos2(x, rect.top() + 3.0 * k), Align2::RIGHT_TOP, s, font.clone(), amber);
+    if !r.right.is_empty() {
+        let ink = if r.right_alert { RED() } else { amber };
+        p.text(pos2(x, top.bottom()), Align2::RIGHT_TOP, r.right.replace(' ', ""), font, ink);
+    }
+}
+
+/// The gap between two LED blocks, in points.
+const LED_GAP: f32 = 1.5;
+
+/// The narrowest an LED block and its gap may be, in points. Below this the
+/// gap takes most of the pitch and the row turns into a hatching.
+const LED_MIN_PITCH: f32 = 6.0;
+
+/// Where the LED blocks start and end along a row `width` points wide, as
+/// fractions of the scale, first edge 0 and last 1. Every block is the same
+/// width.
+///
+/// The S scale counts in dB: one block per dB wherever that leaves a pitch of
+/// [`LED_MIN_PITCH`], else 2, 3 or 6 dB: the desktop top bar's LED row, 70 %
+/// of a 944-point meter row, is about 660 points and gets 2 dB blocks, 57.
+/// Each step divides both the 54 dB from S0 to S9 and the
+/// whole 114 dB scale, so a block always ends exactly at S9, where the colour
+/// changes. The transmit scales have no dB to count in, so they are split
+/// into as many even blocks as the width allows.
+fn led_edges(kind: &ScaleKind, width: f32) -> Vec<f32> {
+    let span = DBM_HI - DBM_LO;
+    match kind {
+        ScaleKind::S => {
+            let step = [1.0, 2.0, 3.0, 6.0]
+                .into_iter()
+                .find(|db| width * db / span >= LED_MIN_PITCH)
+                .unwrap_or(6.0);
+            let n = (span / step).round() as usize;
+            (0..=n).map(|i| i as f32 * step / span).collect()
+        }
+        _ => {
+            let n = (width / LED_MIN_PITCH).floor().clamp(10.0, 120.0) as usize;
+            (0..=n).map(|i| i as f32 / n as f32).collect()
+        }
+    }
+}
+
+/// Blocks lit for a reading at `frac` of the scale: a block lights once the
+/// reading is past its middle, so the lit run ends where the bar's fill would,
+/// to the nearest block.
+fn leds_lit(edges: &[f32], frac: f32) -> usize {
+    edges.windows(2).take_while(|w| frac >= (w[0] + w[1]) * 0.5).count()
+}
+
+/// The block a held peak at `frac` falls in.
+fn led_of(edges: &[f32], frac: f32) -> usize {
+    edges.windows(2).position(|w| frac < w[1]).unwrap_or(edges.len() - 2)
+}
+
 /// Graduations under a bar row: ticks against the bar's bottom edge and the
 /// numbers below them, nudged inwards at the ends so the outermost number is
 /// never half-eaten by the frame.
@@ -1282,17 +1398,36 @@ fn bar_ticks(p: &Painter, bar: Rect, bounds: Rect, scale: &Scale, k: f32, num_to
     }
 }
 
-fn show_bar(ui: &mut Ui, meters: Option<&Meters>, size: Vec2) -> Response {
+/// Paints one row of the bar and LED faces: the row's rect, its scale, the live
+/// fraction and the held peak.
+type RowPainter = fn(&Painter, Rect, &Scale, f32, Option<f32>);
+
+/// The bar face, or with `leds` the LED face: one layout for both, the rows
+/// painted by [`bar_row`] or [`led_row`].
+///
+/// The LED face differs in two ways. Its rows and graduations keep to the
+/// middle 70 % of the width, because a row of blocks run edge to edge reads as
+/// a fence rather than as an instrument. And on receive its header is
+/// [`led_header`]: the S reading and the dBm under it at the top right,
+/// larger and bold, in place of the chip and the quiet dBm. And it has no
+/// glass behind it (see [`face_with`]).
+fn show_bar(ui: &mut Ui, meters: Option<&Meters>, size: Vec2, leds: bool) -> Response {
+    let (row_fn, span): (RowPainter, f32) = if leds { (led_row, 0.7) } else { (bar_row, 1.0) };
     let tx = meters.and_then(|m| m.tx);
-    let (rect, resp) = face(ui, size, tx.is_some());
+    let (rect, resp) = face_with(ui, size, tx.is_some(), leds);
     let p = ui.painter_at(rect);
     let k = (rect.height() / 72.0).clamp(0.55, 2.0);
     let r = reading(meters);
     let peak = peak_hold(ui, resp.id, r.frac);
 
-    let left = rect.left() + 6.0 * k;
-    let right = rect.right() - 6.0 * k;
-    header(&p, rect, &r, k);
+    let inset = (rect.width() - 12.0 * k) * (1.0 - span) * 0.5;
+    let left = rect.left() + 6.0 * k + inset;
+    let right = rect.right() - 6.0 * k - inset;
+    if leds && tx.is_none() {
+        led_header(&p, rect, &r, k);
+    } else {
+        header(&p, rect, &r, k);
+    }
     temperature(&p, rect, meters, k);
     puresignal(&p, rect, meters, k);
 
@@ -1343,11 +1478,11 @@ fn show_bar(ui: &mut Ui, meters: Option<&Meters>, size: Vec2) -> Response {
             );
         };
         row_label(drive_rect, "ALC");
-        bar_row(&p, drive_rect, &alc, tx.alc.clamp(0.0, 1.0), None);
+        row_fn(&p, drive_rect, &alc, tx.alc.clamp(0.0, 1.0), None);
         match (lower, lower_rect) {
             (Some((label, scale, frac, hold)), Some(lower_rect)) => {
                 row_label(lower_rect, label);
-                bar_row(&p, lower_rect, &scale, frac, hold);
+                row_fn(&p, lower_rect, &scale, frac, hold);
                 bar_ticks(&p, lower_rect, rect, &scale, k, lower_rect.bottom() + 8.0 * k);
             }
             _ => bar_ticks(&p, drive_rect, rect, &alc, k, drive_rect.bottom() + 8.0 * k),
@@ -1356,9 +1491,12 @@ fn show_bar(ui: &mut Ui, meters: Option<&Meters>, size: Vec2) -> Response {
         return resp;
     }
 
+    // The LED header's 15-point bold readings stand about 20 points tall from
+    // 3 down, so its row starts 3 lower than the bar's to clear them.
+    let (top, bottom) = if leds { (24.0, 46.0) } else { (21.0, 45.0) };
     let bar_rect =
-        Rect::from_min_max(pos2(left, rect.top() + 21.0 * k), pos2(right, rect.top() + 45.0 * k));
-    bar_row(&p, bar_rect, &r.scale, r.frac, peak);
+        Rect::from_min_max(pos2(left, rect.top() + top * k), pos2(right, rect.top() + bottom * k));
+    row_fn(&p, bar_rect, &r.scale, r.frac, peak);
     bar_ticks(&p, bar_rect, rect, &r.scale, k, bar_rect.bottom() + 8.0 * k);
     border(ui, rect);
     resp
@@ -1712,7 +1850,7 @@ mod tests {
                 seen.push(shown);
             }
         }
-        assert_eq!(seen.len(), 3, "the cycle should reach every compact face: {seen:?}");
+        assert_eq!(seen.len(), 4, "the cycle should reach every compact face: {seen:?}");
     }
 
     /// The trace's speed steps keep the waterfall's proportions, and `Fast`
@@ -1813,16 +1951,45 @@ mod tests {
     }
 
     #[test]
-    fn the_full_cycle_still_visits_all_four() {
+    fn the_full_cycle_still_visits_all_five() {
         let mut seen = Vec::new();
         let mut s = SmeterStyle::default();
-        for _ in 0..4 {
+        for _ in 0..5 {
             if !seen.contains(&s) {
                 seen.push(s);
             }
             s = s.next();
         }
-        assert_eq!(seen.len(), 4, "the desktop cycle lost a face: {seen:?}");
+        assert_eq!(seen.len(), 5, "the desktop cycle lost a face: {seen:?}");
         assert_eq!(s, SmeterStyle::default(), "the cycle should come back round");
+        assert_eq!(SmeterStyle::Bar.next(), SmeterStyle::Leds, "the LEDs follow the bar");
+        assert_eq!(SmeterStyle::Leds.compact(), SmeterStyle::Leds, "a strip can show LEDs");
+    }
+
+    /// The S scale's LEDs: equal blocks of 1 dB on a 940-point row, 2 dB on
+    /// the desktop top bar's 660, coarser on a narrow one, always with a
+    /// block ending at S9 where green turns red. A block lights once the
+    /// reading passes its middle, and the held peak lands in a block that
+    /// exists.
+    #[test]
+    fn the_s_leds_are_equal_blocks_with_an_edge_at_s9() {
+        use super::{S9_DBM, ScaleKind, frac_of, led_edges, led_of, leds_lit};
+        let e = led_edges(&ScaleKind::S, 940.0);
+        assert_eq!(e.len() - 1, 114, "one block per dB from S0 to S9+60");
+        assert!(e[0].abs() < 1e-6 && (e[e.len() - 1] - 1.0).abs() < 1e-6);
+        assert!((e[54] - frac_of(S9_DBM)).abs() < 1e-6, "block 54 ends at S9");
+        assert_eq!(led_edges(&ScaleKind::S, 660.0).len() - 1, 57, "the desktop top bar");
+        assert_eq!(leds_lit(&e, 0.0), 0);
+        assert_eq!(leds_lit(&e, frac_of(S9_DBM)), 54, "S9 lights every block below it");
+        assert_eq!(leds_lit(&e, frac_of(S9_DBM + 20.0)), 74);
+        assert_eq!(leds_lit(&e, 1.0), 114);
+        assert_eq!(led_of(&e, 1.0), 113);
+        assert_eq!(led_of(&e, 0.0), 0);
+        // A phone strip: 3 dB blocks, and still an edge at S9.
+        let e = led_edges(&ScaleKind::S, 300.0);
+        assert_eq!(e.len() - 1, 38);
+        assert!(e.iter().any(|f| (f - frac_of(S9_DBM)).abs() < 1e-6));
+        assert_eq!(led_edges(&ScaleKind::Alc, 940.0).len() - 1, 120);
+        assert_eq!(led_edges(&ScaleKind::Alc, 300.0).len() - 1, 50);
     }
 }

@@ -1677,6 +1677,18 @@ Clicking the meter cycles its faces:
   movement does.
 - **Bar** — a horizontal gradient bar with a graduated scale beneath it and a
   peak-hold marker that falls back after a moment.
+- **LEDs** — the bar's scale as a row of equal blocks with a small gap
+  between them, across the middle 70 % of the meter, with no glass behind
+  them (the panel shows through; transmit still washes it red):
+  green up to S9, red from S9 to S9+60. Each block is 1 dB where the meter
+  is wide enough, 2 dB in the desktop top bar, and 3 or 6 dB on a narrower
+  meter, so they stay visible; one always ends at S9.
+  The held peak stays on as one brighter block. Above the blocks the
+  reading is printed larger and in bold at the top right, in the frequency
+  readout's amber: the S reading (`S9+15dB`) with the level under it
+  (`-80dBm`). On transmit the ALC
+  and PO/SWR rows are blocks too, in the bar's colours, under the usual
+  transmit header.
 - **Trace** — the last fifteen seconds plotted as a scrolling graph, which is
   the one to watch for fading and QSB. **Right-click** it for two rows:
   **flow** LEFT (the default: the plot moves left, the live reading at the
@@ -1710,7 +1722,7 @@ radio — it is written to `smeter_style` in the `[ui]` table of `config.toml` t
 moment you click, so it survives a restart however the last session ended, and
 every radio comes back up wearing it.
 
-On transmit all three switch to a transmit meter, stacked in two rows. The top
+On transmit every face switches to a transmit meter, stacked in two rows. The top
 row is **ALC**. On a rig that reports its own ALC over CAT — Icom CI-V rigs do —
 that is the rig's figure, which is the one that answers "am I overdriving it";
 on anything else it is sdroxide's own drive level, which is how hard the audio
