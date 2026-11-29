@@ -2229,8 +2229,12 @@ impl NrLevel {
             NrLevel::DfLow => 1.0,
             NrLevel::DfMed => 1.05,
             NrLevel::DfHigh => 1.15,
-            // Trained, like DeepFilterNet, to keep the voice where it was.
-            NrLevel::VoiceLow => 1.0,
+            // Trained, like DeepFilterNet, to keep the voice where it was. Low
+            // sounded quiet beside Med and High by ear, so it gets 5 dB.
+            // Why: HDZ 2026-11-29: "im lowest level noch als kleinen fix bei
+            //      80 % einen restpegel um 5 db höher, nur da, in den höchsten
+            //      stufen ist es laut genug".
+            NrLevel::VoiceLow => 1.778,
             NrLevel::VoiceMed => 1.05,
             NrLevel::VoiceHigh => 1.1,
             NrLevel::Nr2Low => 1.2,
