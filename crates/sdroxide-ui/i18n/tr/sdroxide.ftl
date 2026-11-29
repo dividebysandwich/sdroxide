@@ -1878,8 +1878,6 @@ settings-radio-both-tuners-running-api-fixes = Her iki tuner çalışırken API,
 settings-radio-rates-below-2-msps-run = 2 Msps'nin altındaki hızlar ADC'yi 2 Msps'de çalıştırır ve servisteki seyreltmeyle elde edilir. Uygula ile etkinleşir.
 settings-radio-reduced-adc-resolution = {"  "}(azaltılmış ADC çözünürlüğü)
 topbar-sdrplay-if-hint = Tek tuner sıfır IF yerine düşük IF'de (1,620 MHz): merkezde DC tepesi, LO sızıntısı veya imge yok. 2 Msps'ye kadar varsayılan; daha geniş hız sıfır IF'de çalışır, oradaki tıklama düşük IF'de 2 Msps'ye geçer. Geçiş radyoyu yeniden açar.
-topbar-sdrplay-if-low-hint = Düşük IF (1,620 MHz): merkezde DC tepesi, LO sızıntısı veya imge yok. Tıkla: 2 Msps üstü hızlar için sıfır IF.
-topbar-sdrplay-if-zero-hint = Sıfır IF: merkezdeki DC tepesi, LO sızıntısı ve imge sinyal gibi görünür. Bu artefaktlardan kaçınmak için bant genişliğini 2 Msps'ye düşürüp düşük IF kullan: tıkla.
 topbar-sdrplay-if-dual = İki tuner'ı çalışan bir RSPduo zaten düşük IF'de
 settings-radio-if-bandwidth = IF bant genişliği
 settings-radio-low-if = Düşük IF
@@ -2185,10 +2183,6 @@ topbar-radio-s-own-power-switch =
     AÇIK komutunun bir şeye ulaşması için radyonun kontrol ucu kapalıyken uyanık kalmalıdır: LAN üzerinden Network Control, ya da ön panelden kapalı bir cihazda şebekeden beslenmeye devam eden bir CI-V portu.
 topbar-switch-radio = Radyoyu aç
 topbar-switch-radio-off-audio-meters = Radyoyu kapat. Ses ve metreler onunla birlikte durur.
-topbar-what-second-aerial-click-swap =
-    İkinci anten ne için — değiştirmek için tıklayın.
-
-    İPTAL, onu birinciden, yerel bir gürültü kaynağının her ikisinde de hizalandığı kazanç, faz ve gecikmeyle çıkarır: gürültü iptal eden bir fazlayıcının DSP biçimi. BİRLEŞTİR, ikisini her birinin ne kadar iyi duyduğuna göre ağırlıklandırıp güçlendiren fazda toplar — çeşitlilik alımı, sönümlemeleri doldurur.
 topbar-hold = TUT
 topbar-stop-filter-moving-reach-moment = Filtrenin hareket etmesini durdurun. Bir boşluk belirir belirmez buna uzanın: uyarlanmaya bırakılmış bir filtre, en yüksek olan şeye yeniden yönelir; sessiz bir bantta bu, dinlediğiniz istasyondur.
 topbar-restart = YENİDEN BAŞLAT

@@ -1914,9 +1914,10 @@ settings-radio-both-tuners-running-api-fixes = Laufen beide Tuner, fixiert die A
 settings-radio-rates-below-2-msps-run = Raten unter 2 Msps laufen mit dem ADC bei 2 Msps und dezimieren im Dienst. Wirkt nach Übernehmen.
 settings-radio-reduced-adc-resolution = {"  "}(verringerte ADC-Auflösung)
 topbar-sdrplay-if-hint = Einzelner Tuner auf niedriger ZF (1,620 MHz) statt Null-ZF: keine DC-Spitze, kein LO-Durchsprechen, kein Spiegel in der Mitte. Vorgabe bis 2 Msps; breitere Raten laufen auf Null-ZF, ein Klick dort setzt 2 Msps auf niedriger ZF. Umschalten öffnet das Radio neu.
-topbar-sdrplay-if-low-hint = Niedrige ZF (1,620 MHz): keine DC-Spitze, kein LO-Durchsprechen, kein Spiegel in der Mitte. Klick: Null-ZF, für Raten über 2 Msps.
-topbar-sdrplay-if-zero-hint = Null-ZF: DC-Spitze, LO-Durchsprechen und Spiegel in der Mitte sehen aus wie Signale. Bandbreite auf 2 Msps senken, um die niedrige ZF ohne diese Artefakte zu nutzen: Klick.
-topbar-sdrplay-if-dual = Ein RSPduo mit beiden Tunern läuft ohnehin auf niedriger ZF
+topbar-sdrplay-if-on-hint = ZF 1,620 MHz: LO neben dem Band, keine DC-Spitze, kein LO-Durchsprechen, kein Spiegel in Bandmitte. Klick: ZF 0, vorige breite Rate kehrt zurück. Öffnet Radio neu.
+topbar-sdrplay-if-off-hint = ZF 0, Direktmischung: LO im Band, DC-Spitze, LO-Durchsprechen und Spiegel in Bandmitte sehen aus wie Signale. Klick: ZF 1,620 MHz bei 2 Msps. Öffnet Radio neu.
+topbar-sdrplay-rate-hint = Abtastrate: Spanne des ganzen Panoramas. Klick breiter, Rechtsklick schmaler. Über 2 Msps nur ZF 0, über 6 Msps weniger ADC-Bits. Öffnet Radio neu.
+topbar-sdrplay-if-dual = Ein RSPduo mit beiden Tunern läuft ohnehin auf ZF 1,620 MHz
 settings-radio-if-bandwidth = ZF-Bandbreite
 settings-radio-low-if = Niedrige ZF
 settings-radio-low-if-check = ZF 1,620 MHz bis 2 Msps (wie SDRuno); breitere Raten auf Null-ZF
@@ -2258,10 +2259,8 @@ topbar-radio-s-own-power-switch =
     Damit EIN irgendetwas erreicht, muss das Steuerende des Funkgeräts im ausgeschalteten Zustand wach bleiben: Network Control über das LAN oder ein CI-V-Port, der bei einem vorn ausgeschalteten Gerät weiter aus dem Netz gespeist wird.
 topbar-switch-radio = Das Funkgerät einschalten
 topbar-switch-radio-off-audio-meters = Das Funkgerät ausschalten. Audio und Messgeräte stoppen damit.
-topbar-what-second-aerial-click-swap =
-    Wofür die zweite Antenne da ist — klicken, um zu tauschen.
-
-    AUSLÖSCHEN zieht sie von der ersten ab, mit der Verstärkung, Phase und Verzögerung, die eine lokale Störquelle auf beiden Antennen gleich ausrichten: die DSP-Form eines störauslöschenden Phasenschiebers. KOMBINIEREN addiert die beiden in der Phase, die verstärkt, gewichtet danach, wie gut jede hört — Diversitätsempfang, der Schwunglöcher füllt.
+topbar-div-cancel-hint = CANCEL: zweite Antenne wird von der ersten abgezogen, mit Verstärkung, Phase und Verzögerung, die eine lokale Störquelle auf beiden gleich ausrichten — Störphasenschieber in DSP. Klick: COMBINE.
+topbar-div-combine-hint = COMBINE: beide Antennen werden in der verstärkenden Phase addiert, gewichtet nach Empfangsgüte — Diversitätsempfang, füllt Schwunglöcher. Klick: CANCEL.
 topbar-hold = HALTEN
 topbar-stop-filter-moving-reach-moment = Das Filter am Bewegen hindern. Danach greifen, sobald eine Auslöschung erscheint: Ein Filter, das weiter anpasst, richtet sich auf das aus, was am lautesten wird, und auf einem ruhigen Band ist das der Sender, den Sie hören.
 topbar-restart = NEUSTART

@@ -11442,11 +11442,20 @@ unplug the receiver and plug it back in.
   the way SDRuno runs an RSP; a wider sample rate runs at zero IF, the only
   arrangement that reaches it, and keeps its span. At a low IF the IF
   bandwidth list offers no filter wider than 1.536 MHz. The same switch sits
-  in the RX box as the **ZERO IF / LOW IF** chip beside **DEC**, named as it
-  stands; a click switches, saves and reopens the radio, and from a rate
-  wider than 2 Msps it goes to 2 Msps at the low IF. An RSPduo running both
-  tuners is at a low IF anyway, and the chip shows LOW IF greyed. Takes
-  effect on **Apply / reconnect**.
+  in the RX box as the **IF** chip beside **DEC**, named by the IF itself:
+  **IF 1.62M** lit while the tuner runs at the low IF, **IF 0** dark at zero
+  IF (direct conversion). A click switches, saves and reopens the radio.
+  From a rate wider than 2 Msps it goes to 2 Msps at the low IF and
+  remembers the wide rate; the click back to **IF 0** returns to it. An
+  RSPduo running both tuners is at the low IF anyway, and the chip shows
+  IF 1.62M greyed. Takes effect on **Apply / reconnect**.
+- **SR chip** — the sample rate, on the RX box beside the IF chip, as SDRuno
+  keeps SR on its main panel: **SR 2M**, **SR 8M** … Click for the next wider
+  rate, right-click for the next narrower; either saves it and reopens the
+  radio. The ladder is the one above (the shorter one with both RSPduo
+  tuners). Past 2 Msps the tuner runs at IF 0 and the IF chip goes dark by
+  itself; back at 2 Msps or below the low IF returns if **Low IF** is on. An
+  IF bandwidth set wider than the new rate goes back to *Auto*.
 - **AGC** — the RSP's own hardware IF-gain loop, run by the service at 5, 50
   or 100 Hz, with an adjustable **set point** in dBFS. *Off* hands the IF gain
   slider back to you — the setting for measurement and weak-signal digital
@@ -11617,7 +11626,8 @@ device, because the API fixes the mode when the RSPduo is selected.
 
 **The three you use while listening are on the main window.** With a filter
 running, the strip grows a **DIV** box (a **DIV** menu on a narrow window):
-the mode — **CANCEL** or **COMBINE**, click to swap — **HOLD**, **RESTART**,
+the mode — **CANCEL** or **COMBINE**, click to swap, lit in both because
+either is the filter at work — **HOLD**, **RESTART**,
 and the adaptation rail. That is the whole workflow with the waterfall in front
 of you: adaptation to the right, watch the noise drop away, **HOLD**. What stays
 in the settings dialog is what you set once — the filter length, and the second

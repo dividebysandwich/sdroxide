@@ -83,6 +83,20 @@ const SMETER_W: f32 = 250.0;
 /// and drawn from the same pair, so the box cannot be planned around a label
 /// it does not carry.
 const DIV_MODE_LABELS: [&str; 2] = ["CANCEL", "COMBINE"];
+/// What the SDRplay IF chip reads: the intermediate frequency itself, the
+/// axis the API names it on (`IF_ZERO`, `IF_1_620`). Measured and drawn from
+/// the same pair.
+const SDRPLAY_IF_ZERO_LABEL: &str = "IF 0";
+const SDRPLAY_IF_LOW_LABEL: &str = "IF 1.62M";
+
+/// The SDRplay SR chip's label: the rate in the fewest characters that name it
+/// exactly — `SR 2M`, `SR 62.5k`.
+fn sdrplay_rate_label(hz: f64) -> String {
+    let (v, unit) = if hz >= 1e6 { (hz / 1e6, "M") } else { (hz / 1e3, "k") };
+    let s = format!("{v:.3}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    format!("SR {s}{unit}")
+}
 
 /// Width of the sub-receiver box at its design size.
 const SUB_W: f32 = 404.0;
@@ -2671,7 +2685,8 @@ impl SdroxideApp {
             front.push(&["SPAN 6144k"]);
         }
         if self.sdrplay_if_applies() {
-            front.push(&["ZERO IF", "LOW IF"]);
+            front.push(&["SR 62.5k", "SR 10M"]);
+            front.push(&[SDRPLAY_IF_ZERO_LABEL, SDRPLAY_IF_LOW_LABEL]);
         }
         rx_rows(
             ui,
@@ -3021,14 +3036,29 @@ impl SdroxideApp {
         self.caps.as_ref().is_some_and(|c| c.driver == "sdrplay")
     }
 
-    /// ZERO IF / LOW IF: the RSP's IF arrangement, named as it stands. A click
-    /// switches to the other one, saves it and reopens the radio, as Apply in
-    /// Settings does: the service takes a new IF only at the start of a
-    /// session. From a rate wider than the low IF reaches, the click goes to
-    /// 2 Msps at the low IF. Greyed at LOW IF while an RSPduo runs both
-    /// tuners, which are at a low IF anyway.
+    /// IF 1.62M / IF 0: the RSP's intermediate frequency, as a switch. Lit
+    /// while the tuner runs at the 1.620 MHz low IF (the LO beside the band,
+    /// no DC spike, leakage or image mid-span), dark at an IF of 0 — direct
+    /// conversion. The label carries the value, so the dark state reads as
+    /// "no IF", the way `DEC off` and `AGC OFF` read beside it.
+    ///
+    /// A click switches, saves and reopens the radio, as Apply in Settings
+    /// does: the service takes a new IF only at the start of a session. From a
+    /// rate wider than the low IF reaches, the click goes to 2 Msps and
+    /// remembers the wide rate; the click back to IF 0 restores it. Greyed,
+    /// lit, while an RSPduo runs both tuners, which are at the low IF anyway.
     // Why: HDZ 2026-11-13: "im Panel wäre noch Platz für einen Chip zeroIF".
+    // Why: HDZ 2026-11-29: ZERO IF on a dark chip read as "zero IF off" — "das
+    //      finde ich nicht gui konsistent"; and LOW IF names no antipode of
+    //      zero ("low impliziert low high"). The API's own axis is the IF in
+    //      kHz (`IF_ZERO`, `IF_1_620`), so the chip names that value.
+    //      Rejected: cycling 0 → 450k → 1.62M → 2.048M — each IF is pinned to
+    //      an ADC clock and filter, so the steps would retune the span behind
+    //      the operator's back (that is the SR chip's job).
+    // Why: HDZ 2026-11-29: "mit dem umschalten der zf geht er immer auf 2ms
+    //      zurück und dann ist das breitbandige zurückschalten etwas nervig".
     fn sdrplay_if_chip(&mut self, ui: &mut egui::Ui, cmds: &mut Vec<Command>) {
+        use sdroxide_types::SdrPlayConfig;
         if !self.sdrplay_if_applies() {
             return;
         }
@@ -3038,28 +3068,93 @@ impl SdroxideApp {
         let Some(sp) = self.radio_cfg.as_ref().map(|r| r.sdrplay.clone()) else { return };
         let dual = sp.wants_dual_tuner();
         let low = dual || sp.runs_low_if();
-        let label = if low { "LOW IF" } else { "ZERO IF" };
+        let label = if low { SDRPLAY_IF_LOW_LABEL } else { SDRPLAY_IF_ZERO_LABEL };
         let resp = ui
             .add_enabled_ui(!dual, |ui| crate::chrome::chip(ui, low, label))
             .inner
-            // At zero IF the hint says what to do about it.
-            // Why: HDZ 2026-11-13: "mach das Tooltip mit reduce bandwidth to 2
-            //      to use low IF, avoiding signal artifacts".
             .on_hover_text(if low {
-                tr!("topbar-sdrplay-if-low-hint")
+                tr!("topbar-sdrplay-if-on-hint")
             } else {
-                tr!("topbar-sdrplay-if-zero-hint")
+                tr!("topbar-sdrplay-if-off-hint")
             })
             .on_disabled_hover_text(tr!("topbar-sdrplay-if-dual"));
         if resp.clicked()
             && let Some(cfg) = self.radio_cfg.as_mut()
         {
+            let sp = &mut cfg.sdrplay;
             if low {
-                cfg.sdrplay.low_if = false;
+                match self.sdrplay_wide_rate_hz.take() {
+                    // Back to the span left behind: past 2 Msps the tuner can
+                    // only run at IF 0, so the low-IF wish may stay as it is
+                    // and comes back by itself on a rate it reaches.
+                    Some(wide) if wide > SdrPlayConfig::LOW_IF_MAX_HZ => sp.sample_rate_hz = wide,
+                    _ => sp.low_if = false,
+                }
             } else {
-                cfg.sdrplay.low_if = true;
-                cfg.sdrplay.sample_rate_hz =
-                    cfg.sdrplay.sample_rate_hz.min(sdroxide_types::SdrPlayConfig::LOW_IF_MAX_HZ);
+                if sp.sample_rate_hz > SdrPlayConfig::LOW_IF_MAX_HZ {
+                    self.sdrplay_wide_rate_hz = Some(sp.sample_rate_hz);
+                }
+                sp.low_if = true;
+                sp.sample_rate_hz = sp.sample_rate_hz.min(SdrPlayConfig::LOW_IF_MAX_HZ);
+                if sp.bw_khz > SdrPlayConfig::DUAL_MAX_BW_KHZ {
+                    sp.bw_khz = 0;
+                }
+            }
+            cmds.push(Command::SetRadioConfig { cfg: Box::new(cfg.clone()), reopen: true });
+        }
+    }
+
+    /// SR: the RSP's sample rate — the span of the whole panadapter — on the
+    /// panel, as SDRuno keeps SR beside IF MODE on its main panel. Click for
+    /// the next wider rate, right-click for the next narrower; either saves it
+    /// and reopens the radio, like Sample rate in Settings → Radio. The ladder
+    /// is the one Settings offers: the single-tuner one, or the short one an
+    /// RSPduo has with both tuners running. Past 2 Msps the tuner runs at IF 0
+    /// and the IF chip goes dark by itself; back at 2 Msps or below, the low
+    /// IF returns if it was asked for. A filter set wider than the new rate
+    /// goes back to auto rather than alias.
+    ///
+    /// Unlit, like the ELAD's SPAN chip: a rate is a value, not a switch.
+    // Why: HDZ 2026-11-29: "wäre die auflösung im bedienpanel eigentlich nicht
+    //      eine wünschenswerte zusätzliche option … wie war das eigentlich bei
+    //      sdr uno gelöst"; "ja mach, dann ist es wenigstens bequem von vorne
+    //      zu bedienen".
+    fn sdrplay_rate_chip(&mut self, ui: &mut egui::Ui, cmds: &mut Vec<Command>) {
+        use sdroxide_types::SdrPlayConfig;
+        if !self.sdrplay_if_applies() {
+            return;
+        }
+        if self.radio_cfg.is_none() {
+            self.radio_cfg = self.ctrl.radio_config();
+        }
+        let Some(sp) = self.radio_cfg.as_ref().map(|r| r.sdrplay.clone()) else { return };
+        let rates: &[f64] = if sp.wants_dual_tuner() {
+            &SdrPlayConfig::DUAL_SAMPLE_RATES
+        } else {
+            &SdrPlayConfig::SAMPLE_RATES
+        };
+        let now = sp.sample_rate_hz;
+        let resp = crate::chrome::chip(ui, false, sdrplay_rate_label(now))
+            .on_hover_text(tr!("topbar-sdrplay-rate-hint"));
+        let at = rates.iter().position(|&r| (r - now).abs() < 1.0);
+        let n = rates.len();
+        let next = if resp.clicked() {
+            Some(rates[at.map_or(0, |i| (i + 1) % n)])
+        } else if resp.secondary_clicked() {
+            Some(rates[at.map_or(0, |i| (i + n - 1) % n)])
+        } else {
+            None
+        };
+        if let Some(rate) = next
+            && (rate - now).abs() >= 1.0
+            && let Some(cfg) = self.radio_cfg.as_mut()
+        {
+            // A rate chosen here is the operator's span now; the one the IF
+            // chip remembered is stale.
+            self.sdrplay_wide_rate_hz = None;
+            cfg.sdrplay.sample_rate_hz = rate;
+            if cfg.sdrplay.bw_khz != 0 && f64::from(cfg.sdrplay.bw_khz) * 1000.0 > rate {
+                cfg.sdrplay.bw_khz = 0;
             }
             cmds.push(Command::SetRadioConfig { cfg: Box::new(cfg.clone()), reopen: true });
         }
@@ -3185,6 +3280,7 @@ impl SdroxideApp {
             }
             self.decim_chip(ui, cmds);
             self.elad_bw_chip(ui, cmds);
+            self.sdrplay_rate_chip(ui, cmds);
             self.sdrplay_if_chip(ui, cmds);
             // A cycling chip rather than a combo: a combo inside a menu
             // opens a second popup layer, and clicking it counts as
@@ -5228,9 +5324,22 @@ impl SdroxideApp {
             // AGC chip: a combo inside a menu opens a second popup layer, and
             // clicking it counts as "outside" and closes the menu it was
             // opened from. Two settings is hardly a walk.
+            //
+            // Lit in both modes, by the AGC chip's rule: lit is a filter at
+            // work, and the box exists only while one runs. Neither mode is an
+            // "off", so neither may look like one; the hint names the mode
+            // the chip shows and what a click turns it into.
+            // Why: HDZ 2026-11-29, on the IF chip that read ZERO IF dark and
+            //      then on this one, COMBINE lit and CANCEL dark: "das finde
+            //      ich nicht gui konsistent"; "dann mach den anderen chip auch
+            //      heile".
             let combine = mode == DiversityMode::Combine;
-            if crate::chrome::chip(ui, combine, DIV_MODE_LABELS[usize::from(combine)])
-                .on_hover_text(tr!("topbar-what-second-aerial-click-swap"))
+            if crate::chrome::chip(ui, true, DIV_MODE_LABELS[usize::from(combine)])
+                .on_hover_text(if combine {
+                    tr!("topbar-div-combine-hint")
+                } else {
+                    tr!("topbar-div-cancel-hint")
+                })
                 .clicked()
             {
                 self.div_edit(cmds, DIV_MODE_ELEMENT, f64::from(u8::from(!combine)));
@@ -9628,6 +9737,21 @@ fn fit_shift_readout(ui: &mut egui::Ui, fit_on: bool, shift_db: f32) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_sdrplay_rate_chip_names_every_rate_exactly() {
+        use sdroxide_types::SdrPlayConfig;
+        assert_eq!(sdrplay_rate_label(2_000_000.0), "SR 2M");
+        assert_eq!(sdrplay_rate_label(10_000_000.0), "SR 10M");
+        assert_eq!(sdrplay_rate_label(250_000.0), "SR 250k");
+        assert_eq!(sdrplay_rate_label(62_500.0), "SR 62.5k");
+        // Every rung of both ladders gets a label of its own.
+        for rates in [&SdrPlayConfig::SAMPLE_RATES[..], &SdrPlayConfig::DUAL_SAMPLE_RATES[..]] {
+            let mut seen: Vec<String> = rates.iter().map(|&r| sdrplay_rate_label(r)).collect();
+            seen.dedup();
+            assert_eq!(seen.len(), rates.len());
+        }
+    }
+
     #[test]
     fn a_custom_preset_is_a_usable_passband() {
         // Edges typed the wrong way round are swapped.

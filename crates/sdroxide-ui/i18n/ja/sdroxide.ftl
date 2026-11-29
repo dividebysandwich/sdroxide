@@ -1859,8 +1859,6 @@ settings-radio-both-tuners-running-api-fixes = 両方のチューナーが動い
 settings-radio-rates-below-2-msps-run = 2 Msps より低いレートでは、ADC は 2 Msps で動作し、サービス内で間引きを行います。適用で有効になります。
 settings-radio-reduced-adc-resolution = {"  "}（ADC の分解能が低下）
 topbar-sdrplay-if-hint = 単一チューナーをゼロIFではなく低IF (1.620 MHz) で動作: 中央のDCスパイク、LO漏れ、イメージなし。2 Msps までは既定でオン。それより広いレートはゼロIFで動作し、そこでクリックすると 2 Msps の低IFに切替。切替で無線機を再接続。
-topbar-sdrplay-if-low-hint = 低IF (1.620 MHz): 中央にDCスパイク、LO漏れ、イメージなし。クリック: ゼロIF (2 Msps 超用)。
-topbar-sdrplay-if-zero-hint = ゼロIF: 中央のDCスパイク、LO漏れ、イメージが信号に見える。帯域幅を 2 Msps に下げて低IFでアーティファクトを回避: クリック。
 topbar-sdrplay-if-dual = 両チューナー動作中の RSPduo はもともと低IF
 settings-radio-if-bandwidth = IF 帯域幅
 settings-radio-low-if = 低IF
@@ -2166,10 +2164,6 @@ topbar-radio-s-own-power-switch =
     ON が何かに届くためには、電源が切れている間も無線機の制御側が起きている必要があります。LAN 上の Network Control、または前面で電源を切った機器でも、まだ電源が供給されている CI-V ポートです。
 topbar-switch-radio = 無線機の電源を入れる
 topbar-switch-radio-off-audio-meters = 無線機の電源を切ります。音声とメーターもそれとともに止まります。
-topbar-what-second-aerial-click-swap =
-    2 本目のアンテナの用途です。クリックで入れ替えます。
-
-    キャンセルは、ローカルのノイズ源が両方で揃うような利得、位相、遅延で、それを 1 本目から差し引きます。これはノイズキャンセリングのフェーザーの DSP 版です。合成は、各々がどれだけよく聴こえるかで重み付けし、強め合う位相で 2 つを加えます。ダイバーシティ受信で、フェードを埋めます。
 topbar-hold = ホールド
 topbar-stop-filter-moving-reach-moment = フィルターの動きを止めます。ヌルが現れた瞬間にこれに手を伸ばしてください。適応したままのフィルターは、最も大きくなったものに自分を合わせ直します。静かなバンドでは、それがあなたが聴いている局になります。
 topbar-restart = 再開

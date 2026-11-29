@@ -1879,8 +1879,6 @@ settings-radio-both-tuners-running-api-fixes = Met beide tuners in bedrijf zet d
 settings-radio-rates-below-2-msps-run = Snelheden onder 2 Msps draaien de ADC op 2 Msps en decimeren in de service. Werkt bij Toepassen.
 settings-radio-reduced-adc-resolution = {"  "}(verlaagde ADC-resolutie)
 topbar-sdrplay-if-hint = Eén tuner op lage MF (1,620 MHz) in plaats van nul-MF: geen DC-piek, LO-lek of spiegel in het midden. Standaard aan tot 2 Msps; een bredere snelheid draait op nul-MF, een klik daar gaat naar 2 Msps op lage MF. Omschakelen opent de radio opnieuw.
-topbar-sdrplay-if-low-hint = Lage MF (1,620 MHz): geen DC-piek, LO-lek of spiegel in het midden. Klik: nul-MF, voor meer dan 2 Msps.
-topbar-sdrplay-if-zero-hint = Nul-MF: DC-piek, LO-lek en spiegel in het midden lijken signalen. Verlaag de bandbreedte naar 2 Msps om lage MF zonder deze artefacten te gebruiken: klik.
 topbar-sdrplay-if-dual = Een RSPduo met beide tuners draait al op lage MF
 settings-radio-if-bandwidth = IF-bandbreedte
 settings-radio-low-if = Lage MF
@@ -2186,10 +2184,6 @@ topbar-radio-s-own-power-switch =
     Om AAN iets te laten bereiken, moet het besturingseinde van de radio wakker blijven terwijl hij uit staat: Network Control over het LAN, of een CI-V-poort die nog op het lichtnet zit bij een toestel dat aan de voorkant uitgezet is.
 topbar-switch-radio = De radio inschakelen
 topbar-switch-radio-off-audio-meters = De radio uitschakelen. De audio en de meters stoppen ermee.
-topbar-what-second-aerial-click-swap =
-    Waar de tweede antenne voor is — klik om te wisselen.
-
-    ANNULEREN trekt die van de eerste af, met de gain, fase en vertraging die een lokale ruisbron op beide gelijk laten lopen: de DSP-vorm van een ruisonderdrukkende phaser. COMBINEREN telt de twee op in de fase die versterkt, gewogen naar hoe goed elk hoort — diversiteitsontvangst, die vervagingen opvult.
 topbar-hold = VASTHOUDEN
 topbar-stop-filter-moving-reach-moment = Laat het filter stoppen met bewegen. Grijp hiernaar het moment dat een nul verschijnt: een filter dat blijft aanpassen, richt zich opnieuw op wat het luidst wordt, en op een rustige band is dat het station waarnaar je luistert.
 topbar-restart = OPNIEUW

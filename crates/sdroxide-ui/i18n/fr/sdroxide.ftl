@@ -1883,8 +1883,6 @@ settings-radio-both-tuners-running-api-fixes = Les deux accords en marche, l'API
 settings-radio-rates-below-2-msps-run = Les taux inférieurs à 2 Msps font tourner le CAN à 2 Msps et décimer dans le service. Prend effet à Appliquer.
 settings-radio-reduced-adc-resolution = {"  "}(résolution du CAN réduite)
 topbar-sdrplay-if-hint = Un tuner en FI basse (1,620 MHz) au lieu de FI nulle : ni pic DC, ni fuite d'OL, ni image au centre. Par défaut jusqu'à 2 Msps ; un débit plus large passe en FI nulle, et un clic y ramène à 2 Msps en FI basse. Basculer rouvre la radio.
-topbar-sdrplay-if-low-hint = FI basse (1,620 MHz) : ni pic DC, ni fuite d'OL, ni image au centre. Clic : FI nulle, pour plus de 2 Msps.
-topbar-sdrplay-if-zero-hint = FI nulle : pic DC, fuite d'OL et image au centre ressemblent à des signaux. Réduire la bande à 2 Msps pour la FI basse, sans ces artefacts : clic.
 topbar-sdrplay-if-dual = Un RSPduo avec ses deux tuners est déjà en FI basse
 settings-radio-if-bandwidth = Largeur de la FI
 settings-radio-low-if = FI basse
@@ -2190,10 +2188,6 @@ topbar-radio-s-own-power-switch =
     Pour que MARCHE atteigne quoi que ce soit, l'extrémité de commande de la radio doit rester éveillée pendant qu'elle est éteinte : le contrôle réseau sur le réseau local, ou un port CI-V encore alimenté par le secteur sur un appareil éteint par la face avant.
 topbar-switch-radio = Allumer la radio
 topbar-switch-radio-off-audio-meters = Éteindre la radio. L'audio et les indicateurs s'arrêtent avec elle.
-topbar-what-second-aerial-click-swap =
-    À quoi sert la seconde antenne — cliquez pour permuter.
-
-    ANNULER la soustrait de la première, avec le gain, la phase et le retard qui alignent une source de bruit locale sur les deux : la forme DSP d'un déphaseur anti-bruit. COMBINER additionne les deux dans la phase qui renforce, pondérées par la qualité d'écoute de chacune — réception en diversité, qui comble les évanouissements.
 topbar-hold = MAINTENIR
 topbar-stop-filter-moving-reach-moment = Arrêter le mouvement du filtre. Utilisez-le dès qu'un zéro apparaît : un filtre laissé en adaptation se réorientera vers ce qui devient le plus fort, et sur une bande calme, c'est la station que vous écoutez.
 topbar-restart = REDÉMARRER

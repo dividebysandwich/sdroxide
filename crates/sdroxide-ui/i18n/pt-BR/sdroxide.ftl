@@ -1885,8 +1885,6 @@ settings-radio-both-tuners-running-api-fixes = Com os dois sintonizadores rodand
 settings-radio-rates-below-2-msps-run = Taxas abaixo de 2 Msps fazem o ADC rodar a 2 Msps e decimam no serviço. Tem efeito em Aplicar.
 settings-radio-reduced-adc-resolution = {"  "}(resolução reduzida do ADC)
 topbar-sdrplay-if-hint = Um sintonizador em FI baixa (1,620 MHz) em vez de FI zero: sem pico de DC, vazamento de OL ou imagem no centro. Ligado por padrão até 2 Msps; uma taxa maior roda em FI zero, e um clique ali vai para 2 Msps em FI baixa. Alternar reabre o rádio.
-topbar-sdrplay-if-low-hint = FI baixa (1,620 MHz): sem pico de DC, vazamento de OL ou imagem no centro. Clique: FI zero, para taxas acima de 2 Msps.
-topbar-sdrplay-if-zero-hint = FI zero: pico de DC, vazamento de OL e imagem no centro parecem sinais. Reduza a banda para 2 Msps para usar FI baixa sem esses artefatos: clique.
 topbar-sdrplay-if-dual = Um RSPduo com os dois sintonizadores já usa FI baixa
 settings-radio-if-bandwidth = Largura de banda de F.I.
 settings-radio-low-if = FI baixa
@@ -2194,10 +2192,6 @@ topbar-radio-s-own-power-switch =
     Para que LIGAR alcance alguma coisa, a ponta de controle do rádio precisa ficar acordada enquanto ele está desligado: Network Control pela LAN, ou uma porta CI-V ainda alimentada pela rede em um equipamento desligado pelo painel frontal.
 topbar-switch-radio = Ligar o rádio
 topbar-switch-radio-off-audio-meters = Desligar o rádio. O áudio e os medidores param com ele.
-topbar-what-second-aerial-click-swap =
-    Para que serve a segunda antena — clique para trocar.
-
-    CANCELAR a subtrai da primeira, no ganho, fase e atraso que fazem uma fonte de ruído local se alinhar nas duas: a forma em DSP de um defasador cancelador de ruído. COMBINAR soma as duas na fase que reforça, ponderadas pelo quão bem cada uma ouve — recepção por diversidade, que preenche os desvanecimentos.
 topbar-hold = MANTER
 topbar-stop-filter-moving-reach-moment = Pare o filtro de se mover. Use isto no momento em que um nulo aparecer: um filtro deixado adaptando se reapontará para o que ficar mais forte, o que, em uma faixa silenciosa, é a estação que você está ouvindo.
 topbar-restart = REINICIAR

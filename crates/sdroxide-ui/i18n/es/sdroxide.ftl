@@ -1878,8 +1878,6 @@ settings-radio-both-tuners-running-api-fixes = Con los dos sintonizadores en mar
 settings-radio-rates-below-2-msps-run = Las frecuencias inferiores a 2 Msps hacen funcionar el ADC a 2 Msps y diezman en el servicio. Surte efecto con Aplicar.
 settings-radio-reduced-adc-resolution = {"  "}(resolución del ADC reducida)
 topbar-sdrplay-if-hint = Un sintonizador en FI baja (1,620 MHz) en vez de FI cero: sin pico de DC, fuga de LO ni imagen en el centro. Activado por defecto hasta 2 Msps; una tasa mayor va en FI cero y un clic allí pasa a 2 Msps en FI baja. Cambiar reabre la radio.
-topbar-sdrplay-if-low-hint = FI baja (1,620 MHz): sin pico de DC, fuga de LO ni imagen en el centro. Clic: FI cero, para tasas de más de 2 Msps.
-topbar-sdrplay-if-zero-hint = FI cero: el pico de DC, la fuga de LO y la imagen en el centro parecen señales. Reduce el ancho de banda a 2 Msps para usar FI baja sin estos artefactos: clic.
 topbar-sdrplay-if-dual = Un RSPduo con ambos sintonizadores ya va en FI baja
 settings-radio-if-bandwidth = Ancho de banda de FI
 settings-radio-low-if = FI baja
@@ -2185,10 +2183,6 @@ topbar-radio-s-own-power-switch =
     Para que ENCENDER llegue a algo, el extremo de control de la radio tiene que seguir despierto mientras está apagada: Network Control por la LAN, o un puerto CI-V todavía alimentado desde la red eléctrica en un equipo apagado desde el frontal.
 topbar-switch-radio = Encender la radio
 topbar-switch-radio-off-audio-meters = Apagar la radio. El audio y los medidores se detienen con ella.
-topbar-what-second-aerial-click-swap =
-    Para qué sirve la segunda antena — haz clic para cambiar.
-
-    CANCELAR la resta de la primera, con la ganancia, fase y retardo que hacen que una fuente de ruido local coincida en ambas: la forma DSP de un fasador de cancelación de ruido. COMBINAR suma las dos en la fase que refuerza, ponderadas por lo bien que oye cada una — recepción en diversidad, que rellena los desvanecimientos.
 topbar-hold = MANTENER
 topbar-stop-filter-moving-reach-moment = Detiene el movimiento del filtro. Recurre a esto en cuanto aparezca un nulo: un filtro que se deja adaptando se volverá a apuntar a lo que se vuelva más fuerte, que en una banda tranquila es la estación que estás escuchando.
 topbar-restart = REINICIAR
