@@ -1850,11 +1850,11 @@ pub enum NrEngine {
     Nr2,
     /// The hand-written MCRA + log-MMSE spectral NR this program started with.
     Spectral,
-    /// Voili: Inworld Voice Isolator v1, realtime model (Apache-2.0,
+    /// Voice: Inworld Voice Isolator v1, realtime model (Apache-2.0,
     /// https://github.com/inworld-ai/voice-isolator ,
     /// https://huggingface.co/inworld/voice-isolator ), re-implemented in Rust
     /// on Burn in `sdroxide-voili`. Needs a GPU; the weights are fetched once.
-    Voili,
+    Voice,
 }
 
 impl NrEngine {
@@ -1862,7 +1862,7 @@ impl NrEngine {
     pub const ALL: [NrEngine; 6] = [
         NrEngine::Rnn,
         NrEngine::DeepFilter,
-        NrEngine::Voili,
+        NrEngine::Voice,
         NrEngine::SpecBleach,
         NrEngine::Nr2,
         NrEngine::Spectral,
@@ -1878,7 +1878,7 @@ impl NrEngine {
             NrEngine::SpecBleach => "SPEC",
             NrEngine::Nr2 => "NR2",
             NrEngine::Spectral => "NR",
-            NrEngine::Voili => "VOILI",
+            NrEngine::Voice => "VOICE",
         }
     }
 
@@ -1890,8 +1890,8 @@ impl NrEngine {
             NrEngine::SpecBleach => "Spectral bleach — adaptive spectral, masked",
             NrEngine::Nr2 => "NR2 — WDSP's Ephraim-Malah, as PowerSDR and Thetis run it",
             NrEngine::Spectral => "Spectral NR — MCRA + log-MMSE",
-            NrEngine::Voili => {
-                "Voili — Inworld Voice Isolator v1 (realtime), neural, needs a GPU; \
+            NrEngine::Voice => {
+                "Voice — Inworld Voice Isolator v1, realtime model; keeps the voice, drops the rest; needs a GPU; \
                  model: github.com/inworld-ai/voice-isolator, huggingface.co/inworld/voice-isolator \
                  (Apache-2.0)"
             }
@@ -1918,9 +1918,9 @@ impl NrEngine {
             (Nr2, Low) => NrLevel::Nr2Low,
             (Nr2, Med) => NrLevel::Nr2Med,
             (Nr2, High) => NrLevel::Nr2High,
-            (Voili, Low) => NrLevel::VoiliLow,
-            (Voili, Med) => NrLevel::VoiliMed,
-            (Voili, High) => NrLevel::VoiliHigh,
+            (Voice, Low) => NrLevel::VoiceLow,
+            (Voice, Med) => NrLevel::VoiceMed,
+            (Voice, High) => NrLevel::VoiceHigh,
         }
     }
 
@@ -1990,11 +1990,11 @@ pub enum NrLevel {
     Nr2Low,
     Nr2Med,
     Nr2High,
-    // Voili (Inworld Voice Isolator, `sdroxide-voili`) — appended in v226,
+    // Voice (Inworld Voice Isolator, `sdroxide-voili`) — appended in v226,
     // discriminants 16..18.
-    VoiliLow,
-    VoiliMed,
-    VoiliHigh,
+    VoiceLow,
+    VoiceMed,
+    VoiceHigh,
 }
 
 impl NrLevel {
@@ -2007,9 +2007,9 @@ impl NrLevel {
         NrLevel::DfLow,
         NrLevel::DfMed,
         NrLevel::DfHigh,
-        NrLevel::VoiliLow,
-        NrLevel::VoiliMed,
-        NrLevel::VoiliHigh,
+        NrLevel::VoiceLow,
+        NrLevel::VoiceMed,
+        NrLevel::VoiceHigh,
         NrLevel::SpecLow,
         NrLevel::SpecMed,
         NrLevel::SpecHigh,
@@ -2042,9 +2042,9 @@ impl NrLevel {
             NrLevel::DfLow => "DFNR Low",
             NrLevel::DfMed => "DFNR Med",
             NrLevel::DfHigh => "DFNR High",
-            NrLevel::VoiliLow => "VOILI Low",
-            NrLevel::VoiliMed => "VOILI Med",
-            NrLevel::VoiliHigh => "VOILI High",
+            NrLevel::VoiceLow => "VOICE Low",
+            NrLevel::VoiceMed => "VOICE Med",
+            NrLevel::VoiceHigh => "VOICE High",
         }
     }
 
@@ -2061,7 +2061,7 @@ impl NrLevel {
             NrLevel::SpecLow | NrLevel::SpecMed | NrLevel::SpecHigh => NrEngine::SpecBleach,
             NrLevel::DfLow | NrLevel::DfMed | NrLevel::DfHigh => NrEngine::DeepFilter,
             NrLevel::Nr2Low | NrLevel::Nr2Med | NrLevel::Nr2High => NrEngine::Nr2,
-            NrLevel::VoiliLow | NrLevel::VoiliMed | NrLevel::VoiliHigh => NrEngine::Voili,
+            NrLevel::VoiceLow | NrLevel::VoiceMed | NrLevel::VoiceHigh => NrEngine::Voice,
         })
     }
 
@@ -2074,19 +2074,19 @@ impl NrLevel {
             | NrLevel::SpecLow
             | NrLevel::DfLow
             | NrLevel::Nr2Low
-            | NrLevel::VoiliLow => NrStrength::Low,
+            | NrLevel::VoiceLow => NrStrength::Low,
             NrLevel::Medium
             | NrLevel::RnnMed
             | NrLevel::SpecMed
             | NrLevel::DfMed
             | NrLevel::Nr2Med
-            | NrLevel::VoiliMed => NrStrength::Med,
+            | NrLevel::VoiceMed => NrStrength::Med,
             NrLevel::High
             | NrLevel::RnnHigh
             | NrLevel::SpecHigh
             | NrLevel::DfHigh
             | NrLevel::Nr2High
-            | NrLevel::VoiliHigh => NrStrength::High,
+            | NrLevel::VoiceHigh => NrStrength::High,
         })
     }
 
@@ -2189,17 +2189,18 @@ impl NrLevel {
     /// any band. A limit rather than a wet/dry blend because it is the knob the
     /// network itself exposes: a capped mask still tracks the speech, where a
     /// dry blend at 45 % puts 45 % of the noise back with it.
-    /// Voili's share of the original in its output, by strength: 20, 10 and
-    /// 5 %. The original carries what the voice model takes for noise and all
-    /// above the 6 kHz band it is run over; a little of it keeps a signal that
-    /// is not speech audible.
+    /// Voice's share of the original in its output, by strength: 20 % at Low,
+    /// 5 % at Med, none at High. The original carries what the voice model
+    /// takes for noise and all above the 6 kHz band it is run over; at High
+    /// there is only the voice.
     // Why: HDZ 2026-11-29: "das quick modell mit 6 khz breite und 95 %
-    //      mischung" (95 % voice at High), "low med high ist gut".
-    pub fn voili_original(self) -> f32 {
+    //      mischung", then "nur eine stufe höher gehen: voll = 100, mid = 95 %,
+    //      low = 80 %".
+    pub fn voice_original(self) -> f32 {
         match self {
-            NrLevel::VoiliLow => 0.20,
-            NrLevel::VoiliMed => 0.10,
-            NrLevel::VoiliHigh => 0.05,
+            NrLevel::VoiceLow => 0.20,
+            NrLevel::VoiceMed => 0.05,
+            NrLevel::VoiceHigh => 0.0,
             _ => 1.0,
         }
     }
@@ -2229,9 +2230,9 @@ impl NrLevel {
             NrLevel::DfMed => 1.05,
             NrLevel::DfHigh => 1.15,
             // Trained, like DeepFilterNet, to keep the voice where it was.
-            NrLevel::VoiliLow => 1.0,
-            NrLevel::VoiliMed => 1.05,
-            NrLevel::VoiliHigh => 1.1,
+            NrLevel::VoiceLow => 1.0,
+            NrLevel::VoiceMed => 1.05,
+            NrLevel::VoiceHigh => 1.1,
             NrLevel::Nr2Low => 1.2,
             NrLevel::Nr2Med => 1.5,
             NrLevel::Nr2High => 1.9,
@@ -2626,9 +2627,9 @@ mod tests {
         assert_eq!(NrLevel::Nr2Low as u8, 13);
         assert_eq!(NrLevel::Nr2Med as u8, 14);
         assert_eq!(NrLevel::Nr2High as u8, 15);
-        assert_eq!(NrLevel::VoiliLow as u8, 16);
-        assert_eq!(NrLevel::VoiliMed as u8, 17);
-        assert_eq!(NrLevel::VoiliHigh as u8, 18);
+        assert_eq!(NrLevel::VoiceLow as u8, 16);
+        assert_eq!(NrLevel::VoiceMed as u8, 17);
+        assert_eq!(NrLevel::VoiceHigh as u8, 18);
     }
 
     #[test]

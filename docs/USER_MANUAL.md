@@ -737,15 +737,17 @@ menu. Ordinary dragging and keyboard adjustment still work.
     margin, and the model is loaded the first time you select it — expect a
     short break in the audio at that moment. The strengths are the most
     attenuation it may apply: 6, 12 and 24 dB.
-  - **VOILI** — the realtime model of **Inworld Voice Isolator v1**
+  - **VOICE** — the realtime model of **Inworld Voice Isolator v1**
     (Apache-2.0, Inworld AI; code https://github.com/inworld-ai/voice-isolator ,
     weights https://huggingface.co/inworld/voice-isolator ), re-implemented in
     Rust on Burn. A speech-extraction network rather than a noise estimator:
     trained to keep the voice and drop everything else. It runs on the **GPU** (Metal on a Mac, Vulkan or
     DirectX 12 elsewhere) over the band up to 6 kHz, and delays the audio by
-    about a quarter of a second. The strengths are how much of the original is
-    mixed back in: 20 % at Low, 10 % at Med, 5 % at High — a little of it keeps
-    a signal that is not speech audible. The first time it is selected it
+    about a quarter of a second. The strengths are how much of the voice is
+    kept against the original mixed back in: 80 % voice at Low, 95 % at Med,
+    100 % at High. Low and Med keep a little of the original, so a signal that
+    is not speech stays audible; High is the voice alone, with nothing above
+    6 kHz. The first time it is selected it
     fetches Inworld's model once (233 MB, checked by SHA-256) into the cache
     folder, and RNNoise stands in until it is loaded; on a machine without a
     usable GPU it stays on RNNoise and says so. A build without the `voili`

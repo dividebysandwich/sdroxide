@@ -763,7 +763,7 @@ impl VoiliSlot {
             if switched {
                 nr.reset();
             }
-            nr.set_original(level.voili_original());
+            nr.set_original(level.voice_original());
         }
     }
 
@@ -778,7 +778,7 @@ impl VoiliSlot {
                 sdroxide_dsp::VoiliState::Fehler(e) => {
                     if !self.warned {
                         self.warned = true;
-                        warn!("Voili noise reduction is unavailable: {e}");
+                        warn!("Voice noise reduction (Voili) is unavailable: {e}");
                     }
                     return false;
                 }
@@ -805,7 +805,7 @@ impl VoiliSlot {
         }
         #[cfg(not(feature = "voili"))]
         {
-            Some("this build has no Voili (built without the voili feature)".into())
+            Some("this build has no Voice engine (built without the voili feature)".into())
         }
     }
 }
@@ -1297,7 +1297,7 @@ impl RxChain {
                     let (over, floor) = now.params();
                     self.nr.set_params(over, floor);
                 }
-                Some(NrEngine::Voili) => self.voili.select(now, switched),
+                Some(NrEngine::Voice) => self.voili.select(now, switched),
                 None => {}
             }
         }
@@ -1336,7 +1336,7 @@ impl RxChain {
                 Some(NrEngine::Spectral) => self.nr.process(&mut self.audio_buf),
                 // Until it runs (or where it cannot) RNNoise stands in, as it
                 // does for a DeepFilterNet model that would not load.
-                Some(NrEngine::Voili) => {
+                Some(NrEngine::Voice) => {
                     if !self.voili.process(fs, &mut self.audio_buf) {
                         self.nnr.set_rate(fs);
                         self.nnr.process(&mut self.audio_buf);
@@ -6701,7 +6701,7 @@ impl Engine {
                     let (over, floor) = nr_level.params();
                     self.audio_nr.set_params(over, floor);
                 }
-                Some(NrEngine::Voili) => self.audio_voili.select(nr_level, switched),
+                Some(NrEngine::Voice) => self.audio_voili.select(nr_level, switched),
                 None => {}
             }
         }
@@ -6734,7 +6734,7 @@ impl Engine {
                     self.audio_nr2.process(&mut self.audio_re);
                 }
                 Some(NrEngine::Spectral) => self.audio_nr.process(&mut self.audio_re),
-                Some(NrEngine::Voili) => {
+                Some(NrEngine::Voice) => {
                     if !self.audio_voili.process(fs, &mut self.audio_re) {
                         self.audio_nnr.set_rate(fs);
                         self.audio_nnr.process(&mut self.audio_re);
@@ -9426,19 +9426,19 @@ impl Engine {
                         fallback.label()
                     ))));
                     fallback
-                } else if level.engine() == Some(NrEngine::Voili)
+                } else if level.engine() == Some(NrEngine::Voice)
                     && let Some(why) = self.audio_voili.unavailable()
                 {
                     let fallback = level.with_engine(NrEngine::Rnn);
                     let _ = self.event_tx.send(RadioEvent::Notice(Some(format!(
-                        "Voili cannot run here ({why}) — using NR {} instead",
+                        "Voice cannot run here ({why}) — using NR {} instead",
                         fallback.label()
                     ))));
                     fallback
                 } else {
-                    if level.engine() == Some(NrEngine::Voili) && voili_needs_download() {
+                    if level.engine() == Some(NrEngine::Voice) && voili_needs_download() {
                         let _ = self.event_tx.send(RadioEvent::Notice(Some(
-                            "Voili: fetching the model once (233 MB, Inworld Voice Isolator, \
+                            "Voice: fetching the model once (233 MB, Inworld Voice Isolator, \
                              huggingface.co/inworld/voice-isolator); RNNoise stands in until it is ready"
                                 .into(),
                         )));

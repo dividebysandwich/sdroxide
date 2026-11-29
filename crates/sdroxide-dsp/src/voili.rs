@@ -4,7 +4,7 @@
 //! its own, a fixed delay of about a quarter second); this is the same
 //! 48 kHz shell around it that RNNoise and DeepFilterNet use, so it runs at
 //! whatever rate the demodulator hands over. Strength is the share of the
-//! original mixed back in ([`sdroxide_types::NrLevel::voili_original`]).
+//! original mixed back in ([`sdroxide_types::NrLevel::voice_original`]).
 //!
 //! Built only with the `voili` feature: it needs a GPU and pulls in Burn, so
 //! the web client (wasm) and a headless build leave it out.
