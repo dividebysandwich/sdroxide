@@ -3138,10 +3138,18 @@ impl SdroxideApp {
             .on_hover_text(tr!("topbar-sdrplay-rate-hint"));
         let at = rates.iter().position(|&r| (r - now).abs() < 1.0);
         let n = rates.len();
+        // A rate off the ladder (set elsewhere) steps to the nearest rung in
+        // the direction asked, not to the ladder's start.
         let next = if resp.clicked() {
-            Some(rates[at.map_or(0, |i| (i + 1) % n)])
+            Some(rates[at.map_or_else(
+                || rates.iter().position(|&r| r > now + 1.0).unwrap_or(0),
+                |i| (i + 1) % n,
+            )])
         } else if resp.secondary_clicked() {
-            Some(rates[at.map_or(0, |i| (i + n - 1) % n)])
+            Some(rates[at.map_or_else(
+                || rates.iter().rposition(|&r| r < now - 1.0).unwrap_or(n - 1),
+                |i| (i + n - 1) % n,
+            )])
         } else {
             None
         };
