@@ -12355,7 +12355,16 @@ impl Engine {
     /// commands the panel sends, so the dial and the lane move together exactly
     /// as they would for a click.
     fn step_hfdl_follow(&mut self, status: &mut sdroxide_types::HfdlStatus) {
-        if !(self.state.hfdl.auto_follow && self.state.hfdl.enabled) {
+        // Only while the receiver is in HFDL. The lane keeps decoding in any
+        // mode, but a hop moves the active dial, and out of HFDL that dial
+        // belongs to whatever the operator went on to listen to: a DRM station
+        // on VFO B was carried 4 654 → 3 007 → 2 941 → 21 928 kHz, one band
+        // per 100 s dwell, with the HFDL panel (and its AUTO chip) out of
+        // sight. Dropping the follow rather than holding it gives the band a
+        // fresh dwell on the way back into HFDL.
+        if !(self.state.hfdl.auto_follow && self.state.hfdl.enabled)
+            || !self.state.rx[0].mode.is_hfdl()
+        {
             self.hfdl_follow = None;
             return;
         }
