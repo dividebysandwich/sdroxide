@@ -19073,6 +19073,17 @@ impl Engine {
         if let Some(mic) = self.mic.as_mut() {
             while mic.consumer.pop().is_ok() {}
         }
+        // Like a host over: a half-duplex radio is not read for its length, so
+        // what it streamed meanwhile is dropped rather than replayed as fresh
+        // receive audio after the key-up (see `tx_end`).
+        if !self.caps.full_duplex {
+            if active {
+                self.source.set_rx_paused(true);
+            } else {
+                self.source.discard_pending_rx();
+                self.source.set_rx_paused(false);
+            }
+        }
         if active {
             if self.voice.is_recording() {
                 self.voice.stop_record();

@@ -249,9 +249,8 @@ impl Harness {
     }
 }
 
-/// The meter follows whatever is on the air. An over the operator keyed at the
-/// radio is on the air, so the needle goes to transmit and reads its SWR — and
-/// comes back to receive when they let go.
+/// A key-down at the radio is published as its external PTT, and reads as
+/// on the air, without the engine commanding PTT or unkeying afterwards.
 #[test]
 fn external_ptt_is_published_as_status_without_commanding_ptt() {
     let t = engine();
@@ -271,6 +270,9 @@ fn external_ptt_is_published_as_status_without_commanding_ptt() {
     t.shutdown();
 }
 
+/// The meter follows whatever is on the air. An over the operator keyed at the
+/// radio is on the air, so the needle goes to transmit and reads its SWR — and
+/// comes back to receive when they let go.
 #[test]
 fn the_meter_follows_an_over_the_operator_keyed_at_the_radio() {
     let t = engine();
