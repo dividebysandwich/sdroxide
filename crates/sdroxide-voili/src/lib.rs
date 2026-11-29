@@ -1,23 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Hans-Dieter Zucht. Redistributions must keep this notice and the NOTICE file (author and sources).
 // Re-implements the network of Inworld Voice Isolator v1 (Apache-2.0, Inworld AI) in Rust; weights are Inworld's.
-//! Voili-Filter: das Offline-Netz des Inworld Voice Isolators in Burn (Rust), plattformneutral über CubeCL.
+//! Voili filter: the offline network of the Inworld Voice Isolator in Burn (Rust), portable across
+//! GPU platforms through CubeCL. The code comes from the author's Mac Voili project (called "the
+//! original project" in the comments of this crate).
 //!
-//! Ends:   HDZ 2026-11-23: „Wir müssen die Inferenz beschleunigen, nicht primär die Portierung reparieren“; Ziel: in
-//!         SDR Oxide nachladbar, auf Mac, Windows, Linux. Gemessen: ONNX Runtime + CoreML RTF 1,42 (zu langsam),
-//!         Burn-Metal-Matrixmultiplikation ≈ 80 % von PyTorch-MPS → Nachbau in Burn.
-//! Ways:   Eins zu eins nach `inworld/voice_isolation/model.py` (Offline-Zweig: zweiseitig, ohne FiLM/Lookahead):
-//!         Spektrum re/im → 46 Band-Encoder → 7 Blöcke (Attention längs Zeit mit RoPE + „exclusive“, Attention über
-//!         Bänder; bidirektionales Mamba längs Zeit, dann über Bänder) → 46 Köpfe → begrenzte komplexe Korrektur.
-//!         STFT/iSTFT bleiben beim Aufrufer (Ausgang = Audio + iSTFT(Korrektur)), wie im ONNX-Export.
-//! Means:  Burn 0.22 (Tensor<D>, das Gerät wählt die Laufzeit: Device::metal / ::wgpu / später ::vulkan, ::cuda).
-//!         Gewichte aus `offline.safetensors` (tools/gewichte_und_gold.py), fp32.
-//! Ensures: Stufe für Stufe gegen PyTorch prüfbar (`stufen` meldet jeden Zwischenstand).
-//! Fails:  Der Scan ist hier zunächst eine Schleife über die Rahmen aus Burn-Operationen (viele kleine Kernel);
-//!         der schnelle Weg ist ein eigener CubeCL-Kernel (nächster Schritt).
-//! Siehe auch: `echtzeit.rs` (V21, kausales Echtzeitmodell mit Zustand je 100-ms-Schritt); es nutzt die Bausteine
-//!         hier (Lin, Ln, BandBlock, Mamba, BiMamba), deshalb `pub(crate)`. Der Offline-Weg ist davon unberührt.
-//! Tags:   voice-isolator, burn, rust
+//! Purpose:  HDZ 2026-11-23: "Wir müssen die Inferenz beschleunigen, nicht primär die Portierung
+//!           reparieren" (we have to speed up inference, not primarily repair the port). The goal is
+//!           a filter SDR Oxide can load on Mac, Windows and Linux. Measured: ONNX Runtime with
+//!           CoreML ran at RTF 1.42 (too slow), while Burn's Metal matrix multiplication reaches
+//!           ≈ 80 % of PyTorch-MPS, hence a rebuild in Burn.
+//! Approach: One to one after `inworld/voice_isolation/model.py` (offline branch: two-sided, no
+//!           FiLM, no look-ahead): spectrum re/im → 46 band encoders → 7 blocks (attention along
+//!           time with RoPE and "exclusive" attention, attention across bands; bidirectional Mamba
+//!           along time, then across bands) → 46 heads → bounded complex correction.
+//!           STFT/iSTFT stay with the caller (output = audio + iSTFT(correction)), as in the ONNX
+//!           export.
+//! Means:    Burn 0.22 (Tensor<D>; the device picks the runtime: Device::metal / ::wgpu, later
+//!           ::vulkan, ::cuda). Weights from `offline.safetensors`, written by the original
+//!           project's Python export (`tools/gewichte_und_gold.py`), fp32.
+//! Ensures:  Checkable against PyTorch stage by stage (`stufen` reports every intermediate result).
+//! Fails:    The scan was first written as a loop over the frames built from Burn operations (many
+//!           small kernels), which is slow; the fast path is the dedicated CubeCL kernel in
+//!           `scan_kernel`, which is the default (see `Mamba::f`).
+//! See also: `echtzeit.rs` (the causal realtime model, which carries its state from one 100 ms step
+//!           to the next); it reuses the building blocks here (Lin, Ln, BandBlock, Mamba, BiMamba),
+//!           hence `pub(crate)`. The offline path is not affected by it.
+//! Tags:     voice-isolator, burn, rust
 
 use burn::prelude::*;
 use burn::tensor::activation::{gelu, silu, softmax, softplus, tanh};
@@ -44,14 +53,15 @@ pub fn geraet() -> Device {
     }
 }
 
-/// Rohgewichte aus einer safetensors-Datei (fp32 bzw. int32), noch nicht auf dem Gerät.
+/// Raw weights from a safetensors file (fp32 or int32), not yet on the device.
 pub struct Roh {
     t: HashMap<String, (Vec<usize>, Vec<f32>)>,
 }
 
-/// Laden und Lesen der Rohgewichte.
+/// Loading and reading the raw weights.
 impl Roh {
-    /// Liest die ganze safetensors-Datei; f32 und i32 (Bandkanten) werden zu f32. Fehlende Datei → panic mit Pfad.
+    /// Reads the whole safetensors file; f32 and i32 (band edges) both become f32. A missing file
+    /// panics with its path.
     pub fn lade(pfad: &str) -> Self {
         let bytes = std::fs::read(pfad).unwrap_or_else(|e| panic!("{pfad}: {e}"));
         let st = safetensors::SafeTensors::deserialize(&bytes).expect("safetensors");
@@ -68,7 +78,7 @@ impl Roh {
                     .chunks_exact(4)
                     .map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f32)
                     .collect(),
-                other => panic!("{name}: Typ {other:?} nicht vorgesehen"),
+                other => panic!("{name}: dtype {other:?} not supported"),
             };
             t.insert(name.to_string(), (shape, werte));
         }
@@ -171,40 +181,42 @@ impl Roh {
         }
         Ok(r)
     }
-    /// Gibt es den Tensor `name`? (Erkennen, ob Block i Attention oder Mamba ist.)
+    /// Whether the tensor `name` exists (tells whether block i is attention or Mamba).
     pub fn hat(&self, name: &str) -> bool {
         self.t.contains_key(name)
     }
-    /// Form und Werte eines Tensors; fehlt er → panic „Gewicht fehlt“.
+    /// Shape and values of a tensor; a missing one panics with "missing weight".
     pub fn werte(&self, name: &str) -> (&[usize], &[f32]) {
-        let (s, w) = self.t.get(name).unwrap_or_else(|| panic!("Gewicht fehlt: {name}"));
+        let (s, w) = self.t.get(name).unwrap_or_else(|| panic!("missing weight: {name}"));
         (s, w)
     }
-    /// Tensor `name` mit Rang D auf das Gerät `dev`; falscher Rang → panic.
+    /// Tensor `name` of rank D on the device `dev`; a wrong rank panics.
     pub fn tensor<const D: usize>(&self, name: &str, dev: &Device) -> Tensor<D> {
         let (s, w) = self.werte(name);
-        assert_eq!(s.len(), D, "{name}: Rang {} statt {D}", s.len());
+        assert_eq!(s.len(), D, "{name}: rank {} instead of {D}", s.len());
         Tensor::<D>::from_data(TensorData::new(w.to_vec(), s.to_vec()), dev)
     }
 }
 
-/// Lineare Schicht; Gewicht vorab transponiert auf [in, out], Bias als [1, out].
+/// Linear layer; the weight is transposed to [in, out] up front, the bias kept as [1, out].
 pub(crate) struct Lin {
     pub(crate) wt: Tensor<2>,
     pub(crate) b: Option<Tensor<2>>,
 }
 
-/// Bau und Anwendung der linearen Schicht.
+/// Building and applying the linear layer.
 impl Lin {
-    /// Gewicht `w` [out, in] → transponiert [in, out]; Bias `b` optional (Mamba-Projektionen haben keinen).
+    /// Weight `w` [out, in] → transposed [in, out]; bias `b` optional (the Mamba projections have
+    /// none).
     pub(crate) fn neu(r: &Roh, w: &str, b: Option<&str>, dev: &Device) -> Self {
         let wt = r.tensor::<2>(w, dev).transpose();
-        // Pitfall: transpose ist in Burn eine Sicht; einmal kopieren, sonst trägt jede matmul die Umordnung mit.
+        // Pitfall: in Burn, transpose is a view; copy it once, otherwise every matmul carries the
+        // reordering along.
         let wt = Tensor::<2>::from_data(wt.into_data(), dev);
         let b = b.map(|b| r.tensor::<1>(b, dev).unsqueeze::<2>());
         Lin { wt, b }
     }
-    /// x [..., in] → [..., out]: auf 2-D falten, multiplizieren, Bias addieren, zurückfalten.
+    /// x [..., in] → [..., out]: fold to 2-D, multiply, add the bias, unfold.
     pub(crate) fn f<const D: usize>(&self, x: Tensor<D>) -> Tensor<D> {
         let dims = x.dims();
         let inn = dims[D - 1];
@@ -220,22 +232,23 @@ impl Lin {
     }
 }
 
-/// LayerNorm über die letzte Achse, eps 1e-5 (torch-Vorgabe), Varianz ohne Bessel-Korrektur wie torch.
+/// LayerNorm over the last axis, eps 1e-5 (the torch default), variance without Bessel's
+/// correction, as in torch.
 pub(crate) struct Ln {
     pub(crate) w: Tensor<1>,
     pub(crate) b: Tensor<1>,
 }
 
-/// Bau und Anwendung der LayerNorm.
+/// Building and applying the LayerNorm.
 impl Ln {
-    /// Gewicht und Bias unter `{p}.weight` / `{p}.bias`.
+    /// Weight and bias under `{p}.weight` / `{p}.bias`.
     pub(crate) fn neu(r: &Roh, p: &str, dev: &Device) -> Self {
         Ln {
             w: r.tensor::<1>(&format!("{p}.weight"), dev),
             b: r.tensor::<1>(&format!("{p}.bias"), dev),
         }
     }
-    /// Normiert über die letzte Achse: (x − Mittel) / √(Varianz + 1e-5) · w + b.
+    /// Normalises over the last axis: (x − mean) / √(variance + 1e-5) · w + b.
     pub(crate) fn f<const D: usize>(&self, x: Tensor<D>) -> Tensor<D> {
         let m = x.clone().mean_dim(D - 1);
         let d = x - m;
@@ -245,21 +258,24 @@ impl Ln {
     }
 }
 
-/// Attention wie torch `scaled_dot_product_attention` ohne Maske: softmax(q·kᵀ/√hd)·v, alle [n, H, L, hd].
+/// Attention as torch's `scaled_dot_product_attention` without a mask: softmax(q·kᵀ/√hd)·v, all
+/// [n, H, L, hd].
 fn sdpa(q: Tensor<4>, k: Tensor<4>, v: Tensor<4>) -> Tensor<4> {
     let hd = q.dims()[3] as f64;
     let s = q.matmul(k.swap_dims(2, 3)).mul_scalar(1.0 / hd.sqrt());
     softmax(s, 3).matmul(v)
 }
 
-/// „exclusive self attention“: entfernt aus jeder Ausgabe ihren Anteil längs des eigenen Werts (model.exclusive).
+/// "Exclusive self attention": removes from each output its component along its own value
+/// (model.exclusive).
 pub(crate) fn exclusive(o: Tensor<4>, v: Tensor<4>) -> Tensor<4> {
     let num = (o.clone() * v.clone()).sum_dim(3);
     let den = (v.clone() * v.clone()).sum_dim(3).clamp_min(1e-6);
     o - v * (num / den)
 }
 
-/// qkv [n, L, 3W] → q, k, v je [n, H, L, hd] (Reihenfolge wie view(n, L, 3, H, hd).permute(2, 0, 3, 1, 4)).
+/// qkv [n, L, 3W] → q, k, v, each [n, H, L, hd] (order as in
+/// view(n, L, 3, H, hd).permute(2, 0, 3, 1, 4)).
 pub(crate) fn teile_qkv(qkv: Tensor<3>, h: usize) -> (Tensor<4>, Tensor<4>, Tensor<4>) {
     let [n, l, w3] = qkv.dims();
     let hd = w3 / 3 / h;
@@ -268,13 +284,14 @@ pub(crate) fn teile_qkv(qkv: Tensor<3>, h: usize) -> (Tensor<4>, Tensor<4>, Tens
     (teil(0), teil(1), teil(2))
 }
 
-/// [n, H, L, hd] → [n, L, H·hd] (Köpfe wieder nebeneinander, wie transpose(1, 2).reshape).
+/// [n, H, L, hd] → [n, L, H·hd] (the heads side by side again, as transpose(1, 2).reshape).
 pub(crate) fn heads_zurueck(o: Tensor<4>) -> Tensor<3> {
     let [n, h, l, hd] = o.dims();
     o.swap_dims(1, 2).reshape([n, l, h * hd])
 }
 
-/// Pre-Norm-Transformer längs der Zeit je Band (model._TimeBlock): RoPE, „exclusive“ Attention, FFN mit GELU.
+/// Pre-norm transformer along time, per band (model._TimeBlock): RoPE, "exclusive" attention, FFN
+/// with GELU.
 pub(crate) struct ZeitBlock {
     pub(crate) norm1: Ln,
     pub(crate) qkv: Lin,
@@ -285,9 +302,10 @@ pub(crate) struct ZeitBlock {
     pub(crate) h: usize,
 }
 
-/// Anwendung des Zeit-Blocks.
+/// Applying the time block.
 impl ZeitBlock {
-    /// x [Bänder, F, W] → gleiche Form; cos/sin = Rotationstabellen [1, 1, F, hd/2] (halbe Teilung wie apply_rope).
+    /// x [bands, F, W] → same shape; cos/sin = rotation tables [1, 1, F, hd/2] (split in halves, as
+    /// in apply_rope).
     fn f(&self, x: Tensor<3>, cos: &Tensor<4>, sin: &Tensor<4>) -> Tensor<3> {
         let (q, k, v) = teile_qkv(self.qkv.f(self.norm1.f(x.clone())), self.h);
         let rope = |t: Tensor<4>| {
@@ -308,7 +326,8 @@ impl ZeitBlock {
     }
 }
 
-/// Pre-Norm-Transformer über die Bänder je Rahmen (model._BandTransformer, Gewichte aus MultiheadAttention), ohne RoPE, nicht exclusive.
+/// Pre-norm transformer across the bands, per frame (model._BandTransformer, weights from
+/// MultiheadAttention), without RoPE, not exclusive.
 pub(crate) struct BandBlock {
     pub(crate) norm1: Ln,
     pub(crate) in_proj: Lin,
@@ -319,9 +338,9 @@ pub(crate) struct BandBlock {
     pub(crate) h: usize,
 }
 
-/// Anwendung des Band-Blocks.
+/// Applying the band block.
 impl BandBlock {
-    /// x [F, Bänder, W] → gleiche Form.
+    /// x [F, bands, W] → same shape.
     pub(crate) fn f(&self, x: Tensor<3>) -> Tensor<3> {
         let (q, k, v) = teile_qkv(self.in_proj.f(self.norm1.f(x.clone())), self.h);
         let x = x + self.out_proj.f(heads_zurueck(sdpa(q, k, v)));
@@ -329,7 +348,8 @@ impl BandBlock {
     }
 }
 
-/// Eine Mamba-Schicht (model.Mamba): in_proj → kausale Faltung + SiLU → x_proj (dt, b, c) → softplus → Scan → out_proj.
+/// One Mamba layer (model.Mamba): in_proj → causal convolution + SiLU → x_proj (dt, b, c) →
+/// softplus → scan → out_proj.
 pub(crate) struct Mamba {
     pub(crate) in_proj: Lin,
     pub(crate) conv_w: Tensor<3>,
@@ -344,9 +364,10 @@ pub(crate) struct Mamba {
     pub(crate) state: usize,
 }
 
-/// Bau und Anwendung der Mamba-Schicht.
+/// Building and applying the Mamba layer.
 impl Mamba {
-    /// Gewichte unter Präfix `p`; A = −exp(A_log) vorab; Breiten (inner, state, dt-Rang) aus den Formen.
+    /// Weights under the prefix `p`; A = −exp(A_log) computed up front; the widths (inner, state,
+    /// dt rank) come from the shapes.
     pub(crate) fn neu(r: &Roh, p: &str, dev: &Device) -> Self {
         let a_log = r.tensor::<2>(&format!("{p}.A_log"), dev);
         let [inner, state] = a_log.dims();
@@ -370,13 +391,15 @@ impl Mamba {
             state,
         }
     }
-    /// x [B, L, W] → [B, L, W]; Scan-Weg nach Umgebungsvariable (Vorgabe: CubeCL-Kernel).
+    /// x [B, L, W] → [B, L, W]; the scan path is chosen by environment variable (default: the
+    /// CubeCL kernel).
     fn f(&self, x: Tensor<3>) -> Tensor<3> {
         let k = self.conv_w.dims()[2];
         let xz = self.in_proj.f(x);
         let u = xz.clone().narrow(2, 0, self.inner);
         let z = xz.narrow(2, self.inner, self.inner);
-        // kausale Faltung: links k−1 Nullen, Länge bleibt (= padding k−1 und [..., :frames] in model.py)
+        // Causal convolution: k−1 zeros on the left, the length stays the same (= padding k−1 and
+        // [..., :frames] in model.py).
         let opt = ConvOptions::new_with_padding([1], [(k - 1, 0)], [1], self.inner);
         let u =
             silu(conv1d(u.swap_dims(1, 2), self.conv_w.clone(), Some(self.conv_b.clone()), opt))
@@ -386,7 +409,8 @@ impl Mamba {
         let b = xp.clone().narrow(2, self.rank, self.state);
         let c = xp.narrow(2, self.rank + self.state, self.state);
         let delta = softplus(self.dt_proj.f(dt), 1.0);
-        // Messhilfe: VOILI_OHNE_SCAN=1 ersetzt den Scan durch seinen Durchgriff (falsches Ergebnis, nur für die Zeit).
+        // Measuring aid: VOILI_OHNE_SCAN=1 replaces the scan by its skip term D·u (wrong result,
+        // for timing only).
         let y = if std::env::var_os("VOILI_OHNE_SCAN").is_some() {
             let _ = (delta, b, c);
             (u * self.d.clone().unsqueeze::<3>()) * silu(z)
@@ -401,14 +425,17 @@ impl Mamba {
     }
 }
 
-/// Selektiver Scan in Blöcken, ohne 5-D-Zwischenspeicher (Gegenstück zu onnx/scan_bloecke.py).
+/// Selective scan in blocks, without 5-D intermediate tensors (the counterpart of the original
+/// project's `onnx/scan_bloecke.py`).
 ///
-/// Ways: Fenster in nch Blöcke à K Rahmen (K ≈ √L). (1) In allen Blöcken zugleich K Schritte ab Zustand 0 → lokale
-///       Ausgabe; (2) nch Schritte tragen den Endzustand von Block zu Block (Zerfall über den Block = e^{A·ΣΔ});
-///       (3) noch einmal K Schritte: getragener Zustand × Zerfall seit Blockbeginn e^{A·cumsum Δ}, gelesen mit c.
-///       Schritte K + nch + K statt L (Zeit 176 → 16 + 11 + 16, Bänder 46 → 7 + 7 + 7); jeder Schritt arbeitet auf
-///       [B, nch, 1, C, N], Spitzenspeicher ≈ 33 MB statt 530 MB je 5-D-Tensor.
-/// Ensures: gleiche Rechnung wie scan_schleife bis auf Rundung (e^{a·Σ} statt Π e^{a·Δ}; Exponent ≤ 0, kein Überlauf).
+/// Approach: split the window into nch blocks of K frames (K ≈ √L). (1) In all blocks at once, K
+///       steps from state 0 → the local output; (2) nch steps carry the final state from block to
+///       block (decay across a block = e^{A·ΣΔ}); (3) K more steps: carried state × decay since the
+///       block start e^{A·cumsum Δ}, read out with c. K + nch + K steps instead of L (time
+///       176 → 16 + 11 + 16, bands 46 → 7 + 7 + 7); each step works on [B, nch, 1, C, N], peak
+///       memory ≈ 33 MB instead of 530 MB per 5-D tensor.
+/// Ensures: the same computation as scan_schleife up to rounding (e^{a·Σ} instead of Π e^{a·Δ};
+///       the exponent is ≤ 0, so it cannot overflow).
 fn scan_bloecke(
     u: Tensor<3>,
     delta: Tensor<3>,
@@ -428,7 +455,7 @@ fn scan_bloecke(
         if pad == 0 {
             return x;
         }
-        // Pitfall: hinten mit Δ = 0 auffüllen (Zerfall 1, kein Antrieb); die Ausgabe dort wird abgeschnitten.
+        // Pitfall: pad at the end with Δ = 0 (decay 1, no input drive); the output there is cut off.
         let [b0, _, c0] = x.dims();
         Tensor::cat(vec![x, Tensor::<3>::zeros([b0, pad, c0], &dev)], 1)
     };
@@ -438,14 +465,14 @@ fn scan_bloecke(
     let cc = auffuellen(c).reshape([bs, nch, k, 1, n]);
     let a5 = a.reshape([1, 1, 1, ch, n]);
     let schritt = |x: &Tensor<5>, j: usize| x.clone().narrow(2, j, 1);
-    // (1) lokal, Start 0 = erster Antrieb
+    // (1) local; starting from state 0, the first state is just the first input drive
     let mut h = schritt(&v, 0) * schritt(&bb, 0); // [bs, nch, 1, ch, n]
     let mut ys = vec![(h.clone() * schritt(&cc, 0)).sum_dim(4)]; // [bs, nch, 1, ch, 1]
     for j in 1..k {
         h = (schritt(&dl, j) * a5.clone()).exp() * h + schritt(&v, j) * schritt(&bb, j);
         ys.push((h.clone() * schritt(&cc, j)).sum_dim(4));
     }
-    // (2) Endzustand von Block zu Block tragen
+    // (2) carry the final state from block to block
     let p_end = (dl.clone().sum_dim(2) * a5.clone()).exp(); // [bs, nch, 1, ch, n]
     let blk = |x: &Tensor<5>, j: usize| x.clone().narrow(1, j, 1);
     let mut trag = blk(&h, 0);
@@ -455,7 +482,7 @@ fn scan_bloecke(
         trag = blk(&p_end, j) * trag + blk(&h, j);
     }
     let ein = Tensor::cat(ein, 1); // [bs, nch, 1, ch, n]
-                                   // (3) getragenen Zustand jedem Rahmen zufügen
+                                   // (3) add the carried state to every frame
     let mut cum = schritt(&dl, 0);
     for j in 0..k {
         if j > 0 {
@@ -468,8 +495,8 @@ fn scan_bloecke(
     (y + u * d.unsqueeze::<3>()) * silu(z)
 }
 
-/// Selektiver Scan als Schleife über die Rahmen (Referenz, langsam): h_t = e^{Δ_t A}·h + Δ_t u_t b_t,
-/// y_t = Σ_n c_t h_t + D u_t, y ·= silu(z). Gleiche Rechnung wie scan.selective_scan_reference.
+/// Selective scan as a loop over the frames (reference, slow): h_t = e^{Δ_t A}·h + Δ_t u_t b_t,
+/// y_t = Σ_n c_t h_t + D u_t, y ·= silu(z). The same computation as scan.selective_scan_reference.
 fn scan_schleife(
     u: Tensor<3>,
     delta: Tensor<3>,
@@ -495,7 +522,8 @@ fn scan_schleife(
     (y + u * d.unsqueeze::<3>()) * silu(z)
 }
 
-/// Bidirektionales Mamba (model.BidirectionalMamba, nicht kausal): vorwärts und rückwärts (über flip), je + x, verkettet, projiziert, normiert.
+/// Bidirectional Mamba (model.BidirectionalMamba, non-causal): forward and backward (through
+/// flip), each plus x, concatenated, projected, normalised.
 pub(crate) struct BiMamba {
     vor: Mamba,
     rueck: Mamba,
@@ -503,9 +531,9 @@ pub(crate) struct BiMamba {
     norm: Ln,
 }
 
-/// Bau und Anwendung des bidirektionalen Mamba.
+/// Building and applying the bidirectional Mamba.
 impl BiMamba {
-    /// Gewichte unter `{p}.forward_blocks`, `{p}.backward_blocks`, `{p}.output_proj`, `{p}.norm`.
+    /// Weights under `{p}.forward_blocks`, `{p}.backward_blocks`, `{p}.output_proj`, `{p}.norm`.
     pub(crate) fn neu(r: &Roh, p: &str, dev: &Device) -> Self {
         BiMamba {
             vor: Mamba::neu(r, &format!("{p}.forward_blocks"), dev),
@@ -519,7 +547,7 @@ impl BiMamba {
             norm: Ln::neu(r, &format!("{p}.norm"), dev),
         }
     }
-    /// x [B, L, W] → [B, L, W]; Rückweg: flip, Mamba, flip zurück.
+    /// x [B, L, W] → [B, L, W]; the backward path is flip, Mamba, flip back.
     pub(crate) fn f(&self, x: Tensor<3>) -> Tensor<3> {
         let vor = self.vor.f(x.clone()) + x.clone();
         let rueck = self.rueck.f(x.clone().flip([1])).flip([1]) + x;
@@ -527,13 +555,15 @@ impl BiMamba {
     }
 }
 
-/// Einer der sieben Blöcke: Attention (Zeit, dann Bänder) oder Mamba (Zeit, dann Bänder), Reihenfolge T M T M T M T.
+/// One of the seven blocks: attention (time, then bands) or Mamba (time, then bands), in the order
+/// T M T M T M T.
 enum Block {
     Attention(ZeitBlock, BandBlock),
     Mamba(BiMamba, BiMamba),
 }
 
-/// Das ganze Offline-Netz: Bandkanten, 46 Encoder, Band-Einbettung, 7 Blöcke, Decoder-scale/shift, 46 Köpfe, Grenze der Korrektur 0,5.
+/// The whole offline network: band edges, 46 encoders, band embedding, 7 blocks, decoder
+/// scale/shift, 46 heads, correction bound 0.5.
 pub struct Netz {
     edges: Vec<(usize, usize)>,
     enc: Vec<(Ln, Lin)>,
@@ -545,19 +575,21 @@ pub struct Netz {
     bound: f32,
     h: usize,
     dev: Device,
-    /// Bandgrenze: nur die ersten k Bänder werden gerechnet (alle = voll), wie bandgrenze.py
+    /// Band limit: only the first k bands are computed (all of them = full band), as in the
+    /// original project's `bandgrenze.py`.
     k: usize,
 }
 
-/// Laden, Bandgrenze, Vorwärtslauf.
+/// Loading, band limit, forward pass.
 impl Netz {
-    /// Baut das Netz aus `offline.safetensors` (tools/gewichte_und_gold.py); erkennt Blöcke an ihren Gewichtsnamen. Bandgrenze danach „unbestimmt“ (alle Bänder) bis setze_khz.
+    /// Builds the network from `offline.safetensors` (see the module header); recognises the blocks
+    /// by their weight names. The band limit is then unset (all bands) until `setze_khz`.
     pub fn lade(pfad: &str, dev: &Device) -> Self {
         let r = Roh::lade(pfad);
         let (_, e) = r.werte("edges");
         let edges: Vec<(usize, usize)> =
             e.chunks_exact(2).map(|p| (p[0] as usize, p[1] as usize)).collect();
-        let h = 8; // num_heads des Checkpoints (config), head_dim 64 bei Breite 512
+        let h = 8; // num_heads of the checkpoint (config), head_dim 64 at width 512
         let enc = (0..edges.len())
             .map(|i| {
                 (
@@ -676,7 +708,7 @@ impl Netz {
         }
     }
 
-    /// Rotationstabellen [1, 1, F, hd/2] wie model.rope_tables (in f32 gerechnet wie torch).
+    /// Rotation tables [1, 1, F, hd/2] as model.rope_tables (computed in f32, like torch).
     fn rope(&self, f: usize, hd: usize) -> (Tensor<4>, Tensor<4>) {
         let half = hd / 2;
         let mut c = Vec::with_capacity(f * half);
@@ -695,9 +727,8 @@ impl Netz {
         )
     }
 
-    /// Spektrum re/im [1, bins, F] → Korrektur re/im [1, bins, F]; `melde` erhält jeden Zwischenstand.
-    /// Bandgrenze setzen (0 = voll): rechnet nur Bänder, die unter `khz` beginnen (wie bandgrenze.Bandgrenze.baender).
-    /// Gibt die Zahl der gerechneten Bänder zurück.
+    /// Sets the band limit (0 = full band): only bands that start below `khz` are computed (as
+    /// `Bandgrenze.baender` in `bandgrenze.py`). Returns the number of bands computed.
     pub fn setze_khz(&mut self, khz: u32) -> usize {
         let hz_bin = 48_000.0 / 2048.0;
         self.k = if khz == 0 {
@@ -712,13 +743,14 @@ impl Netz {
         self.k
     }
 
-    /// (gerechnete Bänder, alle Bänder), für die Anzeige.
+    /// (bands computed, all bands), for display.
     pub fn baender(&self) -> (usize, usize) {
         (self.k.min(self.edges.len()), self.edges.len())
     }
 
-    /// Spektrum re/im [1, bins, F] → Korrektur re/im [1, bins, F]; `melde` erhält jeden Zwischenstand.
-    /// Oberhalb der Bandgrenze ist die Korrektur −Spektrum (Ausgang dort still; das Original liefert der Mix).
+    /// Spectrum re/im [1, bins, F] → correction re/im [1, bins, F]; `melde` receives every
+    /// intermediate result. Above the band limit the correction is −spectrum, so the output is
+    /// silent there; the original comes back through the mix.
     pub fn stufen(
         &self,
         s_re_voll: Tensor<3>,
@@ -793,41 +825,43 @@ impl Netz {
         (re, im)
     }
 
-    /// Wie `stufen`, ohne Zwischenstände.
+    /// Like `stufen`, without the intermediate results.
     pub fn vorwaerts(&self, s_re: Tensor<3>, s_im: Tensor<3>) -> (Tensor<3>, Tensor<3>) {
         self.stufen(s_re, s_im, |_, _| {})
     }
 }
 
-/// Ein Fenster Ton → isolierter Ton: STFT → Netz → Audio + iSTFT(Korrektur), wie VoiceIsolatorNetwork.forward.
+/// One window of audio → isolated audio: STFT → network → audio + iSTFT(correction), as in
+/// VoiceIsolatorNetwork.forward.
 pub struct Isolator {
-    /// Das Netz (Bandgrenze über `netz.setze_khz`).
+    /// The network (band limit through `netz.setze_khz`).
     pub netz: Netz,
-    /// STFT/iSTFT wie torch (n_fft 2048, hop 480).
+    /// STFT/iSTFT as in torch (n_fft 2048, hop 480).
     pub stft: stft::Stft,
     dev: Device,
 }
 
-/// Laden und Isolieren.
+/// Loading and isolating.
 impl Isolator {
-    /// Netz laden, Bandgrenze voll.
+    /// Loads the network, with the full band.
     pub fn lade(gewichte: &str, dev: &Device) -> Self {
         let mut netz = Netz::lade(gewichte, dev);
         netz.setze_khz(0);
         Isolator { netz, stft: stft::Stft::neu(2048, 480), dev: dev.clone() }
     }
 
-    /// x: Ton mono 48 kHz (ein Fenster, z. B. 84 000 Samples) → isolierter Ton gleicher Länge.
+    /// x: mono audio at 48 kHz (one window, e.g. 84 000 samples) → isolated audio of the same
+    /// length.
     pub fn isoliere(&self, x: &[f32]) -> Vec<f32> {
         let (re, im) = self.stft.vor(x);
         let (b, f) = (self.stft.bins(), self.stft.rahmen(x.len()));
         let t = |v: Vec<f32>| Tensor::<3>::from_data(TensorData::new(v, [1, b, f]), &self.dev);
         let (k_re, k_im) = self.netz.vorwaerts(t(re), t(im));
-        // Pitfall: beide Teile in einem Stück lesen (ein Abschluss des Fusion-Stroms).
+        // Pitfall: read both parts in one piece (a single flush of the fusion stream).
         let k = Tensor::cat(vec![k_re, k_im], 0)
             .into_data()
             .try_into_vec::<f32>()
-            .expect("Korrektur lesen");
+            .expect("read correction");
         let (kr, ki) = k.split_at(b * f);
         let d = self.stft.zurueck(kr, ki, f, x.len());
         x.iter().zip(d).map(|(a, b)| a + b).collect()

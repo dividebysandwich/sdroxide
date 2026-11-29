@@ -1,33 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Hans-Dieter Zucht. Redistributions must keep this notice and the NOTICE file (author and sources).
-//! STFT und iSTFT genau wie `torch.stft` / `torch.istft` im Voice Isolator (n_fft 2048, hop 480, periodisches Hann,
-//! center = true mit Spiegelrand, einseitig, unnormiert), damit das Netz dieselben Spektren sieht wie in PyTorch.
+//! STFT and iSTFT exactly like `torch.stft` / `torch.istft` in the Voice Isolator (n_fft 2048,
+//! hop 480, periodic Hann, center = true with reflected edges, one-sided, unnormalised), so that
+//! the network sees the same spectra as in PyTorch.
 //!
-//! Ways:  vor(): Rand n_fft/2 gespiegelt (torch „reflect“; bei zu kurzem Signal Nullen wie model.stft), je Rahmen
-//!        Fenster · rFFT → re/im in der Lage [bins, frames]. zurueck(): je Rahmen irFFT / n_fft · Fenster, Überlagern,
-//!        durch Σ Fenster² teilen, Rand abschneiden, Länge wie verlangt (torch.istft mit length).
-//! Means: realfft (rustfft), f32.
-//! Pitfall: Imaginärteile von Gleichanteil und Nyquist-Bin vor der irFFT auf 0 setzen (torch ignoriert sie, realfft
-//!        lehnt sie ab).
-//! Tags:  voice-isolator, dsp
+//! Approach: vor(): edges of n_fft/2 reflected (torch "reflect"; zeros when the signal is too
+//!           short, as in model.stft), per frame window · rFFT → re/im in the layout
+//!           [bins, frames]. zurueck(): per frame irFFT / n_fft · window, overlap-add, divide by
+//!           Σ window², cut off the edges, length as requested (torch.istft with length).
+//! Means:    realfft (rustfft), f32.
+//! Pitfall:  Set the imaginary parts of the DC and Nyquist bins to 0 before the irFFT (torch
+//!           ignores them, realfft rejects them).
+//! Tags:     voice-isolator, dsp
 
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 use std::sync::Arc;
 
-/// Vorbereitete FFTs und Hann-Fenster für eine Fenstergröße.
+/// Prepared FFTs and Hann window for one window size.
 pub struct Stft {
-    /// Fenstergröße n_fft in Samples (2048).
+    /// Window size n_fft in samples (2048).
     pub n: usize,
-    /// Vorschub in Samples (480 = 10 ms bei 48 kHz).
+    /// Hop in samples (480 = 10 ms at 48 kHz).
     pub hop: usize,
     win: Vec<f32>,
     fwd: Arc<dyn RealToComplex<f32>>,
     inv: Arc<dyn ComplexToReal<f32>>,
 }
 
-/// Vorbereiten, Maße, Hin- und Rückweg.
+/// Preparation, sizes, forward and inverse transform.
 impl Stft {
-    /// Plant rFFT/irFFT und rechnet das periodische Hann-Fenster (in f64, gespeichert f32).
+    /// Plans the rFFT/irFFT and computes the periodic Hann window (in f64, stored as f32).
     pub fn neu(n: usize, hop: usize) -> Self {
         let mut p = RealFftPlanner::<f32>::new();
         let win = (0..n)
@@ -36,17 +38,17 @@ impl Stft {
         Stft { n, hop, win, fwd: p.plan_fft_forward(n), inv: p.plan_fft_inverse(n) }
     }
 
-    /// Zahl der Bins des einseitigen Spektrums: n/2 + 1 (1025).
+    /// Number of bins of the one-sided spectrum: n/2 + 1 (1025).
     pub fn bins(&self) -> usize {
         self.n / 2 + 1
     }
 
-    /// Zahl der Rahmen für `len` Samples mit Rand (center = true): 1 + len/hop.
+    /// Number of frames for `len` samples with edges (center = true): 1 + len/hop.
     pub fn rahmen(&self, len: usize) -> usize {
         1 + len / self.hop
     }
 
-    /// Signal → (re, im) je [bins, frames], Zeilen = Bins.
+    /// Signal → (re, im), each [bins, frames], rows = bins.
     pub fn vor(&self, x: &[f32]) -> (Vec<f32>, Vec<f32>) {
         let (n, h) = (self.n, self.n / 2);
         let len = x.len();
@@ -78,7 +80,7 @@ impl Stft {
         (re, im)
     }
 
-    /// (re, im) je [bins, frames] → Signal der Länge `len`.
+    /// (re, im), each [bins, frames] → signal of length `len`.
     pub fn zurueck(&self, re: &[f32], im: &[f32], frames: usize, len: usize) -> Vec<f32> {
         let (n, h, b) = (self.n, self.n / 2, self.bins());
         let total = n + self.hop * (frames - 1);

@@ -1,33 +1,40 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Hans-Dieter Zucht. Redistributions must keep this notice and the NOTICE file (author and sources).
-//! Selektiver Scan (Mamba) als eigener CubeCL-Kernel: einmal in Rust geschrieben, CubeCL übersetzt ihn nach
-//! MSL (Metal, Mac), SPIR-V (Vulkan, Windows/Linux), WGSL (wgpu) oder CUDA.
+//! Selective scan (Mamba) as a dedicated CubeCL kernel: written once in Rust, CubeCL translates it
+//! to MSL (Metal, Mac), SPIR-V (Vulkan, Windows/Linux), WGSL (wgpu) or CUDA.
 //!
-//! Ends:   HDZ 2026-11-23: „du müsstest dann die ML-Library auf drei Plattformen selber portieren“ — Inworld hat dafür
-//!         je Plattform einen Kernel (Metal, Triton). Gemessen in Burn: Scan als Schleife aus Tensor-Operationen
-//!         ≈ 690 ms je Fenster, als Blockform ebenso (Fusion verschmilzt die Schritte nicht) → eigener Kernel.
-//! Ways:   Ein Thread je (Batch, Kanal); er trägt seinen Zustand h[N] (N = 16) durch alle L Rahmen:
-//!         h ← e^{Δ·a}·h + Δ·u·b,  y = Σ_n c·h + D·u,  y ·= silu(z). Benachbarte Threads lesen benachbarte Kanäle
-//!         (u, Δ, z, y zusammenhängend), b und c sind je Rahmen für alle Kanäle dieselben.
-//! Means:  `#[backend_extension(Cube, Fusion)]` hängt die Operation in Burns Dispatch (Gerät wählt die Laufzeit),
-//!         `#[cube(launch)]` erzeugt den Kernel. Eingänge werden vorher zusammenhängend gemacht.
-//! Ensures: gleiche Rechnung wie scan.selective_scan_reference (Inworld), Reihenfolge der Summen wie dort.
-//! Expects: u, Δ, z [B, L, C]; a [C, N]; b, c [B, L, N]; D [C]; alles f32.
-//! Zustand (V21, Echtzeitmodell): `scan_kern_zustand` ist derselbe Kernel mit Anfangszustand h0 als Eingang und
-//!         Endzustand hT als Ausgang (ein Tensor [B, L + N, C]: Zeilen 0..L = y, L..L+N = hT). Der Offline-Kernel
-//!         `scan_kern` bleibt unverändert, damit der Offline-Weg bitgleich bleibt (Goldtests).
-//! Tags:   voice-isolator, cubecl, mamba, kernel
+//! Purpose:  HDZ 2026-11-23: "du müsstest dann die ML-Library auf drei Plattformen selber
+//!           portieren" (you would then have to port the ML library to three platforms yourself);
+//!           Inworld has one kernel per platform for this (Metal, Triton). Measured in Burn: the
+//!           scan as a loop of tensor operations takes ≈ 690 ms per window, and the block form
+//!           just as long (fusion does not merge the steps), hence a kernel of our own.
+//! Approach: One thread per (batch, channel); it carries its state h[N] (N = 16) through all L
+//!           frames: h ← e^{Δ·a}·h + Δ·u·b,  y = Σ_n c·h + D·u,  y ·= silu(z). Neighbouring
+//!           threads read neighbouring channels (u, Δ, z, y contiguous); b and c are the same for
+//!           all channels of a frame.
+//! Means:    `#[backend_extension(Cube, Fusion)]` hooks the operation into Burn's dispatch (the
+//!           device picks the runtime), `#[cube(launch)]` generates the kernel. The inputs are made
+//!           contiguous first.
+//! Ensures:  The same computation as scan.selective_scan_reference (Inworld), with the sums in the
+//!           same order.
+//! Expects:  u, Δ, z [B, L, C]; a [C, N]; b, c [B, L, N]; D [C]; all f32.
+//! State:    For the realtime model, `scan_kern_zustand` is the same kernel with the initial state
+//!           h0 as an input and the final state hT as an output (one tensor [B, L + N, C]: rows
+//!           0..L = y, L..L+N = hT). The offline kernel `scan_kern` is left unchanged, so the
+//!           offline path stays bit-identical (gold tests).
+//! Tags:     voice-isolator, cubecl, mamba, kernel
 
 use burn::backend::TensorMetadata;
 use burn::backend::{backend_extension, tensor::FloatTensor, Backend, Dispatch};
-use burn::Tensor as BTensor; // Pitfall: cubecl::prelude bringt ein eigenes Tensor mit
+use burn::Tensor as BTensor; // Pitfall: cubecl::prelude brings its own Tensor
 use burn_cubecl::kernel::into_contiguous;
 use burn_cubecl::ops::numeric::empty_device_dtype;
 use burn_cubecl::CubeBackend;
 use cubecl::prelude::*;
 use cubecl::{calculate_cube_count_elemwise, CubeDim};
 
-/// Kernel: ein Thread je (Batch, Kanal), Zustand h[n] im Register, Schleife über alle Rahmen; n zur Übersetzungszeit fest (16).
+/// Kernel: one thread per (batch, channel), state h[n] in registers, a loop over all frames; n is
+/// fixed at compile time (16).
 #[cube(launch)]
 fn scan_kern(
     u: &Tensor<f32>,
@@ -73,10 +80,12 @@ fn scan_kern(
     }
 }
 
-/// Kernel mit Zustand (V21): wie `scan_kern`, aber h startet bei h0 [B, N, C] statt 0, und nach dem letzten Rahmen
-/// wird h als hT hinter die Ausgabe geschrieben: out [B, L + N, C], Zeilen 0..L = y, Zeilen L..L+N = hT.
-/// Why: ein Ausgang statt zwei, weil `#[fusion(dtype, shape)]` genau einen Tensor beschreibt; Lage [N, C] statt
-/// Inworlds [C, N], damit benachbarte Threads (Kanäle) benachbart lesen und schreiben.
+/// Kernel with state (realtime model): like `scan_kern`, but h starts at h0 [B, N, C] instead of 0,
+/// and after the last frame h is written behind the output as hT: out [B, L + N, C], rows
+/// 0..L = y, rows L..L+N = hT.
+/// Why: one output instead of two, because `#[fusion(dtype, shape)]` describes exactly one tensor;
+/// layout [N, C] instead of Inworld's [C, N], so that neighbouring threads (channels) read and write
+/// neighbouring addresses.
 #[cube(launch)]
 fn scan_kern_zustand(
     u: &Tensor<f32>,
@@ -99,7 +108,7 @@ fn scan_kern_zustand(
     }
     let bi = idx / ch;
     let ci = idx % ch;
-    let lo = l + n; // Zeilen je Batch im Ausgang
+    let lo = l + n; // rows per batch in the output
     let mut h = Array::<f32>::new(n);
     #[unroll]
     for k in 0..n {
@@ -128,11 +137,11 @@ fn scan_kern_zustand(
     }
 }
 
-/// Burn-Erweiterung: der Scan als eine Operation, auf jedem CubeCL-Gerät, auch hinter Burns Fusion.
+/// Burn extension: the scan as one operation, on every CubeCL device, also behind Burn's fusion.
 #[backend_extension(Cube, Fusion)]
 pub trait ScanOps: Backend {
     #[fusion(dtype = u, shape = u)]
-    /// Scan über alle Rahmen: u, Δ, z [B, L, C]; a [C, N]; b, c [B, L, N]; D [C] → y [B, L, C].
+    /// Scan over all frames: u, Δ, z [B, L, C]; a [C, N]; b, c [B, L, N]; D [C] → y [B, L, C].
     fn selective_scan(
         u: FloatTensor<Self>,
         delta: FloatTensor<Self>,
@@ -148,7 +157,8 @@ pub trait ScanOps: Backend {
         s[1] += h0[1];
         s
     })]
-    /// Scan mit Zustand (V21): wie `selective_scan`, dazu h0 [B, N, C] → [B, L + N, C] (y, dann hT).
+    /// Scan with state (realtime model): like `selective_scan`, plus h0 [B, N, C] →
+    /// [B, L + N, C] (y, then hT).
     fn selective_scan_zustand(
         u: FloatTensor<Self>,
         delta: FloatTensor<Self>,
@@ -161,9 +171,9 @@ pub trait ScanOps: Backend {
     ) -> FloatTensor<Self>;
 }
 
-/// Umsetzung für jedes CubeCL-Gerät (Metal, Vulkan, CUDA, wgpu).
+/// Implementation for every CubeCL device (Metal, Vulkan, CUDA, wgpu).
 impl ScanOps for CubeBackend {
-    /// Startet den Kernel: Eingänge zusammenhängend machen, Ausgang wie u anlegen, B·C Threads.
+    /// Launches the kernel: make the inputs contiguous, allocate the output like u, B·C threads.
     fn selective_scan(
         u: FloatTensor<Self>,
         delta: FloatTensor<Self>,
@@ -198,7 +208,7 @@ impl ScanOps for CubeBackend {
         out
     }
 
-    /// Startet den Zustands-Kernel: Eingänge zusammenhängend, Ausgang [B, L + N, C], B·C Threads.
+    /// Launches the kernel with state: inputs contiguous, output [B, L + N, C], B·C threads.
     fn selective_scan_zustand(
         u: FloatTensor<Self>,
         delta: FloatTensor<Self>,
@@ -237,7 +247,7 @@ impl ScanOps for CubeBackend {
     }
 }
 
-/// Scan auf Burn-Tensoren: u, Δ, z [B, L, C]; a [C, N]; b, c [B, L, N]; D [C] → y [B, L, C].
+/// Scan on Burn tensors: u, Δ, z [B, L, C]; a [C, N]; b, c [B, L, N]; D [C] → y [B, L, C].
 pub fn scan_kernel(
     u: BTensor<3>,
     delta: BTensor<3>,
@@ -258,7 +268,8 @@ pub fn scan_kernel(
     ))
 }
 
-/// Scan mit Zustand (V21): u, Δ, z [B, L, C]; a [C, N]; b, c [B, L, N]; D [C]; h0 [B, N, C] → (y [B, L, C], hT [B, N, C]).
+/// Scan with state (realtime model): u, Δ, z [B, L, C]; a [C, N]; b, c [B, L, N]; D [C];
+/// h0 [B, N, C] → (y [B, L, C], hT [B, N, C]).
 pub fn scan_kernel_zustand(
     u: BTensor<3>,
     delta: BTensor<3>,

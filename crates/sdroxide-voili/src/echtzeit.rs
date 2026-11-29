@@ -1,39 +1,51 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Hans-Dieter Zucht. Redistributions must keep this notice and the NOTICE file (author and sources).
 // Re-implements the streaming inference of Inworld Voice Isolator v1 (Apache-2.0, Inworld AI) in Rust; weights are Inworld's.
-//! Echtzeitmodell („Schnell“, V21): Inworlds kausales Netz `voice-isolator-v1-realtime` als Strom mit Zustand,
-//! 100 ms Ton hinein, die fertigen Samples heraus.
+//! Realtime model (the "fast" one): Inworld's causal network `voice-isolator-v1-realtime` as a
+//! stream with state; 100 ms of audio in, the finished samples out.
 //!
-//! Ends:   HDZ 2026-11-24: „die ohne Verzögerung sollten wir nicht ignorieren“, „2 mit einbauen“ (V21), dann „jetzt
-//!         dann los das realtime modell auch noch bauen“. Für schwache Macs ist das kausale Modell der effiziente Weg zu
-//!         wenig Verzögerung: es rechnet jeden Rahmen einmal (Offline-Fenster: 1,75 s Eingang je 1 s Ausgabe).
-//! Ways:   Eins zu eins nach `inworld/voice_isolation/streaming.py` (`Stream` ohne Fenster, „plain stream“):
-//!         - Analyse je Rahmen f: Fenster der Samples [480 f − 1024, 480 f + 1024), Nullen vor Beginn, Hann · rFFT.
-//!           Ein Rahmen wird gerechnet, sobald sein Fenster voll ist; bis zu 10 Rahmen zusammen (block_frames 10).
-//!         - Netz über die neuen Rahmen mit Zustand je Block: Attention längs Zeit mit KV-Speicher (Schlüssel rotiert
-//!           an ihrem Platz, RoPE-Position = Platzindex, Verdichtung bei voller Kapazität wie `_compact`), Attention
-//!           über Bänder ohne Zustand; Mamba längs Zeit kausal mit Faltungsrest (3 Rahmen) und Rekursionszustand h,
-//!           Mamba über Bänder zweiseitig ohne Zustand.
-//!         - Ausgabe von Rahmen t = Decoder-Ausgang von Rahmen t + Vorschau (2) auf das Spektrum von t (read-ahead),
-//!           Korrektur → irFFT · Hann → Überlappungsaddition; Samples gehen hinaus, sobald kein künftiger Rahmen sie
-//!           mehr berührt: Ausgang = Eingang + OLA / Σ Fenster².
-//!         Aufteilung CPU ↔ GPU nach festen Kosten je Schritt (Daidalos 24.11.: „feste Kosten je Aufruf sind hier der
-//!         Engpass“): STFT, LayerNorm der Encoder, Korrektur und OLA auf der CPU (10 Rahmen sind dort Mikrosekunden),
-//!         Encoder und Decoder-Köpfe gebündelt als je eine Batch-Matrixmultiplikation über alle Bänder (wie Inworlds
-//!         `_PackedBands`), statt 46 + 46 Einzeloperationen wie im Offline-Netz.
-//! Means:  Burn 0.22 (Device::metal), Scan als CubeCL-Kernel mit Anfangs-/Endzustand (`scan_kernel_zustand`),
-//!         Gewichte `echtzeit.safetensors` (tools/echtzeit_gold.py), realfft.
-//! Ensures: Gleichheit zu PyTorch je Schritt und über eine ganze Datei (`voili-burn echtzeit`); Zustände abfragbar
-//!         (`kv`, `mamba`) für den Goldtest. Der KV-Speicher ist begrenzt: höchstens `cache` (1200 = Attention-Fenster
-//!         des Checkpoints) vergangene Rahmen sind sichtbar, Kapazität cache + max(cache/2, 10) = 1800 Plätze.
-//! Expects: Blöcke beliebiger Länge; Voili rechnet 4800 Samples (100 ms) je Aufruf: erster Aufruf 8 Rahmen und 1856
-//!         Samples hinaus, danach je 10 Rahmen und 4800 Samples. Verzögerung im Strom 2944 Samples (nominal
-//!         `latenz()` = n_fft + 480 · Vorschau = 3008, „to within one hop of frame rounding“).
-//! Fails:  Speicher: KV-Puffer fest [Bänder, 8, 1800, 64] f32 je Attention-Block, K und V, 4 Blöcke ≈ 1,36 GB auf der
-//!         GPU. Why fest: wechselnde Formen kosten CubeCL-Autotune und Fusion-Neuplanung im laufenden Ton.
-//!         Abweichung von Voili Server: dort rechnet Inworlds Vorgabe mit Fenstern 600/200 (zwei Spuren); hier ohne
-//!         Fenster, so wie das Modell trainiert ist (Attention-Fenster 1200) und wie V21 notiert.
-//! Tags:   voice-isolator, burn, echtzeit, streaming, v21
+//! Purpose:  HDZ 2026-11-24: "die ohne Verzögerung sollten wir nicht ignorieren" (we should not
+//!           ignore the ones without delay), "2 mit einbauen" (build option 2 in as well), then
+//!           "jetzt dann los das realtime modell auch noch bauen" (now go and build the realtime
+//!           model too). On weak Macs the causal model is the efficient way to a short delay: it
+//!           computes every frame once (the offline window needs 1.75 s of input per 1 s of output).
+//! Approach: One to one after `inworld/voice_isolation/streaming.py` (`Stream` without windows,
+//!           "plain stream"):
+//!           - Analysis per frame f: window over the samples [480 f − 1024, 480 f + 1024), zeros
+//!             before the start, Hann · rFFT. A frame is computed as soon as its window is full; up
+//!             to 10 frames go together (block_frames 10).
+//!           - The network runs over the new frames with a state per block: attention along time
+//!             with a KV cache (keys rotated in place, RoPE position = slot index, compaction at full
+//!             capacity as in `_compact`), attention across bands without state; Mamba along time,
+//!             causal, with a convolution tail (3 frames) and the recurrence state h; Mamba across
+//!             bands, two-sided, without state.
+//!           - Output of frame t = the decoder output of frame t + look-ahead (2) applied to the
+//!             spectrum of t (read-ahead), correction → irFFT · Hann → overlap-add; samples go out
+//!             as soon as no future frame touches them any more: output = input + OLA / Σ window².
+//!           The work is split between CPU and GPU by the fixed cost per step (measured: the fixed
+//!           cost of each GPU call is the bottleneck here): STFT, the encoder LayerNorm, the
+//!           correction and the OLA run on the CPU (10 frames take microseconds there); the encoder
+//!           and the decoder heads are each bundled into one batched matrix multiplication over all
+//!           bands (like Inworld's `_PackedBands`), instead of the 46 + 46 single operations of the
+//!           offline network.
+//! Means:    Burn 0.22 (Device::metal), the scan as a CubeCL kernel with initial and final state
+//!           (`scan_kernel_zustand`), weights from `echtzeit.safetensors` (tools/echtzeit_gold.py)
+//!           or from Inworld's checkpoint through [`Roh::lade_hf`], realfft.
+//! Ensures:  Matches PyTorch per step (checked in the original project) and over a whole file
+//!           (`tests/gold.rs`); the states can be read out (`kv`, `mamba`) for the gold test. The KV cache is bounded: at most `cache`
+//!           past frames are visible (1200 = the checkpoint's attention window), in a capacity of
+//!           cache + max(cache/2, 10) = 1800 slots.
+//! Expects:  Blocks of any length; Voili computes 4800 samples (100 ms) per call: the first call
+//!           computes 8 frames and puts out 1856 samples, every later one 10 frames and 4800
+//!           samples. The delay in the stream is 2944 samples (nominal `latenz()` = n_fft + 480 ·
+//!           look-ahead = 3008, "to within one hop of frame rounding").
+//! Fails:    Memory: the KV buffers are fixed at [bands, 8, 1800, 64] f32 per attention block, K
+//!           and V, 4 blocks ≈ 1.36 GB on the GPU. Why fixed: changing shapes cost CubeCL autotuning
+//!           and fusion re-planning while the audio is playing.
+//!           Differs from the earlier Python server, which ran Inworld's default with windows of
+//!           600/200 (two lanes); this stream has no windows, the way the model was trained
+//!           (attention window 1200).
+//! Tags:     voice-isolator, burn, realtime, streaming
 
 use crate::scan_kernel::scan_kernel_zustand;
 use crate::{
@@ -49,129 +61,132 @@ use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-/// Fenstergröße der STFT in Samples.
+/// STFT window size in samples.
 pub const N_FFT: usize = 2048;
-/// Vorschub der STFT in Samples (10 ms bei 48 kHz).
+/// STFT hop in samples (10 ms at 48 kHz).
 pub const HOP: usize = 480;
-/// Halbe Fenstergröße: Mitte des Analysefensters von Rahmen f liegt bei Sample 480 f.
+/// Half the window size: the centre of frame f's analysis window lies at sample 480 f.
 const HALB: usize = N_FFT / 2;
-/// Bins des einseitigen Spektrums.
+/// Bins of the one-sided spectrum.
 const BINS: usize = N_FFT / 2 + 1;
-/// Höchstens so viele Rahmen rechnet ein Netzdurchlauf (block_frames 10 wie voili_server).
+/// The most frames one pass of the network computes (block_frames 10, as in the earlier Python
+/// server).
 pub const BLOCK_RAHMEN: usize = 10;
-/// Ein Voili-Schritt: 100 ms Ton.
+/// One Voili step: 100 ms of audio.
 pub const STUECK: usize = BLOCK_RAHMEN * HOP;
-/// Obergrenze der Restkorrektur relativ zum Betrag des Bins (config.correction_bound).
+/// Upper bound of the residual correction relative to the bin's magnitude
+/// (config.correction_bound).
 const GRENZE: f32 = 0.5;
-/// eps der LayerNorm (torch-Vorgabe).
+/// LayerNorm eps (the torch default).
 const EPS: f64 = 1e-5;
 
-/// Kausales Mamba längs der Zeit (model.BidirectionalMamba mit causal = True): nur vorwärts, Projektion W → W.
+/// Causal Mamba along time (model.BidirectionalMamba with causal = True): forward only, projection
+/// W → W.
 struct ZeitMamba {
-    /// Die Mamba-Schicht (forward_blocks).
+    /// The Mamba layer (forward_blocks).
     vor: Mamba,
     /// output_proj [W → W].
     out: Lin,
-    /// LayerNorm danach.
+    /// The LayerNorm after it.
     norm: Ln,
 }
 
-/// Einer der sieben Blöcke des Echtzeitnetzes.
+/// One of the seven blocks of the realtime network.
 enum EBlock {
-    /// Attention längs Zeit (mit KV-Speicher) und über Bänder.
+    /// Attention along time (with a KV cache) and across bands.
     Attention(ZeitBlock, BandBlock),
-    /// Mamba längs Zeit (kausal, mit Zustand) und über Bänder (zweiseitig).
+    /// Mamba along time (causal, with state) and across bands (two-sided).
     Mamba(ZeitMamba, BiMamba),
 }
 
-/// Zustand eines Blocks zwischen zwei Schritten.
+/// The state of one block between two steps.
 enum Zust {
-    /// KV-Speicher: Schlüssel rotiert an ihrem Platz, Werte; [Bänder, H, Kapazität, hd]; `end` = belegte Plätze.
+    /// KV cache: keys rotated in place, values; [bands, H, capacity, hd]; `end` = slots in use.
     Kv { k: Option<Tensor<4>>, v: Option<Tensor<4>>, end: usize },
-    /// Mamba: Faltungsrest [Bänder, inner, Kern − 1] und Rekursion h [Bänder, N, inner].
+    /// Mamba: convolution tail [bands, inner, kernel − 1] and recurrence h [bands, N, inner].
     Mamba { tail: Option<Tensor<3>>, h: Option<Tensor<3>> },
 }
 
-/// Das Echtzeitmodell als Strom: Gewichte, Zustand auf der GPU, Puffer auf der CPU.
+/// The realtime model as a stream: weights and state on the GPU, buffers on the CPU.
 pub struct Echtzeit {
-    /// Bandkanten [start, end) in Bins, 46 Bänder.
+    /// Band edges [start, end) in bins, 46 bands.
     edges: Vec<(usize, usize)>,
-    /// LayerNorm der Encoder je Band (Gewicht, Bias, je 2·Breite), auf der CPU.
+    /// Encoder LayerNorm per band (weight, bias, each 2·width), on the CPU.
     enc_ln: Vec<(Vec<f32>, Vec<f32>)>,
-    /// Encoder-Gewichte gestapelt und mit Nullen auf die breiteste Bandeingabe aufgefüllt: [Bänder, max_ein, W].
+    /// Encoder weights, stacked and zero-padded to the widest band input: [bands, max_ein, W].
     enc_w: Tensor<3>,
-    /// Encoder-Bias [Bänder, 1, W].
+    /// Encoder bias [bands, 1, W].
     enc_b: Tensor<3>,
-    /// Band-Einbettung [Bänder, 1, W].
+    /// Band embedding [bands, 1, W].
     band_emb: Tensor<3>,
-    /// Einbettung der gewählten Vorschau [1, 1, W] (lookahead_embedding[Index]).
+    /// Embedding of the chosen look-ahead [1, 1, W] (lookahead_embedding[index]).
     vor_emb: Tensor<3>,
-    /// Breiteste Bandeingabe (2 · Bins) = Spalten von enc_w.
+    /// Widest band input (2 · bins) = columns of enc_w.
     max_ein: usize,
-    /// Breiteste Kopfausgabe (4 · Bins) = Spalten von kopf_w2.
+    /// Widest head output (4 · bins) = columns of kopf_2.
     max_aus: usize,
-    /// Die sieben Blöcke.
+    /// The seven blocks.
     blocks: Vec<EBlock>,
     /// Decoder: 1 + scale [1, 1, W].
     dec_scale: Tensor<3>,
     /// Decoder: shift [1, 1, W].
     dec_shift: Tensor<3>,
-    /// Kopf-LayerNorm gestapelt: Gewicht und Bias [Bänder, 1, W].
+    /// Head LayerNorm, stacked: weight and bias [bands, 1, W].
     kopf_ln: (Tensor<3>, Tensor<3>),
-    /// Kopf-Schicht 1 [Bänder, W, W] und Bias [Bänder, 1, W].
+    /// Head layer 1 [bands, W, W] and bias [bands, 1, W].
     kopf_1: (Tensor<3>, Tensor<3>),
-    /// Kopf-Schicht 2 [Bänder, W, max_aus] (aufgefüllt) und Bias [Bänder, 1, max_aus].
+    /// Head layer 2 [bands, W, max_aus] (padded) and bias [bands, 1, max_aus].
     kopf_2: (Tensor<3>, Tensor<3>),
-    /// Rotationstabellen cos, sin [1, 1, Kapazität, hd/2] (Platzindex = RoPE-Position).
+    /// Rotation tables cos, sin [1, 1, capacity, hd/2] (slot index = RoPE position).
     rope: (Tensor<4>, Tensor<4>),
-    /// Köpfe der Attention (8).
+    /// Attention heads (8).
     h: usize,
-    /// Breite der Token (512).
+    /// Token width (512).
     w: usize,
-    /// Vorschau in Rahmen (0, 2 oder 4; Voili: 2).
+    /// Look-ahead in frames (0, 2 or 4; Voili uses 2).
     vorschau: usize,
-    /// Attention-Fenster des Checkpoints (1200): ein Rahmen sieht sich und 1199 davor.
+    /// The checkpoint's attention window (1200): a frame sees itself and the 1199 before it.
     fenster: usize,
-    /// Sichtbare Vergangenheit im KV-Speicher (cache_frames, Vorgabe = fenster).
+    /// Visible past in the KV cache (cache_frames, default = fenster).
     cache: usize,
-    /// Plätze im KV-Speicher: cache + max(cache/2, BLOCK_RAHMEN) (wie Stream.__init__).
+    /// Slots in the KV cache: cache + max(cache/2, BLOCK_RAHMEN) (as in Stream.__init__).
     kap: usize,
-    /// Bandgrenze: gerechnete Bänder (alle = voll).
+    /// Band limit: number of bands computed (all = full band).
     k: usize,
-    /// Zustand je Block.
+    /// State per block.
     zust: Vec<Zust>,
-    /// Eingang ab `audio_basis` (absoluter Index).
+    /// Input from `audio_basis` on (absolute index).
     audio: Vec<f32>,
-    /// Absoluter Index von audio[0].
+    /// Absolute index of audio[0].
     audio_basis: usize,
-    /// Rahmen gerechnet.
+    /// Frames computed.
     rahmen: usize,
-    /// Rahmen synthetisiert (überlappend addiert).
+    /// Frames synthesised (overlap-added).
     ausgegeben: usize,
-    /// Samples hinausgegeben.
+    /// Samples released.
     freigegeben: usize,
-    /// Decoder-Ausgaben ab Rahmen `ausgegeben`: je Rahmen [Bins unter der Grenze][4].
+    /// Decoder outputs from frame `ausgegeben` on: per frame [bins below the limit][4].
     roh: VecDeque<Vec<[f32; 4]>>,
-    /// Spektren (re, im, je BINS) ab Rahmen `ausgegeben`.
+    /// Spectra (re, im, each BINS long) from frame `ausgegeben` on.
     spek: VecDeque<(Vec<f32>, Vec<f32>)>,
-    /// Überlappungsaddition; Index i ↔ Lage p = ola_basis + i, Rahmen t schreibt p ∈ [480 t, 480 t + 2048),
-    /// Sample s liest p = s + 1024.
+    /// Overlap-add buffer; index i ↔ position p = ola_basis + i, frame t writes
+    /// p ∈ [480 t, 480 t + 2048), sample s reads p = s + 1024.
     ola: Vec<f32>,
-    /// Σ Fenster² in derselben Lage.
+    /// Σ window² at the same positions.
     env: Vec<f32>,
-    /// Lage von ola[0].
+    /// Position of ola[0].
     ola_basis: usize,
-    /// Periodisches Hann-Fenster (wie torch.hann_window).
+    /// Periodic Hann window (as torch.hann_window).
     fen: Vec<f32>,
     /// rFFT 2048.
     fwd: Arc<dyn RealToComplex<f32>>,
     /// irFFT 2048.
     inv: Arc<dyn ComplexToReal<f32>>,
-    /// Gerät (Metal).
+    /// Device (Metal).
     dev: Device,
 }
 
-/// RoPE wie model.apply_rope (halbe Teilung): x [.., F, hd], cos/sin [1, 1, F, hd/2].
+/// RoPE as model.apply_rope (split in halves): x [.., F, hd], cos/sin [1, 1, F, hd/2].
 fn rotiere(t: Tensor<4>, cos: &Tensor<4>, sin: &Tensor<4>) -> Tensor<4> {
     let half = t.dims()[3] / 2;
     let x1 = t.clone().narrow(3, 0, half);
@@ -185,7 +200,8 @@ fn rotiere(t: Tensor<4>, cos: &Tensor<4>, sin: &Tensor<4>) -> Tensor<4> {
     )
 }
 
-/// LayerNorm über die letzte Achse mit je Band eigenem Gewicht/Bias [Bänder, 1, W] (gebündelte Decoder-Köpfe).
+/// LayerNorm over the last axis with its own weight/bias per band [bands, 1, W] (the bundled
+/// decoder heads).
 fn ln_gestapelt(x: Tensor<3>, w: &Tensor<3>, b: &Tensor<3>) -> Tensor<3> {
     let m = x.clone().mean_dim(2);
     let d = x - m;
@@ -193,14 +209,16 @@ fn ln_gestapelt(x: Tensor<3>, w: &Tensor<3>, b: &Tensor<3>) -> Tensor<3> {
     d / v.add_scalar(EPS).sqrt() * w.clone() + b.clone()
 }
 
-/// Laden, Bandgrenze, Zustand, Schritt.
+/// Loading, band limit, state, step.
 impl Echtzeit {
-    /// Lädt `echtzeit.safetensors` mit Vorschau 2 und Cache = Attention-Fenster (wie Voili Server).
+    /// Loads `echtzeit.safetensors` with look-ahead 2 and cache = attention window (as the earlier
+    /// Python server did).
     pub fn lade(pfad: &str, dev: &Device) -> Self {
         Self::lade_mit(pfad, dev, 2, None)
     }
 
-    /// Lädt mit gewählter Vorschau (0, 2, 4) und Cache in Rahmen (None = Attention-Fenster des Checkpoints).
+    /// Loads with the chosen look-ahead (0, 2, 4) and cache in frames (None = the checkpoint's
+    /// attention window).
     pub fn lade_mit(pfad: &str, dev: &Device, vorschau: usize, cache: Option<usize>) -> Self {
         Self::aus_roh(Roh::lade(pfad), dev, vorschau, cache)
     }
@@ -216,13 +234,13 @@ impl Echtzeit {
         let idx = wahl
             .iter()
             .position(|&v| v == vorschau)
-            .unwrap_or_else(|| panic!("Vorschau {vorschau} nicht in {wahl:?}"));
+            .unwrap_or_else(|| panic!("look-ahead {vorschau} not in {wahl:?}"));
         let (be_s, be) = r.werte("band_embedding");
         let (nb, w) = (be_s[0], be_s[1]);
         let max_ein = edges.iter().map(|(a, e)| 2 * (e - a)).max().unwrap();
         let max_aus = 2 * max_ein;
         let t3 = |v: Vec<f32>, s: [usize; 3]| Tensor::<3>::from_data(TensorData::new(v, s), dev);
-        // Encoder: LayerNorm auf der CPU, Linear [W, 2b] transponiert und aufgefüllt
+        // Encoder: LayerNorm on the CPU, Linear [W, 2b] transposed and padded
         let mut enc_ln = Vec::new();
         let (mut ew, mut eb) = (vec![0f32; nb * max_ein * w], vec![0f32; nb * w]);
         for (i, &(a, e)) in edges.iter().enumerate() {
@@ -240,7 +258,7 @@ impl Echtzeit {
             eb[i * w..(i + 1) * w].copy_from_slice(r.werte(&format!("encoders.{i}.1.bias")).1);
         }
         let le = r.werte("lookahead_embedding.weight").1;
-        // Köpfe: LayerNorm, Linear W→W, GELU, Linear W→4b (aufgefüllt)
+        // Heads: LayerNorm, Linear W→W, GELU, Linear W→4b (padded)
         let (mut lw, mut lb, mut w1, mut b1) =
             (vec![0f32; nb * w], vec![0f32; nb * w], vec![0f32; nb * w * w], vec![0f32; nb * w]);
         let (mut w2, mut b2) = (vec![0f32; nb * w * max_aus], vec![0f32; nb * max_aus]);
@@ -358,8 +376,8 @@ impl Echtzeit {
         let (mut c, mut s) = (Vec::with_capacity(kap * half), Vec::with_capacity(kap * half));
         for p in 0..kap {
             for i in 0..half {
-                // Pitfall: wie torch in f32 (Position als f32 mal inverse Frequenz), nicht in f64 — sonst weichen
-                // die Rotationen hinten im Speicher um einige ulp ab.
+                // Pitfall: in f32 like torch (position as f32 times inverse frequency), not in f64;
+                // otherwise the rotations towards the end of the cache drift by a few ulp.
                 let inv = 10000f32.powf(-(i as f32) / half as f32);
                 let ang = p as f32 * inv;
                 c.push(ang.cos());
@@ -416,21 +434,22 @@ impl Echtzeit {
         e
     }
 
-    /// Nominale Verzögerung des Stroms in Samples: n_fft + 480 · Vorschau (3008 bei Vorschau 2). Bei Schritten von
-    /// 4800 Samples sind es tatsächlich 2944 (Rahmen-Rundung, siehe Modulkopf).
+    /// Nominal delay of the stream in samples: n_fft + 480 · look-ahead (3008 at look-ahead 2).
+    /// With steps of 4800 samples it is actually 2944 (frame rounding, see the module header).
     pub fn latenz(&self) -> usize {
         N_FFT + HOP * self.vorschau
     }
 
-    /// Tatsächliche Verzögerung im Strom in Samples, wenn jeder Aufruf ein Vielfaches von 480 Samples bringt:
-    /// T − Freigabe = 1024 + 480 · (⌈1024/480⌉ − 1 + Vorschau) = 2944 bei Vorschau 2. Herleitung: nach T Samples
-    /// sind ⌊(T − 1024)/480⌋ + 1 Rahmen gerechnet, davon Vorschau weniger synthetisiert, frei bis 480 · das − 1024.
+    /// Actual delay in the stream in samples, when every call brings a multiple of 480 samples:
+    /// T − released = 1024 + 480 · (⌈1024/480⌉ − 1 + look-ahead) = 2944 at look-ahead 2.
+    /// Derivation: after T samples, ⌊(T − 1024)/480⌋ + 1 frames are computed, look-ahead fewer of
+    /// them synthesised, and samples are released up to 480 · that − 1024.
     pub fn latenz_strom(&self) -> usize {
         HALB + HOP * (HALB.div_ceil(HOP) - 1 + self.vorschau)
     }
 
-    /// Bandgrenze setzen (0 = voll), wie Netz::setze_khz; ändert sich die Bandzahl, beginnt der Strom neu.
-    /// Gibt die Zahl der gerechneten Bänder zurück.
+    /// Sets the band limit (0 = full band), as Netz::setze_khz; if the number of bands changes, the
+    /// stream starts over. Returns the number of bands computed.
     pub fn setze_khz(&mut self, khz: u32) -> usize {
         let hz_bin = 48_000.0 / N_FFT as f64;
         let k = if khz == 0 {
@@ -449,19 +468,21 @@ impl Echtzeit {
         k
     }
 
-    /// (gerechnete Bänder, alle Bänder), für die Anzeige.
+    /// (bands computed, all bands), for display.
     pub fn baender(&self) -> (usize, usize) {
         (self.k, self.edges.len())
     }
 
-    /// Strom neu beginnen: KV-Speicher und Mamba-Zustände auf null, Puffer leer (wie ein neuer Inworld-Stream).
+    /// Starts the stream over: KV cache and Mamba states to zero, buffers empty (like a new Inworld
+    /// `Stream`).
     pub fn zuruecksetzen(&mut self) {
         let (k, hd) = (self.k, self.w / self.h);
         let dev = self.dev.clone();
         let alt = std::mem::take(&mut self.zust);
-        // Why: die KV-Puffer (≈ 1,36 GB) nicht bei jedem Neubeginn neu anlegen (Mac Voili beginnt nach jeder Stille
-        // neu). Alte Plätze bleiben stehen, die Maske blendet alles vor `end` = 0 aus; ihre Werte sind endlich,
-        // weil sie gerechnet wurden. Neu angelegt wird nur bei anderer Bandzahl oder beim ersten Mal.
+        // Why: do not allocate the KV buffers (≈ 1.36 GB) again on every restart (a caller may restart
+        // the stream after every silence). Old slots stay where they are and the mask hides
+        // everything before `end` = 0; their values are finite because they were computed. New
+        // buffers are allocated only for a different number of bands, or the first time.
         let mut wieder: Vec<Option<(Tensor<4>, Tensor<4>)>> = alt
             .into_iter()
             .map(|z| match z {
@@ -479,8 +500,8 @@ impl Echtzeit {
                     let (kk, vv) = w.unwrap();
                     Zust::Kv { k: Some(kk), v: Some(vv), end: 0 }
                 }
-                // Pitfall: mit Nullen, nicht leer anlegen — die Maske setzt unbelegte Plätze auf −∞, aber
-                // 0 · NaN aus uninitialisiertem Speicher wäre NaN.
+                // Pitfall: allocate with zeros, not empty: the mask sets unused slots to −∞, but
+                // 0 · NaN from uninitialised memory would still be NaN.
                 EBlock::Attention(..) => Zust::Kv {
                     k: Some(Tensor::<4>::zeros([k, self.h, self.kap, hd], &dev)),
                     v: Some(Tensor::<4>::zeros([k, self.h, self.kap, hd], &dev)),
@@ -507,9 +528,9 @@ impl Echtzeit {
         self.ola_basis = 0;
     }
 
-    /// Alle Formen einmal rechnen (CubeCL-Autotune je Form): erster Schritt (8 Rahmen), Folgeschritt (10), eine
-    /// Verdichtung des KV-Speichers; danach Neubeginn. Why: sonst stockt der erste Lauf und nach 18 s die erste
-    /// Verdichtung im hörbaren Ton.
+    /// Runs every shape once (CubeCL autotunes per shape): the first step (8 frames), a following
+    /// step (10), one compaction of the KV cache; then starts over. Why: otherwise the first run
+    /// stutters, and so does the first compaction after 18 s, audibly.
     pub fn aufwaermen(&mut self) {
         let null = vec![0f32; STUECK];
         for _ in 0..3 {
@@ -524,13 +545,15 @@ impl Echtzeit {
         self.zuruecksetzen();
     }
 
-    /// Ein Schritt: Samples hinein (beliebig viele, Voili: 4800), fertige Samples heraus (Voili: erst 1856, dann 4800).
+    /// One step: samples in (any number; Voili sends 4800), finished samples out (Voili: 1856
+    /// first, then 4800).
     pub fn schritt(&mut self, block: &[f32]) -> Vec<f32> {
         self.schritt_mit(block, None)
     }
 
-    /// Wie `schritt`; `melde` erhält Zwischenstände des (letzten) Netzdurchlaufs als flache CPU-Vektoren:
-    /// spek_re/spek_im [F, bins], encoder und block{i} [Bänder, F, W], raw [bins, F, 4] (Goldtest).
+    /// Like `schritt`; `melde` receives the intermediate results of the (last) network pass as flat
+    /// CPU vectors: spek_re/spek_im [F, bins], encoder and block{i} [bands, F, W], raw [bins, F, 4]
+    /// (for the gold test).
     pub fn schritt_mit(
         &mut self,
         block: &[f32],
@@ -570,7 +593,8 @@ impl Echtzeit {
         aus
     }
 
-    /// Spektren der Rahmen [erster, erster + n): Fenster um 480 f, Nullen außerhalb des Gehörten (Stream._analyze).
+    /// Spectra of the frames [erster, erster + n): window around 480 f, zeros outside the audio
+    /// received so far (Stream._analyze).
     fn analyse(&self, erster: usize, n: usize) -> Vec<(Vec<f32>, Vec<f32>)> {
         let mut buf = self.fwd.make_input_vec();
         let mut spec = self.fwd.make_output_vec();
@@ -593,8 +617,8 @@ impl Echtzeit {
             .collect()
     }
 
-    /// Netz über n neue Rahmen: Encoder (LayerNorm CPU, Matmul GPU) → 7 Blöcke mit Zustand → Köpfe → je Rahmen
-    /// [Bins unter der Grenze][4] auf der CPU.
+    /// The network over n new frames: encoder (LayerNorm on the CPU, matmul on the GPU) → 7 blocks
+    /// with state → heads → per frame [bins below the limit][4] on the CPU.
     fn netz(
         &mut self,
         spek: &[(Vec<f32>, Vec<f32>)],
@@ -602,7 +626,7 @@ impl Echtzeit {
         an: bool,
     ) -> Vec<Vec<[f32; 4]>> {
         let (k, f) = (self.k, spek.len());
-        // Encoder-Eingang: je Band re/im verschränkt (view_as_real), LayerNorm, auf max_ein aufgefüllt
+        // Encoder input: re/im interleaved per band (view_as_real), LayerNorm, padded to max_ein
         let mut ein = vec![0f32; k * f * self.max_ein];
         for (b, &(a, e)) in self.edges[..k].iter().enumerate() {
             let n = 2 * (e - a);
@@ -619,7 +643,8 @@ impl Echtzeit {
             }
         }
         let nb = self.edges.len();
-        // Bandgrenze: nur die ersten k Bänder der gestapelten Gewichte (Sicht auf die vorderen Zeilen, zusammenhängend)
+        // Band limit: only the first k bands of the stacked weights (a view of the leading rows,
+        // contiguous)
         let schnitt =
             move |t: &Tensor<3>| if k < nb { t.clone().narrow(0, 0, k) } else { t.clone() };
         let x = Tensor::<3>::from_data(TensorData::new(ein, [k, f, self.max_ein]), &self.dev);
@@ -627,12 +652,13 @@ impl Echtzeit {
             + schnitt(&self.enc_b)
             + schnitt(&self.band_emb)
             + self.vor_emb.clone();
-        let lies = |t: &Tensor<3>| t.clone().into_data().try_into_vec::<f32>().expect("lesen");
+        let lies = |t: &Tensor<3>| t.clone().into_data().try_into_vec::<f32>().expect("read");
         if an {
             melde("encoder", lies(&x));
         }
         for i in 0..self.blocks.len() {
-            // Why: zuerst der Zeitteil (braucht &mut self für den Zustand), danach der Bänderteil ohne Zustand.
+            // Why: the time part first (it needs &mut self for the state), then the band part, which
+            // has no state.
             x = if matches!(self.blocks[i], EBlock::Attention(..)) {
                 let t = self.zeit_attention(i, x).swap_dims(0, 1); // [F, k, W]
                 let EBlock::Attention(_, band) = &self.blocks[i] else { unreachable!() };
@@ -646,7 +672,8 @@ impl Echtzeit {
                 melde(&format!("block{i}"), lies(&x));
             }
         }
-        // Decoder: FiLM-artige Bedingung (1 + scale, shift), dann je Band LayerNorm → Linear → GELU → Linear
+        // Decoder: FiLM-like conditioning (1 + scale, shift), then per band LayerNorm → Linear →
+        // GELU → Linear
         let x = x * self.dec_scale.clone() + self.dec_shift.clone();
         let x = ln_gestapelt(x, &schnitt(&self.kopf_ln.0), &schnitt(&self.kopf_ln.1));
         let x = gelu(x.matmul(schnitt(&self.kopf_1.0)) + schnitt(&self.kopf_1.1));
@@ -675,18 +702,19 @@ impl Echtzeit {
         roh
     }
 
-    /// Attention längs der Zeit mit KV-Speicher (streaming._attend_lane + _attend ohne Bänder-Teil): x [k, F, W].
+    /// Attention along time with the KV cache (streaming._attend_lane + _attend without the band
+    /// part): x [k, F, W].
     fn zeit_attention(&mut self, i: usize, x: Tensor<3>) -> Tensor<3> {
         let EBlock::Attention(zb, _) = &self.blocks[i] else { unreachable!() };
         let f = x.dims()[1];
         let k = self.k;
         let hd = self.w / self.h;
-        let (q, kk, v) = teile_qkv(zb.qkv.f(zb.norm1.f(x.clone())), zb.h); // je [k, H, F, hd]
+        let (q, kk, v) = teile_qkv(zb.qkv.f(zb.norm1.f(x.clone())), zb.h); // each [k, H, F, hd]
         let Zust::Kv { k: kc, v: vc, end } = &mut self.zust[i] else { unreachable!() };
         let (mut kc, mut vc) = (kc.take().unwrap(), vc.take().unwrap());
         if *end + f > self.kap {
-            // Verdichten wie streaming._compact: die letzten `cache` Schlüssel/Werte nach vorn, Schlüssel um die
-            // Verschiebung zurückgedreht (RoPE ist relativ: Abstände bleiben).
+            // Compact as streaming._compact does: the last `cache` keys/values move to the front,
+            // the keys rotated back by the shift (RoPE is relative, so the distances stay the same).
             let keep = (*end).min(self.cache);
             let shift = *end - keep;
             if shift > 0 {
@@ -702,14 +730,15 @@ impl Echtzeit {
         let erster = *end;
         let cos = self.rope.0.clone().narrow(2, erster, f);
         let sin = self.rope.1.clone().narrow(2, erster, f);
-        // Why: Schlüssel einmal beim Schreiben an ihrem Platz drehen; die Anfrage mit denselben Tabellen.
+        // Why: rotate the keys once, when they are written to their slot; the queries use the same
+        // tables.
         kc = kc.slice_assign([0..k, 0..self.h, erster..erster + f, 0..hd], rotiere(kk, &cos, &sin));
         vc = vc.slice_assign([0..k, 0..self.h, erster..erster + f, 0..hd], v.clone());
         *end = erster + f;
         let vergangen = erster.min(self.cache);
-        // Maske über alle Plätze: sichtbar sind [erster − vergangen, end) und davon nur, was das Trainingsfenster
-        // erlaubt (sich selbst und fenster − 1 davor, _AttentionCache.mask).
-        // Why über alle Plätze statt eines Ausschnitts: feste Form, kein Autotune je Schrittlänge.
+        // Mask over all slots: visible are [erster − vergangen, end), and of those only what the
+        // training window allows (the frame itself and fenster − 1 before it, _AttentionCache.mask).
+        // Why all slots rather than a slice: a fixed shape, so no autotuning per step length.
         let lo = erster - vergangen;
         let mut m = vec![f32::NEG_INFINITY; f * self.kap];
         for r in 0..f {
@@ -734,7 +763,7 @@ impl Echtzeit {
         x.clone() + zb.ffn2.f(gelu(zb.ffn1.f(zb.norm2.f(x))))
     }
 
-    /// Kausales Mamba längs der Zeit mit Zustand (streaming._time_mamba, model.Mamba.forward mit state):
+    /// Causal Mamba along time with state (streaming._time_mamba, model.Mamba.forward with state):
     /// x [k, F, W] → norm(output_proj(Mamba(x) + x)).
     fn zeit_mamba(&mut self, i: usize, x: Tensor<3>) -> Tensor<3> {
         let EBlock::Mamba(zm, _) = &self.blocks[i] else { unreachable!() };
@@ -746,8 +775,8 @@ impl Echtzeit {
         let z = xz.narrow(2, m.inner, m.inner);
         let Zust::Mamba { tail, h } = &mut self.zust[i] else { unreachable!() };
         let (tail0, h0) = (tail.take().unwrap(), h.take().unwrap());
-        // Why: Faltungsrest vorn anhängen und ohne Rand falten; beim ersten Schritt ist der Rest null, das gleicht
-        // Inworlds padding = Kern − 1 (Nullen) ohne Zustand.
+        // Why: prepend the convolution tail and convolve without padding; on the first step the tail
+        // is zero, which equals Inworld's padding = kernel − 1 (zeros) without state.
         let hist = Tensor::cat(vec![tail0, u.swap_dims(1, 2)], 2); // [k, inner, rest + F]
         let opt = ConvOptions::new_with_padding([1], [(0, 0)], [1], m.inner);
         let conv = conv1d(hist.clone(), m.conv_w.clone(), Some(m.conv_b.clone()), opt); // [k, inner, F]
@@ -765,8 +794,9 @@ impl Echtzeit {
         zm.norm.f(zm.out.f(y + x))
     }
 
-    /// Synthetisiert jeden Rahmen, dessen Vorschau-Rahmen gerechnet ist (Stream._synthesize_ready): Korrektur aus dem
-    /// Decoder-Ausgang von t + Vorschau auf das Spektrum von t, irFFT · Hann, überlappend addieren.
+    /// Synthesises every frame whose look-ahead frame has been computed (Stream._synthesize_ready):
+    /// the correction from the decoder output of t + look-ahead applied to the spectrum of t,
+    /// irFFT · Hann, overlap-add.
     fn synthese(&mut self) {
         let mut spec = self.inv.make_input_vec();
         let mut buf = self.inv.make_output_vec();
@@ -789,11 +819,12 @@ impl Echtzeit {
                         sr * m1 + si * m0 + c1 / n * betrag,
                     )
                 } else {
-                    // oberhalb der Bandgrenze: Korrektur = −Spektrum, Ausgang dort still (bandgrenze.py)
+                    // Above the band limit: correction = −spectrum, so the output is silent there
+                    // (as in the band limit of the offline network, `Netz::stufen`).
                     Complex::new(-sr, -si)
                 };
             }
-            // Pitfall: Imaginärteil von Gleichanteil und Nyquist ignoriert torch; realfft lehnt ihn ab.
+            // Pitfall: torch ignores the imaginary part of the DC and Nyquist bins; realfft rejects it.
             spec[0].im = 0.0;
             spec[BINS - 1].im = 0.0;
             self.inv.process(&mut spec, &mut buf).expect("irfft");
@@ -812,7 +843,7 @@ impl Echtzeit {
         }
     }
 
-    /// Samples [freigegeben, bis): Eingang + OLA / Σ Fenster² (Stream._release).
+    /// Samples [freigegeben, bis): input + OLA / Σ window² (Stream._release).
     fn freigabe(&mut self, bis: usize) -> Vec<f32> {
         let ende = (self.audio_basis + self.audio.len()).min(bis);
         if ende <= self.freigegeben {
@@ -828,12 +859,12 @@ impl Echtzeit {
         aus
     }
 
-    /// Wirft weg, was kein Rahmen mehr braucht (Stream._trim): OLA vor der nächsten Freigabe, Eingang vor
-    /// min(freigegeben, Fensteranfang des nächsten Rahmens).
+    /// Drops what no frame needs any more (Stream._trim): OLA before the next release, input before
+    /// min(freigegeben, window start of the next frame).
     fn kuerze_puffer(&mut self) {
-        // Pitfall: nie über den Anfang des nächsten noch zu synthetisierenden Rahmens (ausgegeben · HOP) hinaus kürzen;
-        // bei Schritten < 100 ms (Vorschau-Rahmen stehen noch aus) lag freigegeben + HALB dahinter → Index unter null
-        // (Absturz bei 50 ms, 24.11., Argus).
+        // Pitfall: never trim past the start of the next frame still to be synthesised
+        // (ausgegeben · HOP); with steps < 100 ms (look-ahead frames still pending)
+        // freigegeben + HALB lay beyond it → an index below zero (crashed with 50 ms steps).
         let ola_ab = (self.freigegeben + HALB).min(self.ausgegeben * HOP);
         if ola_ab > self.ola_basis {
             let d = (ola_ab - self.ola_basis).min(self.ola.len());
@@ -849,26 +880,27 @@ impl Echtzeit {
         }
     }
 
-    /// Attention-Zustand von Block i für den Goldtest: (Schlüssel, Werte) je [Bänder, H, end, hd] und end.
+    /// Attention state of block i for the gold test: (keys, values), each [bands, H, end, hd], and
+    /// end.
     pub fn kv(&self, i: usize) -> Option<(Vec<f32>, Vec<f32>, usize)> {
         let Zust::Kv { k, v, end } = &self.zust[i] else { return None };
         let lies = |t: &Option<Tensor<4>>| {
-            t.clone().unwrap().narrow(2, 0, *end).into_data().try_into_vec::<f32>().expect("lesen")
+            t.clone().unwrap().narrow(2, 0, *end).into_data().try_into_vec::<f32>().expect("read")
         };
         Some((lies(k), lies(v), *end))
     }
 
-    /// Mamba-Zustand von Block i für den Goldtest: Faltungsrest [Bänder, inner, 3] und h [Bänder, inner, N]
-    /// (Inworlds Lage; intern [Bänder, N, inner]).
+    /// Mamba state of block i for the gold test: convolution tail [bands, inner, 3] and
+    /// h [bands, inner, N] (Inworld's layout; internally [bands, N, inner]).
     pub fn mamba(&self, i: usize) -> Option<(Vec<f32>, Vec<f32>)> {
         let Zust::Mamba { tail, h } = &self.zust[i] else { return None };
-        let t = tail.clone().unwrap().into_data().try_into_vec::<f32>().expect("lesen");
+        let t = tail.clone().unwrap().into_data().try_into_vec::<f32>().expect("read");
         let h =
-            h.clone().unwrap().swap_dims(1, 2).into_data().try_into_vec::<f32>().expect("lesen");
+            h.clone().unwrap().swap_dims(1, 2).into_data().try_into_vec::<f32>().expect("read");
         Some((t, h))
     }
 
-    /// Zahl der Blöcke (7).
+    /// Number of blocks (7).
     pub fn bloecke(&self) -> usize {
         self.blocks.len()
     }

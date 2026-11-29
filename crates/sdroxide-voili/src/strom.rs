@@ -43,7 +43,7 @@ pub fn model_url() -> String {
 /// The band the network is run over, in kHz. Above it the output is silent and
 /// the original share is all there is: the network costs about a third less,
 /// and with the top bands cut the realtime model no longer mistakes
-/// processed amateur speech for noise (measured on an SSB clip, Mac Voili).
+/// processed amateur speech for noise (measured on an SSB clip).
 pub const BAND_KHZ: u32 = 6;
 
 /// Delay through the stream: one step gathered, the model's own look-ahead
