@@ -6899,3 +6899,20 @@ hfdl-feed-sbs-status = { $clients ->
         [one] 1 client
        *[other] { $clients } clients
     } connected · { $n } positions sent
+
+backend-perseus = Microtelecom Perseus (USB)
+
+# Perseus SDR is the vendor's product name and stays as it is.
+settings-radio-no-perseus-found-press = No Perseus receiver found — search again
+
+settings-radio-settled-at-open = settled at open: the receiver reprograms its FPGA for this rate, so changing it reopens the radio
+
+settings-radio-preselector = Preselector
+
+settings-radio-preselector-hover = The receiver's preselector filter. Usable only above 1.5 MHz; below that the radio switches it out, where in circuit it would remove the signal rather than the band.
+
+settings-radio-perseus-below-1-5-mhz = Receive only. Below 1.5 MHz the preselector is switched out automatically: in circuit there it removes the signal rather than the broadcast band.
+
+settings-radio-dither-hover = Hardware dithering in the ADC: a little noise added so its lowest bits behave linearly. Off is the quiet band; on is the cleaner measurement.
+
+settings-radio-preamp-hover = The ADC's preamplifier — the receiver's second gain stage, worth about 10 dB. Off unless a quiet band needs it: it raises the noise floor with the signal.

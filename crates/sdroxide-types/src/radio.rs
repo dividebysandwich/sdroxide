@@ -172,10 +172,16 @@ pub enum Backend {
     /// demod-audio CAT rig, minus the serial. Appended last, for the same
     /// reason as `SmartSdr` above.
     UsbAudio,
+    /// Microtelecom Perseus: a 14-bit HF receiver with its own 24-bit I/Q
+    /// stream, driven through the vendor's `libperseus-sdr` (LGPL-2.1-or-
+    /// later, found with dlopen at runtime like the SDRplay and Fobos
+    /// backends). Receive only. Appended last, for the same reason as
+    /// `SmartSdr` above.
+    Perseus,
 }
 
 impl Backend {
-    pub const ALL: [Backend; 23] = [
+    pub const ALL: [Backend; 24] = [
         Backend::Auto,
         Backend::Soapy,
         Backend::Cat,
@@ -199,6 +205,7 @@ impl Backend {
         Backend::HydraSdr,
         Backend::Fobos,
         Backend::UsbAudio,
+        Backend::Perseus,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -225,6 +232,7 @@ impl Backend {
             Backend::HydraSdr => "HydraSDR RFOne (USB)",
             Backend::Fobos => "RigExpert Fobos SDR (USB)",
             Backend::UsbAudio => "USB audio radio (sound card)",
+            Backend::Perseus => "Microtelecom Perseus (USB)",
             Backend::None => "Not configured",
         }
     }
@@ -7379,6 +7387,102 @@ impl FobosConfig {
     ];
 }
 
+/// One Perseus receiver the vendor library can see.
+///
+/// Only the ordinal: a Perseus reports no serial number until it is opened, and
+/// opening one downloads its firmware (several seconds, and the receiver stops
+/// being idle). A Rescan that opened every unit just to name it would be both
+/// slow and noisy, so the list is by the order `perseus_init` returns, and the
+/// serial the unit reports at open appears in the stream label instead.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PerseusDevice {
+    /// Zero-based ordinal, the argument `perseus_open` takes.
+    pub index: u32,
+}
+
+impl PerseusDevice {
+    pub fn label(&self) -> String {
+        format!("Perseus SDR #{}", self.index + 1)
+    }
+}
+
+/// Microtelecom Perseus (USB) backend configuration. Receive only, through the
+/// vendor's `libperseus-sdr` — LGPL-2.1-or-later, found with dlopen at runtime
+/// the way the SDRplay, LimeSDR and Fobos backends find theirs, so this crate
+/// ships in every build variant without the library needing to be installed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PerseusConfig {
+    /// Which receiver, by the ordinal [`PerseusDevice::index`] carries.
+    pub device: u32,
+    /// One of [`PerseusConfig::SAMPLE_RATES`]. The firmware images the library
+    /// ships decide which of them the receiver actually offers, and the list
+    /// from the opened receiver is what the panel shows.
+    pub sample_rate_hz: f64,
+    /// The receiver's four-position attenuator, in dB: 0, 10, 20 or 30.
+    pub attenuator_db: u8,
+    /// The preselector. Its filter is unusable below
+    /// [`PerseusConfig::PRESELECTOR_MIN_HZ`], where it cuts the signal away; the
+    /// source forces it off below that whatever this says.
+    pub preselector: bool,
+    /// Hardware dithering in the ADC (`perseus_set_adc`). Off by default: it
+    /// trades a little noise for linearity in the ADC's low bits, and a listener
+    /// on a quiet band hears the difference.
+    pub dither: bool,
+    /// The ADC's preamplifier — the receiver's second gain stage, worth about
+    /// 10 dB. Off by default for the same reason an attenuator is set by hand:
+    /// it is the operator's call what the front end does.
+    pub preamp: bool,
+}
+
+impl Default for PerseusConfig {
+    fn default() -> Self {
+        PerseusConfig {
+            device: 0,
+            sample_rate_hz: 192_000.0,
+            attenuator_db: 0,
+            preselector: true,
+            dither: false,
+            preamp: false,
+        }
+    }
+}
+
+impl PerseusConfig {
+    /// The attenuator as it rides `Command::SetGain`, in dB.
+    pub const ATT_ELEMENT: &'static str = "ATT";
+    /// The preselector as it rides `Command::SetGain`: `0.0` off, `1.0` on —
+    /// the same convention `FobosConfig::CLK_EXTERNAL_ELEMENT` uses, so a
+    /// switch needs no `Command` variant of its own.
+    pub const PRESEL_ELEMENT: &'static str = "PRESEL";
+    /// Hardware dithering, the same way: `0.0` off, `1.0` on.
+    pub const DITHER_ELEMENT: &'static str = "DITHER";
+    /// The ADC preamplifier, the same way.
+    pub const PREAMP_ELEMENT: &'static str = "PREAMP";
+    /// Below this the preselector's filter cuts the signal away.
+    pub const PRESELECTOR_MIN_HZ: f64 = 1_500_000.0;
+    /// The four positions of the attenuator switch.
+    pub const ATTENUATOR_STEPS_DB: [u8; 4] = [0, 10, 20, 30];
+
+    /// The rates the vendor library ships firmware images for: one per `.rbs`
+    /// in its own source tree. The opened receiver reports its own list and
+    /// that is what the panel shows; this is the fallback, and
+    /// [`PerseusConfig::default`]'s rate must appear in both or the dropdown
+    /// renders it as selected text with no entry behind it.
+    pub const SAMPLE_RATES: [f64; 10] = [
+        48_000.0,
+        95_000.0,
+        96_000.0,
+        125_000.0,
+        192_000.0,
+        250_000.0,
+        500_000.0,
+        1_000_000.0,
+        1_600_000.0,
+        2_000_000.0,
+    ];
+}
+
 /// Where the antenna this radio listens on actually is.
 ///
 /// The station's locator says where the *operator* is, and for a radio in the
@@ -7638,6 +7742,11 @@ pub struct RadioConfig {
     ///
     /// Appended last: the protocol numbers fields by position.
     pub dwell_recentre_off: bool,
+    /// Microtelecom Perseus. Appended last for the same reason as every field
+    /// above it: `RadioConfig` rides `ServerMsg::RadioConfig` and
+    /// `Command::SetRadioConfig` **whole**, so a peer one field short reads the
+    /// tail of every one of them out of step (`PROTO_VERSION` 226).
+    pub perseus: PerseusConfig,
 }
 
 impl RadioConfig {

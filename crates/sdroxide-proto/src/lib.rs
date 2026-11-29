@@ -1784,12 +1784,18 @@ use sdroxide_types::{
 /// `pa_enable` on its tail, which changes every state frame, and `Command`
 /// gains a trailing `SetPa`.
 ///
-/// v226: SAM MRC+NR and MRC+MEM. `SamSideband` gains `MrcNr` and `MrcMem`,
+/// v226: the Microtelecom Perseus backend. [`sdroxide_types::Backend`],
+/// [`sdroxide_types::DeviceProbe`] and [`sdroxide_types::ProbeAnswer`] each
+/// gain a trailing `Perseus` variant, and [`sdroxide_types::RadioConfig`] gains
+/// a `perseus` block (`PerseusConfig`) on its tail, which changes
+/// `ServerMsg::RadioConfig` and `Command::SetRadioConfig`.
+///
+/// v227: SAM MRC+NR and MRC+MEM. `SamSideband` gains `MrcNr` and `MrcMem`,
 /// `RxState` gains `sam_mem_boost` (the pattern memory's Grad) at its tail and
 /// `Command` gains a trailing `SetSamMemBoost`; `RxState` rides whole inside
-/// `RadioState`, so a v225 peer fails to decode every state.
-pub const PROTO_VERSION: u16 = 226;
-const VERSION_BYTE: u8 = 0x12;
+/// `RadioState`, so a v226 peer fails to decode every state.
+pub const PROTO_VERSION: u16 = 227;
+const VERSION_BYTE: u8 = 0x13;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProtoError {
@@ -3392,6 +3398,7 @@ mod tests {
                 password: "pässwörd".into(),
                 ..IcomNetConfig::default()
             }))),
+            DeviceProbe::Perseus,
         ];
         for a in asks {
             let m = ClientMsg::Probe(a);
@@ -3408,6 +3415,7 @@ mod tests {
             ProbeAnswer::Test(TestKind::Pluto, Ok("AD9364, 70 MHz – 6 GHz".into())),
             ProbeAnswer::Test(TestKind::Tci, Err("connection refused".into())),
             ProbeAnswer::Unsupported,
+            ProbeAnswer::Perseus(vec![sdroxide_types::PerseusDevice { index: 0 }]),
         ];
         for a in answers {
             let m = ServerMsg::ProbeAnswer(Box::new(a));

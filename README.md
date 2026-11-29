@@ -53,7 +53,8 @@ One binary, three ways to run it:
   HydraSDR RFOne (native support, experimental!),
   ELAD FDM-DUO / FDM-S1 / FDM-S2 (native support, experimental!),
   LimeSDR family + LimeRFE front end (via LimeSuite, experimental!),
-  RigExpert Fobos SDR (native, via libfobos)
+  RigExpert Fobos SDR (native, via libfobos), Microtelecom Perseus (via
+  libperseus-sdr)
 - **Panadapter** — GPU (wgpu) waterfall + spectrum line, wheel-zoom around the
   cursor, drag-to-pan, per-digit frequency readout, selectable colormaps,
   peak-hold, and **auto-contrast** ("FIT", on by default) that keeps the display
@@ -945,6 +946,15 @@ starting sdroxide before the rig is fine:
   steers around both, at the cost of a practical ceiling around 10 MHz for the
   widest HF views.
 
+- **Microtelecom Perseus (USB)** — a Perseus HF receiver, driven through
+  Microtelecom's own **libperseus-sdr** (LGPL-2.1-or-later), which is found at
+  runtime rather than linked, like libfobos above. Receive only. Sample rate
+  and receiver are settled at open; the attenuator, the preselector (switched
+  out automatically below 1.5 MHz), ADC dithering and the preamp move while it
+  plays. Install `packaging/linux/60-sdroxide-perseus.rules` on Linux. Ported
+  from the Brown fork, where it was verified against a real receiver. See the
+  [manual](docs/USER_MANUAL.md#6222-microtelecom-perseus-usb).
+
 - **PlutoSDR (network)** — an ADALM-Pluto, driven directly over the **IIOD**
   protocol its on-board daemon serves. **No SoapySDR and no libiio**, so it
   works in every build including the standard `.msi` and `.dmg`. Wideband IQ
@@ -1281,7 +1291,8 @@ module(s) for your radio (e.g. `soapysdr`, `soapysdr-module-hackrf`,
 `soapysdr-module-lms7` on Arch/Debian-style distros). Everything else — including
 the RTL-SDR backend — needs no SDR system library at all, so
 `cargo build --release --no-default-features` gives a working binary with no
-SoapySDR installed.
+SoapySDR installed. (A Microtelecom Perseus needs Microtelecom's own
+`libperseus-sdr` at run time, never to build.)
 
 #### "Compatibility with CMake < 3.5 has been removed" on CMake 4
 

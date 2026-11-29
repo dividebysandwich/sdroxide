@@ -147,8 +147,7 @@ fn the_ism_decoder_comes_back_after_a_playback() {
     // Back to the live radio: the decoder is on again, as it was left.
     h.cmd_tx.send(Command::Playback(PlaybackCommand::Stop)).unwrap();
     w.until(&h.event_rx, "the ISM decoder back on with the live radio", |w| {
-        w.driver == "live"
-            && w.state.as_ref().is_some_and(|s| s.playback.is_none() && s.ism == on)
+        w.driver == "live" && w.state.as_ref().is_some_and(|s| s.playback.is_none() && s.ism == on)
     });
 
     drop(h.cmd_tx);
