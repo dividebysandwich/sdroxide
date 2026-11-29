@@ -59,6 +59,27 @@ struct Partial {
 }
 
 impl Partial {
+    /// A message of which nothing has been taken in yet, opening with `d`.
+    fn new(d: &Js8Decode, slot_utc: i64) -> Self {
+        Partial {
+            audio_hz: d.audio_hz,
+            speed: d.speed,
+            from: String::new(),
+            to: String::new(),
+            cmd: None,
+            text: String::new(),
+            frames: 0,
+            first_slot_utc: slot_utc,
+            last_slot_utc: slot_utc,
+            snr_db: 0,
+        }
+    }
+
+    /// Whether there is anything to show of it yet.
+    fn has_content(&self) -> bool {
+        !self.text.is_empty() || !self.from.is_empty()
+    }
+
     fn to_msg(&self, complete: bool, my_call: &str, my_groups: &[String]) -> Js8Msg {
         let to = self.to.clone();
         let to_me = !to.is_empty()
@@ -85,6 +106,8 @@ impl Partial {
 /// Gathers frames into messages.
 pub struct Js8Assembler {
     partials: Vec<Partial>,
+    /// Pushed out before their end — see [`Self::take_abandoned`].
+    abandoned: Vec<Partial>,
     timeout_s: i64,
     my_call: String,
     my_groups: Vec<String>,
@@ -96,6 +119,7 @@ impl Js8Assembler {
     pub fn new(my_call: &str) -> Self {
         Js8Assembler {
             partials: Vec::new(),
+            abandoned: Vec::new(),
             timeout_s: DEFAULT_TIMEOUT_S,
             my_call: my_call.to_ascii_uppercase(),
             my_groups: Vec::new(),
@@ -224,18 +248,8 @@ impl Js8Assembler {
             // A frame marked FIRST starts a new message even if something was
             // already in progress here — the previous one was abandoned.
             Some(i) if flags.is_first() => {
-                self.partials[i] = Partial {
-                    audio_hz: d.audio_hz,
-                    speed: d.speed,
-                    from: String::new(),
-                    to: String::new(),
-                    cmd: None,
-                    text: String::new(),
-                    frames: 0,
-                    first_slot_utc: slot_utc,
-                    last_slot_utc: slot_utc,
-                    snr_db: 0,
-                };
+                let old = std::mem::replace(&mut self.partials[i], Partial::new(d, slot_utc));
+                self.abandoned.push(old);
                 i
             }
             Some(i) => i,
@@ -249,23 +263,25 @@ impl Js8Assembler {
                         .min_by_key(|(_, p)| p.last_slot_utc)
                         .map(|(i, _)| i)
                         .unwrap_or(0);
-                    self.partials.remove(oldest);
+                    let old = self.partials.remove(oldest);
+                    self.abandoned.push(old);
                 }
-                self.partials.push(Partial {
-                    audio_hz: d.audio_hz,
-                    speed: d.speed,
-                    from: String::new(),
-                    to: String::new(),
-                    cmd: None,
-                    text: String::new(),
-                    frames: 0,
-                    first_slot_utc: slot_utc,
-                    last_slot_utc: slot_utc,
-                    snr_db: 0,
-                });
+                self.partials.push(Partial::new(d, slot_utc));
                 self.partials.len() - 1
             }
         }
+    }
+
+    /// The messages that [`Self::push`] has since had to drop before their end,
+    /// because a new one opened on their frequency or too many were open at
+    /// once. They have been on show as they arrived, so they are handed out to
+    /// be kept rather than vanish.
+    pub fn take_abandoned(&mut self) -> Vec<Js8Msg> {
+        std::mem::take(&mut self.abandoned)
+            .into_iter()
+            .filter(Partial::has_content)
+            .map(|p| p.to_msg(false, &self.my_call, &self.my_groups))
+            .collect()
     }
 
     /// Give up on partials that have gone quiet, returning them incomplete so
@@ -277,7 +293,7 @@ impl Js8Assembler {
             .partition(|p| now_utc - p.last_slot_utc > timeout);
         self.partials = alive;
         dead.into_iter()
-            .filter(|p| !p.text.is_empty() || !p.from.is_empty())
+            .filter(Partial::has_content)
             .map(|p| p.to_msg(false, &self.my_call, &self.my_groups))
             .collect()
     }
@@ -305,7 +321,7 @@ impl Js8Assembler {
     pub fn in_progress(&self) -> Vec<Js8Msg> {
         self.partials
             .iter()
-            .filter(|p| !p.text.is_empty() || !p.from.is_empty())
+            .filter(|p| p.has_content())
             .map(|p| p.to_msg(false, &self.my_call, &self.my_groups))
             .collect()
     }
