@@ -1250,6 +1250,11 @@ impl SdroxideApp {
                 let resp = crate::chrome::field(
                     ui,
                     egui::TextEdit::singleline(&mut self.text_tx)
+                        // An identity of its own. Without one the box is told
+                        // apart by its place in the row, which moves when the
+                        // air time label above appears with the first letter,
+                        // and the focus is lost with it.
+                        .id_salt("js8-compose")
                         .desired_width(ui.available_width().max(60.0))
                         .hint_text(tr!("js8-message")),
                 );
