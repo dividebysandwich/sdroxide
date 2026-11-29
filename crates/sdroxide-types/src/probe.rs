@@ -23,8 +23,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AirspyDevice, AirspyHfDevice, EladDevice, FobosDevice, HackRfDevice, HpsdrDevice,
-    HydraSdrDevice, IcomNetConfig, LimeDevice, PlutoDevice, PublicSdrDirectory, PublicSdrNetwork,
-    RtlSdrDevice, Rx888Device, SdrPlayDevice, SmartSdrDevice, SoapyDeviceInfo,
+    HydraSdrDevice, IcomNetConfig, LimeDevice, PerseusDevice, PlutoDevice, PublicSdrDirectory,
+    PublicSdrNetwork, RtlSdrDevice, Rx888Device, SdrPlayDevice, SmartSdrDevice, SoapyDeviceInfo,
 };
 
 /// A question about the machine the radio is attached to.
@@ -144,6 +144,10 @@ pub enum DeviceProbe {
     //      online/silent". `Test` answers by kind only, into the one slot the
     //      settings dialog shows, so it cannot carry six receivers at once.
     PublicSdrCheck { network: PublicSdrNetwork, address: String },
+    /// Perseus receivers `perseus_init` counted, same contract as
+    /// [`DeviceProbe::RtlSdr`] — no receiver is opened, because opening one
+    /// downloads its firmware. Appended last, for the usual reason.
+    Perseus,
 }
 
 /// A connection test: open, ask what is there, and hang up again.
@@ -274,4 +278,7 @@ pub enum ProbeAnswer {
         address: String,
         result: Result<String, String>,
     },
+    /// The Perseus receivers that machine can see. Appended last, for the same
+    /// reason every other answer is.
+    Perseus(Vec<PerseusDevice>),
 }

@@ -154,7 +154,7 @@ or connects to a remote sdroxide server.
   SDRs, a TCI server (ExpertSDR3/Thetis), a SmartSDR radio (FlexRadio
   FLEX-6000/8000), RTL-SDR, RX-888, Airspy HF+ and SDRplay RSP receivers over
   USB, an Airspy R2 or Mini over USB, a HydraSDR RFOne over USB, a RigExpert
-  Fobos SDR over USB, a HackRF
+  Fobos SDR over USB, a Microtelecom Perseus over USB, a HackRF
   transceiver over USB, an RTL-SDR
   published over the network by
   `rtl_tcp`, a PlutoSDR, a CAT-controlled radio with audio over a USB sound
@@ -9041,6 +9041,8 @@ radio. Everything below the selector changes to match the choice:
   tuned entirely in software. Both HF ports at once are combined by the same
   adaptive filter the RSPduo and LimeSDR use.
   See [6.2.20](#6220-rigexpert-fobos-sdr-usb).
+- **Microtelecom Perseus (USB)** — a Perseus HF receiver, through Microtelecom's
+  own libperseus-sdr. See [6.2.22](#6222-microtelecom-perseus-usb).
 - **USB audio radio (sound card)** — a radio with no control port: a handheld,
   a walkie, a USB dongle rig. Its audio comes in on one sound card, transmit
   audio goes out on another, and the radio keys itself on VOX. See
@@ -13676,6 +13678,55 @@ whatever it hears:
 There is no S-meter reading, SWR or power readback: the radio has nothing to
 report them on. If the capture card drops audio because the machine is not
 emptying it fast enough, the log says how much was lost.
+
+#### 6.2.22 Microtelecom Perseus (USB)
+
+A **Perseus**, the 14-bit direct-sampling HF receiver with its own 24-bit I/Q
+stream, driven through Microtelecom's **libperseus-sdr**. Receive only: the
+Perseus has no transmitter, so every transmit control answers "not transmit
+capable". Ported from the Brown fork, where it was verified against a real
+receiver (sdroxide-brown issue #757).
+
+**The library is found at runtime, not linked** — the same arrangement as
+libfobos, the SDRplay API and LimeSuite. libperseus-sdr is LGPL-2.1-or-later;
+nobody needs it to build sdroxide, and a machine without it lists no receivers.
+Build and install it from
+[github.com/Microtelecom/libperseus-sdr](https://github.com/Microtelecom/libperseus-sdr):
+
+```sh
+# Debian / Ubuntu
+sudo apt-get install libusb-1.0-0-dev
+git clone https://github.com/Microtelecom/libperseus-sdr
+cd libperseus-sdr && ./bootstrap.sh && ./configure && make && sudo make install
+sudo ldconfig
+```
+
+On Linux the receiver also needs the udev rule in
+`packaging/linux/60-sdroxide-perseus.rules` (the `.deb` installs it). It carries
+both of the receiver's USB ids: a unit with a blank EEPROM shows up as one, and
+the library programs it into the other.
+
+In Settings → Radio choose **Microtelecom Perseus (USB)**, then:
+
+- **Receiver** — which unit, by the order the library enumerates them
+  (`Perseus SDR #1`, …). A Perseus reports no serial number until it is opened,
+  and opening one downloads its firmware, so the list is by ordinal; the serial
+  shows in the stream label once it runs. **Rescan** asks again. While a
+  receiver is streaming the list is answered from the last count, because
+  re-enumerating the bus under a running stream crashes the library.
+- **Sample rate** — from the firmware images the installed library carries. It
+  is settled when the receiver is opened (the library reprograms the FPGA for
+  it), so changing it reopens the radio. Changing the receiver does too.
+- **Attenuator** — the four-position switch: 0, 10, 20 or 30 dB.
+- **Preselector** — the receiver's band filter. It is usable only above
+  **1.5 MHz**; below that sdroxide switches it out by itself, because in circuit
+  down there it removes the signal rather than the broadcast band, and puts it
+  back when the dial returns above 1.5 MHz.
+- **Dither** — hardware dithering in the ADC. Off by default.
+- **Preamp** — the ADC's preamplifier, about 10 dB. Off by default.
+
+The attenuator, preselector, dither and preamp all apply immediately while the
+receiver plays; only the receiver and the sample rate reopen it.
 
 ### 6.3 UI: display preferences and voice announcements
 

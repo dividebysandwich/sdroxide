@@ -1783,8 +1783,14 @@ use sdroxide_types::{
 /// v225: the Hermes-Lite 2's PA switch per band. `RadioState` gains
 /// `pa_enable` on its tail, which changes every state frame, and `Command`
 /// gains a trailing `SetPa`.
-pub const PROTO_VERSION: u16 = 225;
-const VERSION_BYTE: u8 = 0x12;
+///
+/// v226: the Microtelecom Perseus backend. [`sdroxide_types::Backend`],
+/// [`sdroxide_types::DeviceProbe`] and [`sdroxide_types::ProbeAnswer`] each
+/// gain a trailing `Perseus` variant, and [`sdroxide_types::RadioConfig`] gains
+/// a `perseus` block (`PerseusConfig`) on its tail, which changes
+/// `ServerMsg::RadioConfig` and `Command::SetRadioConfig`.
+pub const PROTO_VERSION: u16 = 226;
+const VERSION_BYTE: u8 = 0x13;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProtoError {
@@ -3387,6 +3393,7 @@ mod tests {
                 password: "pässwörd".into(),
                 ..IcomNetConfig::default()
             }))),
+            DeviceProbe::Perseus,
         ];
         for a in asks {
             let m = ClientMsg::Probe(a);
@@ -3403,6 +3410,7 @@ mod tests {
             ProbeAnswer::Test(TestKind::Pluto, Ok("AD9364, 70 MHz – 6 GHz".into())),
             ProbeAnswer::Test(TestKind::Tci, Err("connection refused".into())),
             ProbeAnswer::Unsupported,
+            ProbeAnswer::Perseus(vec![sdroxide_types::PerseusDevice { index: 0 }]),
         ];
         for a in answers {
             let m = ServerMsg::ProbeAnswer(Box::new(a));
