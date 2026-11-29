@@ -4343,7 +4343,6 @@ adsb-lic-nasa = NASA, frei
 adsb-chip-clouds = WOLKEN
 adsb-chip-clouds-tip = Bewölkung aus Satelliten, stündlich, weltweit
   NOAA/NESDIS über nowCOAST, gemeinfrei · Rechtsklick: Quelle
-  NOAA/NESDIS über nowCOAST, gemeinfrei · Rechtsklick: Quelle
 adsbmap-clouds-credit = Wolken: NOAA/NESDIS Satellitenmosaik, { $time }
 adsbmap-clouds-loading = Wolken: NOAA/NESDIS, wird geladen …
 adsb-chip-wx = WETTER
@@ -4502,12 +4501,12 @@ adsb-chip-airports-tip = Flughäfen mit Code, mehr beim Hineinzoomen
   OurAirports, gemeinfrei · Rechtsklick: Quelle
 adsb-chip-range = REICHWEITE
 adsb-chip-range-tip = Empfang je 5° und 10 km, nur durchgehende Spuren (Lücke ≤ 20 s).
+  Punkte des Spurenbuchs, letzte 10 min
+    Helligkeit = Signal, Linie = äußerster sicherer Empfang
 adsb-chip-alt = HÖHE
 adsb-chip-alt-tip = Spur nach Flughöhe gefärbt, Legende unten
 adsb-chip-sig = SIG
 adsb-chip-sig-tip = Spur nach Signalpegel (dBFS) je Punkt, Flugzeug nach aktuellem Pegel; Legende unten
-  Punkte des Spurenbuchs, letzte 10 min
-    Helligkeit = Signal, Linie = äußerster sicherer Empfang
 adsb-chip-range-no-home = Braucht Standort: Locator in der Digimode-Einrichtung
 adsb-chip-pointer = CURSOR
 adsb-chip-pointer-tip = Mauszeiger-Details: Kurs, Entfernung, Reichweitenzelle

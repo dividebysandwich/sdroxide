@@ -4469,7 +4469,6 @@ adsb-lic-nasa = NASA, free
 adsb-chip-clouds = CLOUDS
 adsb-chip-clouds-tip = Cloud cover from satellites, hourly, worldwide
   NOAA/NESDIS via nowCOAST, public domain · right-click: source
-  NOAA/NESDIS via nowCOAST, public domain · right-click: source
 adsbmap-clouds-credit = Clouds: NOAA/NESDIS satellite mosaic, { $time }
 adsbmap-clouds-loading = Clouds: NOAA/NESDIS, loading …
 adsb-chip-wx = WEATHER
@@ -4628,12 +4627,12 @@ adsb-chip-airports-tip = Airports with code, more as you zoom in
   OurAirports, public domain · right-click: source
 adsb-chip-range = RANGE
 adsb-chip-range-tip = Reception per 5° and 10 km, continuous tracks only (gap ≤ 20 s).
+  points of the flight tracks, last 10 min
+    Brightness = signal, line = outermost steady reception
 adsb-chip-alt = ALT
 adsb-chip-alt-tip = Trail coloured by altitude, legend at the bottom
 adsb-chip-sig = SIG
 adsb-chip-sig-tip = Trail coloured by signal level (dBFS) at each point, aircraft by level now; legend below
-  points of the flight tracks, last 10 min
-    Brightness = signal, line = outermost steady reception
 adsb-chip-range-no-home = Needs a position: locator in the digimode setup
 adsb-chip-pointer = CURSOR
 adsb-chip-pointer-tip = Pointer details: bearing, distance, coverage cell
