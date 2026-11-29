@@ -3750,6 +3750,10 @@ struct Engine {
     /// Whether the Hermes-Lite 2's PA was last on or off on each band — see
     /// [`sdroxide_config::Session::band_pa`] and [`Engine::follow_band_pa`].
     band_pa: sdroxide_config::BandPa,
+    /// The configured Hermes-Lite 2 PA setting (`HpsdrConfig::pa_enable`), for
+    /// a band with no choice of its own. Held here because
+    /// [`Engine::follow_band_pa`] runs every tick.
+    hl2_pa_default: bool,
     /// The [`gain_slot`] the dial was in at the last check.
     gain_slot_seen: String,
     /// Whether gains follow the band —
@@ -4779,6 +4783,7 @@ fn engine_thread(
         hw_ptt: false,
         rig_tx: false,
         allow_external_ptt: radio_cfg.cat.external_ptt == sdroxide_types::ExternalPtt::Allow,
+        hl2_pa_default: radio_cfg.hpsdr.pa_enable,
         elad_mute_rig_tx: radio_cfg.cat.elad_mute_on_radio_ptt,
         elad_hear_own_tx: radio_cfg.elad.hear_own_tx,
         xvtr_port_applied: false,
@@ -11521,6 +11526,7 @@ impl Engine {
                 self.elad_hear_own_tx = cfg.elad.hear_own_tx;
                 self.allow_external_ptt =
                     cfg.cat.external_ptt == sdroxide_types::ExternalPtt::Allow;
+                self.hl2_pa_default = cfg.hpsdr.pa_enable;
                 if !self.allow_external_ptt {
                     self.adopt_rig_tx(false, "external PTT being disabled");
                 }
@@ -17144,9 +17150,7 @@ impl Engine {
     fn follow_band_pa(&mut self, band: Band) {
         let want = match self.band_pa.get(&band).copied() {
             Some(on) => Some(on),
-            None if self.source.pa_enable().is_some() => {
-                Some(self.store.load_radio_config().hpsdr.pa_enable)
-            }
+            None if self.source.pa_enable().is_some() => Some(self.hl2_pa_default),
             None => None,
         };
         if let Some(on) = want
@@ -18165,8 +18169,9 @@ impl Engine {
     fn reopen_source(&mut self) {
         // The settings tab only saves the file; this is how the engine learns
         // of a change to whether the radio's own PTT is followed.
-        self.allow_external_ptt =
-            self.store.load_radio_config().cat.external_ptt == sdroxide_types::ExternalPtt::Allow;
+        let radio_cfg = self.store.load_radio_config();
+        self.allow_external_ptt = radio_cfg.cat.external_ptt == sdroxide_types::ExternalPtt::Allow;
+        self.hl2_pa_default = radio_cfg.hpsdr.pa_enable;
         let center = self.state.active_freq_hz();
         let Some(factory) = self.reopen.clone() else {
             warn!("runtime interface switching unavailable in this build");
