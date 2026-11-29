@@ -9483,6 +9483,8 @@ dependencies = [
  "realfft",
  "safetensors 0.4.5",
  "serde_json",
+ "sha2 0.11.0",
+ "ureq 3.4.0",
 ]
 
 [[package]]

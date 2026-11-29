@@ -29,6 +29,7 @@ use std::collections::HashMap;
 pub mod echtzeit;
 pub mod scan_kernel;
 pub mod stft;
+pub mod strom;
 
 /// The GPU device the stream runs on: Metal on macOS, wgpu's own choice
 /// (Vulkan, DirectX 12) elsewhere.

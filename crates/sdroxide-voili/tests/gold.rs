@@ -62,3 +62,73 @@ fn the_stream_from_the_checkpoint_matches_pytorch() {
     println!("6 kHz: max |Δ| {d:e}");
     assert!(d < 1e-4, "6 kHz differs by {d}");
 }
+
+/// The stream filter puts every isolated sample exactly [`LATENCY`] behind its
+/// input: with no original mixed in, its output is PyTorch's 6 kHz stream
+/// shifted by that delay. Waits for the model instead of passing the original,
+/// so the GPU's pace does not matter. Needs a GPU.
+#[test]
+#[ignore]
+fn the_stream_filter_is_pytorch_delayed_by_its_latency() {
+    use sdroxide_voili::strom::{LATENCY, MODEL_FILE, Strom, Zustand};
+    let (hf, dir) = paths();
+    let gold = Roh::lade(&format!("{dir}/gold-echtzeit.safetensors"));
+    let tmp = std::env::temp_dir().join(format!("voili-test-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let _ = std::fs::remove_file(tmp.join(MODEL_FILE));
+    std::os::unix::fs::symlink(&hf, tmp.join(MODEL_FILE)).unwrap();
+    let mut s = Strom::new(tmp.clone());
+    s.warten = true;
+    s.set_original(0.0);
+    let t0 = std::time::Instant::now();
+    while s.zustand() != Zustand::Bereit {
+        assert!(!matches!(s.zustand(), Zustand::Fehler(_)), "{:?}", s.zustand());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    println!("ready after {:.1} s", t0.elapsed().as_secs_f64());
+    let x = gold.werte("x").1.to_vec();
+    let mut y = x.clone();
+    for chunk in y.chunks_mut(480) {
+        s.process(chunk);
+    }
+    assert!(y[..LATENCY].iter().all(|v| *v == 0.0), "the delay line starts silent");
+    let want = gold.werte("voll_6").1;
+    let n = (y.len() - LATENCY).min(want.len());
+    let d = max_abs(&y[LATENCY..LATENCY + n], &want[..n]);
+    println!("{n} samples compared, max |Δ| {d:e}, underruns {}", s.unterlaeufe());
+    assert!(d < 1e-4, "stream filter differs by {d}");
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// At the pace of real audio (480 samples every 10 ms) and without waiting,
+/// how many steps the GPU misses. Prints, asserts only that most arrive.
+#[test]
+#[ignore]
+fn at_real_pace_the_gpu_keeps_up() {
+    use sdroxide_voili::strom::{MODEL_FILE, Strom, Zustand};
+    let (hf, dir) = paths();
+    let gold = Roh::lade(&format!("{dir}/gold-echtzeit.safetensors"));
+    let tmp = std::env::temp_dir().join(format!("voili-pace-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let _ = std::fs::remove_file(tmp.join(MODEL_FILE));
+    std::os::unix::fs::symlink(&hf, tmp.join(MODEL_FILE)).unwrap();
+    let mut s = Strom::new(tmp.clone());
+    while s.zustand() != Zustand::Bereit {
+        assert!(!matches!(s.zustand(), Zustand::Fehler(_)), "{:?}", s.zustand());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let x = gold.werte("x").1.to_vec();
+    let start = std::time::Instant::now();
+    let mut y = x.clone();
+    for (i, chunk) in y.chunks_mut(480).enumerate() {
+        let due = start + std::time::Duration::from_millis(10 * i as u64);
+        if let Some(w) = due.checked_duration_since(std::time::Instant::now()) {
+            std::thread::sleep(w);
+        }
+        s.process(chunk);
+    }
+    let steps = x.len() / 4800;
+    println!("{steps} steps at real pace, {} missed", s.unterlaeufe());
+    assert!(s.unterlaeufe() * 10 < steps as u64, "the GPU missed more than a tenth");
+    let _ = std::fs::remove_dir_all(&tmp);
+}
