@@ -2187,10 +2187,6 @@ topbar-radio-s-own-power-switch =
     Pour que MARCHE atteigne quoi que ce soit, l'extrémité de commande de la radio doit rester éveillée pendant qu'elle est éteinte : le contrôle réseau sur le réseau local, ou un port CI-V encore alimenté par le secteur sur un appareil éteint par la face avant.
 topbar-switch-radio = Allumer la radio
 topbar-switch-radio-off-audio-meters = Éteindre la radio. L'audio et les indicateurs s'arrêtent avec elle.
-topbar-what-second-aerial-click-swap =
-    À quoi sert la seconde antenne — cliquez pour permuter.
-
-    ANNULER la soustrait de la première, avec le gain, la phase et le retard qui alignent une source de bruit locale sur les deux : la forme DSP d'un déphaseur anti-bruit. COMBINER additionne les deux dans la phase qui renforce, pondérées par la qualité d'écoute de chacune — réception en diversité, qui comble les évanouissements.
 topbar-hold = MAINTENIR
 topbar-stop-filter-moving-reach-moment = Arrêter le mouvement du filtre. Utilisez-le dès qu'un zéro apparaît : un filtre laissé en adaptation se réorientera vers ce qui devient le plus fort, et sur une bande calme, c'est la station que vous écoutez.
 topbar-restart = REDÉMARRER

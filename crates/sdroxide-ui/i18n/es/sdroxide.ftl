@@ -2182,10 +2182,6 @@ topbar-radio-s-own-power-switch =
     Para que ENCENDER llegue a algo, el extremo de control de la radio tiene que seguir despierto mientras está apagada: Network Control por la LAN, o un puerto CI-V todavía alimentado desde la red eléctrica en un equipo apagado desde el frontal.
 topbar-switch-radio = Encender la radio
 topbar-switch-radio-off-audio-meters = Apagar la radio. El audio y los medidores se detienen con ella.
-topbar-what-second-aerial-click-swap =
-    Para qué sirve la segunda antena — haz clic para cambiar.
-
-    CANCELAR la resta de la primera, con la ganancia, fase y retardo que hacen que una fuente de ruido local coincida en ambas: la forma DSP de un fasador de cancelación de ruido. COMBINAR suma las dos en la fase que refuerza, ponderadas por lo bien que oye cada una — recepción en diversidad, que rellena los desvanecimientos.
 topbar-hold = MANTENER
 topbar-stop-filter-moving-reach-moment = Detiene el movimiento del filtro. Recurre a esto en cuanto aparezca un nulo: un filtro que se deja adaptando se volverá a apuntar a lo que se vuelva más fuerte, que en una banda tranquila es la estación que estás escuchando.
 topbar-restart = REINICIAR

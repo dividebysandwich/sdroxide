@@ -2183,10 +2183,6 @@ topbar-radio-s-own-power-switch =
     Om AAN iets te laten bereiken, moet het besturingseinde van de radio wakker blijven terwijl hij uit staat: Network Control over het LAN, of een CI-V-poort die nog op het lichtnet zit bij een toestel dat aan de voorkant uitgezet is.
 topbar-switch-radio = De radio inschakelen
 topbar-switch-radio-off-audio-meters = De radio uitschakelen. De audio en de meters stoppen ermee.
-topbar-what-second-aerial-click-swap =
-    Waar de tweede antenne voor is — klik om te wisselen.
-
-    ANNULEREN trekt die van de eerste af, met de gain, fase en vertraging die een lokale ruisbron op beide gelijk laten lopen: de DSP-vorm van een ruisonderdrukkende phaser. COMBINEREN telt de twee op in de fase die versterkt, gewogen naar hoe goed elk hoort — diversiteitsontvangst, die vervagingen opvult.
 topbar-hold = VASTHOUDEN
 topbar-stop-filter-moving-reach-moment = Laat het filter stoppen met bewegen. Grijp hiernaar het moment dat een nul verschijnt: een filter dat blijft aanpassen, richt zich opnieuw op wat het luidst wordt, en op een rustige band is dat het station waarnaar je luistert.
 topbar-restart = OPNIEUW

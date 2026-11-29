@@ -11644,7 +11644,8 @@ device, because the API fixes the mode when the RSPduo is selected.
 
 **The three you use while listening are on the main window.** With a filter
 running, the strip grows a **DIV** box (a **DIV** menu on a narrow window):
-the mode — **CANCEL** or **COMBINE**, click to swap — **HOLD**, **RESTART**,
+the mode — **CANCEL** or **COMBINE**, click to swap, lit in both because
+either is the filter at work — **HOLD**, **RESTART**,
 and the adaptation rail. That is the whole workflow with the waterfall in front
 of you: adaptation to the right, watch the noise drop away, **HOLD**. What stays
 in the settings dialog is what you set once — the filter length, and the second

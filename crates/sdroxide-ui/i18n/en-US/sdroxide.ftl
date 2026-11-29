@@ -2331,10 +2331,8 @@ topbar-radio-s-own-power-switch =
     For ON to reach anything the radio's control end has to stay awake while it is off: Network Control over the LAN, or a CI-V port still fed from the mains on a set switched off at the front.
 topbar-switch-radio = Switch the radio on
 topbar-switch-radio-off-audio-meters = Switch the radio off. The audio and the meters stop with it.
-topbar-what-second-aerial-click-swap =
-    What the second aerial is for — click to swap.
-
-    CANCEL subtracts it from the first, in the gain, phase and delay that make a local noise source line up on both: the DSP form of a noise-cancelling phaser. COMBINE adds the two in the phase that reinforces, weighted by how well each hears — diversity reception, which fills in fades.
+topbar-div-cancel-hint = CANCEL: the second aerial is subtracted from the first, in the gain, phase and delay that line a local noise source up on both — a noise-cancelling phaser in DSP. Click: COMBINE.
+topbar-div-combine-hint = COMBINE: the two aerials are added in the phase that reinforces, weighted by how well each hears — diversity reception, which fills in fades. Click: CANCEL.
 topbar-hold = HOLD
 topbar-stop-filter-moving-reach-moment = Stop the filter moving. Reach for this the moment a null appears: a filter left adapting will re-aim itself at whatever becomes loudest, which on a quiet band is the station you are listening to.
 topbar-restart = RESTART

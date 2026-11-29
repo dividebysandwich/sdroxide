@@ -2275,10 +2275,8 @@ topbar-radio-s-own-power-switch =
     Damit EIN irgendetwas erreicht, muss das Steuerende des Funkgeräts im ausgeschalteten Zustand wach bleiben: Network Control über das LAN oder ein CI-V-Port, der bei einem vorn ausgeschalteten Gerät weiter aus dem Netz gespeist wird.
 topbar-switch-radio = Das Funkgerät einschalten
 topbar-switch-radio-off-audio-meters = Das Funkgerät ausschalten. Audio und Messgeräte stoppen damit.
-topbar-what-second-aerial-click-swap =
-    Wofür die zweite Antenne da ist — klicken, um zu tauschen.
-
-    AUSLÖSCHEN zieht sie von der ersten ab, mit der Verstärkung, Phase und Verzögerung, die eine lokale Störquelle auf beiden Antennen gleich ausrichten: die DSP-Form eines störauslöschenden Phasenschiebers. KOMBINIEREN addiert die beiden in der Phase, die verstärkt, gewichtet danach, wie gut jede hört — Diversitätsempfang, der Schwunglöcher füllt.
+topbar-div-cancel-hint = CANCEL: zweite Antenne wird von der ersten abgezogen, mit Verstärkung, Phase und Verzögerung, die eine lokale Störquelle auf beiden gleich ausrichten — Störphasenschieber in DSP. Klick: COMBINE.
+topbar-div-combine-hint = COMBINE: beide Antennen werden in der verstärkenden Phase addiert, gewichtet nach Empfangsgüte — Diversitätsempfang, füllt Schwunglöcher. Klick: CANCEL.
 topbar-hold = HALTEN
 topbar-stop-filter-moving-reach-moment = Das Filter am Bewegen hindern. Danach greifen, sobald eine Auslöschung erscheint: Ein Filter, das weiter anpasst, richtet sich auf das aus, was am lautesten wird, und auf einem ruhigen Band ist das der Sender, den Sie hören.
 topbar-restart = NEUSTART

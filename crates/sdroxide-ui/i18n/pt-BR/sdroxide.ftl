@@ -2191,10 +2191,6 @@ topbar-radio-s-own-power-switch =
     Para que LIGAR alcance alguma coisa, a ponta de controle do rádio precisa ficar acordada enquanto ele está desligado: Network Control pela LAN, ou uma porta CI-V ainda alimentada pela rede em um equipamento desligado pelo painel frontal.
 topbar-switch-radio = Ligar o rádio
 topbar-switch-radio-off-audio-meters = Desligar o rádio. O áudio e os medidores param com ele.
-topbar-what-second-aerial-click-swap =
-    Para que serve a segunda antena — clique para trocar.
-
-    CANCELAR a subtrai da primeira, no ganho, fase e atraso que fazem uma fonte de ruído local se alinhar nas duas: a forma em DSP de um defasador cancelador de ruído. COMBINAR soma as duas na fase que reforça, ponderadas pelo quão bem cada uma ouve — recepção por diversidade, que preenche os desvanecimentos.
 topbar-hold = MANTER
 topbar-stop-filter-moving-reach-moment = Pare o filtro de se mover. Use isto no momento em que um nulo aparecer: um filtro deixado adaptando se reapontará para o que ficar mais forte, o que, em uma faixa silenciosa, é a estação que você está ouvindo.
 topbar-restart = REINICIAR

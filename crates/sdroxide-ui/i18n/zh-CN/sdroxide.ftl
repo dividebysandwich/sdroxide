@@ -2160,10 +2160,6 @@ topbar-radio-s-own-power-switch =
     要让“开”的指令能够生效，电台的控制端在关闭期间必须保持唤醒：即局域网上的“网络控制”，或在前面板关机、但仍由市电供电的机器上的 CI-V 端口。
 topbar-switch-radio = 开启电台
 topbar-switch-radio-off-audio-meters = 关闭电台。音频和表头随之停止。
-topbar-what-second-aerial-click-swap =
-    第二根天线的用途——点击即可切换。
-
-    “消除”会在增益、相位和延迟上将其从第一根天线中减去，使本地噪声源在两者上都对齐：这是降噪移相器的 DSP 形式。“合并”则以相互增强的相位把两者相加，并按各自的接收质量加权——即分集接收，用于填补衰落。
 topbar-hold = 保持
 topbar-stop-filter-moving-reach-moment = 让滤波器停止移动。一旦出现零点就应使用它：若滤波器持续自适应，它会重新对准变得最响的任何东西，而在安静的频段上，那往往就是你正在收听的电台。
 topbar-restart = 重新开始

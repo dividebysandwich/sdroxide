@@ -5427,9 +5427,22 @@ impl SdroxideApp {
             // AGC chip: a combo inside a menu opens a second popup layer, and
             // clicking it counts as "outside" and closes the menu it was
             // opened from. Two settings is hardly a walk.
+            //
+            // Lit in both modes, by the AGC chip's rule: lit is a filter at
+            // work, and the box exists only while one runs. Neither mode is an
+            // "off", so neither may look like one; the hint names the mode
+            // the chip shows and what a click turns it into.
+            // Why: HDZ 2026-11-29, on the IF chip that read ZERO IF dark and
+            //      then on this one, COMBINE lit and CANCEL dark: "das finde
+            //      ich nicht gui konsistent"; "dann mach den anderen chip auch
+            //      heile".
             let combine = mode == DiversityMode::Combine;
-            if crate::chrome::chip(ui, combine, DIV_MODE_LABELS[usize::from(combine)])
-                .on_hover_text(tr!("topbar-what-second-aerial-click-swap"))
+            if crate::chrome::chip(ui, true, DIV_MODE_LABELS[usize::from(combine)])
+                .on_hover_text(if combine {
+                    tr!("topbar-div-combine-hint")
+                } else {
+                    tr!("topbar-div-cancel-hint")
+                })
                 .clicked()
             {
                 self.div_edit(cmds, DIV_MODE_ELEMENT, f64::from(u8::from(!combine)));
