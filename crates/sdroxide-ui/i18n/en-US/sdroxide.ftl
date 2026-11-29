@@ -2161,9 +2161,10 @@ topbar-return-selector-top-bar-popup = Return the selector to the top-bar popup
 topbar-dec-off = DEC off
 topbar-elad-bw-hint = ELAD span (not the BW receive filter): the radio streams { $khz } kHz, the width of the whole panadapter. Click for the next wider rate, right-click for the next narrower; either saves it and reopens the radio, like Sample rate in Settings → Radio. On an FDM-DUO every rate above 192 kHz loads ELAD's wide image (about 7 s, from the driver FDM-SW2 or SDR Console installs), and 192 kHz puts the radio back in stand-alone.
 topbar-sdrplay-if-hint = Single tuner at a low IF (1.620 MHz) instead of zero IF: no DC spike, LO leakage or image at the centre. On by default up to 2 Msps; a wider rate runs at zero IF, and a click there goes to 2 Msps at the low IF. Switching reopens the radio.
-topbar-sdrplay-if-low-hint = Low IF (1.620 MHz): no DC spike, LO leakage or image mid-span. Click: zero IF, for rates above 2 Msps.
-topbar-sdrplay-if-zero-hint = Zero IF: DC spike, LO leakage and image mid-span look like signals. Reduce bandwidth to 2 Msps to use low IF, avoiding these artifacts: click.
-topbar-sdrplay-if-dual = An RSPduo running both tuners is at a low IF anyway
+topbar-sdrplay-if-on-hint = IF 1.620 MHz: LO beside the band, no DC spike, LO leakage or image mid-span. Click: IF 0, the wider rate left earlier comes back. Reopens the radio.
+topbar-sdrplay-if-off-hint = IF 0, direct conversion: LO on the band, so DC spike, LO leakage and image mid-span look like signals. Click: IF 1.620 MHz at 2 Msps. Reopens the radio.
+topbar-sdrplay-rate-hint = Sample rate: span of the whole panadapter. Click wider, right-click narrower. Above 2 Msps IF 0 only, above 6 Msps fewer ADC bits. Reopens the radio.
+topbar-sdrplay-if-dual = An RSPduo running both tuners is at IF 1.620 MHz anyway
 topbar-vol = Vol
 topbar-counted-steps-not-decibels-what =
     {""}

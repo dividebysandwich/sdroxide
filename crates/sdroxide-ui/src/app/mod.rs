@@ -371,6 +371,10 @@ pub struct SdroxideApp {
     /// the whole station: every radio tab holds the same one.
     alerts: alerts::AlertRuntime,
     radio_cfg: Option<sdroxide_types::RadioConfig>,
+    /// The SDRplay rate the IF chip left when it went to the low IF from a
+    /// span wider than the low IF reaches, so the click back to IF 0 can
+    /// return to it. Held for the session only; the SR chip clears it.
+    sdrplay_wide_rate_hz: Option<f64>,
     /// The config of the radio lent to this one as its panadapter receiver,
     /// by id: its diversity filter is the one this radio's DIV box drives
     /// (#637). Loaded once per lender rather than every frame.
@@ -1751,6 +1755,7 @@ impl SdroxideApp {
             speech_voices: Vec::new(),
             alerts: alerts::AlertRuntime::station(load_alerts_settings(storage)),
             radio_cfg: None,
+            sdrplay_wide_rate_hz: None,
             div_lender: None,
             converter_edit_hz: None,
             range_edit: None,
