@@ -84,9 +84,14 @@ jobs:
           # once already, and a different image is a different build.
           # reproducible.yml reads the arm64 label from here too, and the
           # Windows one, pinned likewise (the MSVC that compiles build scripts
-          # and proc macros comes with the image).
+          # and proc macros comes with the image). linux-x86_64 is pinned to
+          # 24.04 too: `ubuntu-latest` became 26.04, whose runner installs the
+          # amd64v3 package variant, and its gcc compiled every C dependency
+          # (ring's X25519 first, on the first HTTPS fetch) for AVX2, so
+          # 1.7.1-1.7.4 died with SIGILL on pre-Haswell CPUs (#957). The
+          # "x86-64 baseline" step in `build` fails the job if it recurs.
           platforms='[
-            {"label": "linux-x86_64",         "os": "ubuntu-latest"},
+            {"label": "linux-x86_64",         "os": "ubuntu-24.04"},
             {"label": "linux-aarch64",        "os": "ubuntu-24.04-arm"},
             {"label": "linux-x86_64-compat",  "os": "ubuntu-latest",    "container": "ubuntu:22.04@sha256:b8b6ee6aa931ecd9d0d952abc34dc0e5f7c6a30c6bb71b079fe399fde0329c02"},
             {"label": "linux-aarch64-compat", "os": "ubuntu-24.04-arm", "container": "ubuntu:22.04@sha256:b8b6ee6aa931ecd9d0d952abc34dc0e5f7c6a30c6bb71b079fe399fde0329c02"},
@@ -264,6 +269,22 @@ jobs:
             sudo apt-get install -y --no-install-recommends libsoapysdr-dev
           fi
 
+      # The C compilers' own default -march decides what every cc/CMake/
+      # autotools dependency may use, and no flag here overrides it. An image
+      # whose gcc defaults to x86-64-v3 ships AVX2 in ring, rtl_433, Opus and
+      # the rest, and the binary dies with SIGILL on an Ivy Bridge (#957).
+      - name: Check the x86-64 baseline (Linux)
+        if: runner.os == 'Linux' && runner.arch == 'X64'
+        run: |
+          for c in cc c++; do
+            echo "$c: $($c -Q --help=target | awk '$1 == "-march=" { print $2; exit }')"
+            beyond=$($c -x c -dM -E /dev/null | { grep -oE '__(AVX|AVX2|BMI2|FMA|SSE4_2)__' || true; } | sort -u | tr '\n' ' ')
+            if [[ -n "$beyond" ]]; then
+              echo "::error::$c enables $beyond by default: the binary would need a newer CPU than baseline x86-64 (#957)"
+              exit 1
+            fi
+          done
+
       # The pinned MSYS2/MinGW toolchain, and cargo pointed at the
       # x86_64-pc-windows-gnu target. Why MinGW and how it is pinned are in the
       # action; reproducible.yml uses the same one.
@@ -302,8 +323,8 @@ jobs:
       # Every build, not only -compat: it costs nothing, and it keeps the
       # checkout's path out of the regular binaries too. The -compat, macOS and
       # Windows builds are the ones expected to rebuild bit for bit, since only
-      # they have a pinned environment; the regular Linux builds run on
-      # whatever `ubuntu-latest` is that week. On Windows this has to come after
+      # they have a pinned environment; the regular Linux builds take whatever
+      # packages the pinned runner image has that week. On Windows this has to come after
       # the setup action, which sets the CARGO_BUILD_TARGET it reads.
       - name: Reproducible build settings
         run: packaging/reproducible-env.sh >> "$GITHUB_ENV"
