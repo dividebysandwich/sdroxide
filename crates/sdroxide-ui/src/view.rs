@@ -499,7 +499,7 @@ pub struct ViewState {
     #[serde(default)]
     pub adsb_log_graphs: bool,
     /// The graphs' window, an index into [`crate::adsb_graphs::SPANS`].
-    #[serde(default)]
+    #[serde(default = "adsb_graphs_span_default")]
     pub adsb_graphs_span: u8,
     /// The ADS-B map in a window of its own; the list then has the panel.
     #[serde(default)]
@@ -968,7 +968,7 @@ impl Default for ViewState {
             adsb_log_plots: false,
             adsb_plot_axis: 0,
             adsb_log_graphs: false,
-            adsb_graphs_span: 1,
+            adsb_graphs_span: adsb_graphs_span_default(),
             adsb_gain_presets: Default::default(),
             adsb_map_pointer: adsb_map_cities_default(),
             adsb_range_window: adsb_range_window_default(),
@@ -1171,6 +1171,10 @@ fn adsb_map_stamp_default() -> bool {
 /// Default for [`ViewState::adsb_alt_planes`]: altitude colour, as asked first.
 fn adsb_alt_planes_default() -> bool {
     true
+}
+
+fn adsb_graphs_span_default() -> u8 {
+    1
 }
 
 /// Default for [`ViewState::wide_waterfall`] — on, so a receiver that has a
