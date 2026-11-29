@@ -23,12 +23,21 @@ const LIMIT_S: f64 = 0.10;
 /// What is left of the lowest level after a cut.
 const RESERVE_S: f64 = 0.05;
 
+/// The most the reserve grows to for a source whose delivery jitters more than
+/// [`RESERVE_S`] covers: each time the ring runs dry after a cut, the reserve
+/// doubles, up to this.
+const RESERVE_MAX_S: f64 = 0.3;
+
 /// Watches the speaker ring and says what to leave out of it. All counts are in
 /// frames.
 pub(crate) struct BacklogGuard {
     watch: usize,
     limit: usize,
     reserve: usize,
+    reserve_max: usize,
+    /// A cut was made and the ring has not yet shown it can do without what
+    /// was cut: running dry before the next verdict grows the reserve.
+    after_cut: bool,
     /// Written since the current watch began.
     seen: usize,
     /// The lowest level found in it.
@@ -45,6 +54,8 @@ impl BacklogGuard {
             watch: frames(WATCH_S),
             limit: frames(LIMIT_S),
             reserve: frames(RESERVE_S),
+            reserve_max: frames(RESERVE_MAX_S),
+            after_cut: false,
             seen: 0,
             lowest: usize::MAX,
             excess: 0,
@@ -58,11 +69,20 @@ impl BacklogGuard {
         // No watching while a cut is under way: the level is falling then
         // because of it.
         if self.excess == 0 {
+            if self.after_cut && queued == 0 && self.reserve < self.reserve_max {
+                // The cut took what this source needed to ride out its gaps.
+                self.reserve = (self.reserve * 2).min(self.reserve_max);
+                self.limit = self.limit.max(self.reserve * 2);
+                self.after_cut = false;
+                tracing::info!(frames = self.reserve, "speaker ring ran dry after a cut, keeping more");
+            }
             self.lowest = self.lowest.min(queued);
             self.seen += n;
             if self.seen >= self.watch {
+                self.after_cut = false;
                 if self.lowest > self.limit {
                     self.excess = self.lowest - self.reserve;
+                    self.after_cut = true;
                     tracing::info!(frames = self.excess, "speaker audio running late, catching up");
                 }
                 self.seen = 0;
@@ -139,5 +159,25 @@ mod tests {
         assert!(skipped > 0);
         let after = &levels[levels.len() - 100..];
         assert_eq!(*after.iter().min().unwrap(), RATE / 20);
+    }
+
+    /// A source whose gaps are longer than the reserve runs dry after a cut;
+    /// the reserve then grows instead of the ring being cut into dropouts
+    /// again and again.
+    #[test]
+    fn a_ring_that_runs_dry_after_a_cut_keeps_more() {
+        let mut guard = BacklogGuard::new(RATE as f64);
+        let reserve = guard.reserve;
+        // Cut a standing backlog.
+        let mut level = RATE / 2;
+        for _ in 0..200 {
+            let skip = guard.frames_to_skip(level, 1024);
+            level = level + 1024 - skip - 1024;
+        }
+        assert!(level <= reserve);
+        // A gap longer than the reserve: the ring runs dry.
+        guard.frames_to_skip(0, 1024);
+        assert_eq!(guard.reserve, 2 * reserve);
+        assert!(guard.limit >= guard.reserve * 2);
     }
 }
