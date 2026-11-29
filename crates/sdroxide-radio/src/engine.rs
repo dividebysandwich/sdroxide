@@ -15944,7 +15944,7 @@ impl Engine {
             // round the stack came back to the entry as it was recalled (#954).
             if Band::containing(cur_entry.freq_hz) == band {
                 let stack = self.stacks.entry(band).or_default();
-                match stack.iter().position(|e| recallable(e)) {
+                match stack.iter().position(&recallable) {
                     Some(i) => stack[i] = cur_entry,
                     None => {
                         stack.insert(0, cur_entry);
