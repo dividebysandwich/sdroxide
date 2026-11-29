@@ -297,7 +297,8 @@ pub use satlock::{
 };
 pub use scanner::{SCAN_STEPS_HZ, ScanKind, ScanResume, ScanState, ScannerConfig};
 pub use skimmer::{
-    CW_SLOT_CHOICES, CW_SLOTS_DEFAULT, CwEngine, SkimmerKind, SkimmerSettings, SkimmerSpot,
+    CW_SLOT_CHOICES, CW_SLOTS_DEFAULT, CwEngine, SMALL_MACHINE_CORES, SkimmerKind, SkimmerSettings,
+    SkimmerSpot,
 };
 pub use sonde::{
     SONDE_BAND_HZ, SONDE_DEFAULT_HZ, SONDE_MAX_TRACKS, SONDE_TRACK_DEPTH, SondePoint,
