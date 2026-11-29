@@ -98,6 +98,21 @@ fn sdrplay_rate_label(hz: f64) -> String {
     format!("SR {s}{unit}")
 }
 
+/// Whether anything in the NR picker works on this receiver's audio: an
+/// engine, HUM or SK, DECRACKLE in NFM, MRC in SAM — each only where it acts.
+/// DE-EMPH is not counted: it is the receiver's match to the transmitter's
+/// pre-emphasis, on by default, not noise reduction.
+// Why: HDZ 2026-11-29: "der NR chip muss hell werden, wenn irgendwas in ihm an
+//      ist, auch ein Filter".
+fn nr_menu_works(rx: &sdroxide_types::RxState) -> bool {
+    use sdroxide_types::SamSideband as S;
+    rx.noise_reduction.is_on()
+        || rx.hum_filter
+        || rx.sk_filter
+        || (rx.mode == Mode::Nfm && rx.fm_decrackle)
+        || (rx.mode == Mode::Sam && matches!(rx.sam_sideband, S::Mrc | S::MrcNr | S::MrcMem))
+}
+
 /// Width of the sub-receiver box at its design size.
 const SUB_W: f32 = 404.0;
 /// How much a box that grows by lengthening its slider rails or widening its
@@ -3141,15 +3156,19 @@ impl SdroxideApp {
         // A rate off the ladder (set elsewhere) steps to the nearest rung in
         // the direction asked, not to the ladder's start.
         let next = if resp.clicked() {
-            Some(rates[at.map_or_else(
-                || rates.iter().position(|&r| r > now + 1.0).unwrap_or(0),
-                |i| (i + 1) % n,
-            )])
+            Some(
+                rates[at.map_or_else(
+                    || rates.iter().position(|&r| r > now + 1.0).unwrap_or(0),
+                    |i| (i + 1) % n,
+                )],
+            )
         } else if resp.secondary_clicked() {
-            Some(rates[at.map_or_else(
-                || rates.iter().rposition(|&r| r < now - 1.0).unwrap_or(n - 1),
-                |i| (i + n - 1) % n,
-            )])
+            Some(
+                rates[at.map_or_else(
+                    || rates.iter().rposition(|&r| r < now - 1.0).unwrap_or(n - 1),
+                    |i| (i + n - 1) % n,
+                )],
+            )
         } else {
             None
         };
@@ -3551,10 +3570,16 @@ impl SdroxideApp {
                         }
                         None => tr!("topbar-noise-reduction-off-click-switch").to_string(),
                     };
-                    let lit =
-                        nr.is_on() || self.state.rx[0].sk_filter || self.state.rx[0].hum_filter;
+                    let lit = nr_menu_works(&self.state.rx[0]);
                     if crate::chrome::chip(ui, lit, "NR").on_hover_text(hover).clicked() {
-                        let next = nr.next();
+                        let next = if nr.is_on() {
+                            nr.next()
+                        } else {
+                            self.view.nr_last.unwrap_or(NrLevel::RnnLow)
+                        };
+                        if next.is_on() {
+                            self.view.nr_last = Some(next);
+                        }
                         self.state.rx[0].noise_reduction = next; // optimistic echo
                         cmds.push(Command::SetNoiseReduction { rx: RxId::Main, level: next });
                     }
@@ -4017,13 +4042,12 @@ impl SdroxideApp {
             Some(e) => tr!("topbar-nr-hover", strength = nr.tr(), engine = e.name()),
             None => tr!("topbar-noise-reduction-voice-off-click").to_string(),
         };
-        // Lit while anything in its picker works on the audio — an engine, or
-        // SK or HUM on their own — so a filter left running is never hidden
-        // behind a dark chip.
+        // Lit while anything in its picker works on the audio (see
+        // [`nr_menu_works`]), so a filter left running is never hidden behind
+        // a dark chip.
         // Why: HDZ 2026-11-10: "NR muss leuchten, wenn SK an ist, nicht aus
         //      lassen".
-        let rx = self.state.rx[0];
-        let lit = nr.is_on() || rx.sk_filter || rx.hum_filter;
+        let lit = nr_menu_works(&self.state.rx[0]);
         let btn = crate::chrome::chip(ui, lit, "NR").on_hover_text(hover);
 
         let popup_id = egui::Popup::default_response_id(&btn);
@@ -4478,7 +4502,13 @@ impl SdroxideApp {
     /// to inline this rather than open it as a popup — see [`Self::rx_controls`].
     fn nr_controls(&mut self, ui: &mut egui::Ui, cmds: &mut Vec<Command>) {
         let nr = self.state.rx[0].noise_reduction;
+        // From Off, an engine or a strength picks up the level that ran last;
+        // with none, the least (Low, on RNNoise for a strength).
+        let base = if nr.is_on() { nr } else { self.view.nr_last.unwrap_or(NrLevel::Off) };
         let pick = |app: &mut Self, cmds: &mut Vec<Command>, level: NrLevel| {
+            if level.is_on() {
+                app.view.nr_last = Some(level);
+            }
             app.state.rx[0].noise_reduction = level; // optimistic echo
             cmds.push(Command::SetNoiseReduction { rx: RxId::Main, level });
         };
@@ -4496,7 +4526,7 @@ impl SdroxideApp {
                     .on_hover_text(e.name())
                     .clicked()
                 {
-                    pick(self, cmds, nr.with_engine(e));
+                    pick(self, cmds, base.with_engine(e));
                 }
             }
         });
@@ -4508,7 +4538,7 @@ impl SdroxideApp {
                 // on RNNoise, which is what reaching for "Med" on a dead chip
                 // means.
                 if crate::chrome::chip(ui, nr.strength() == Some(st), st.tr()).clicked() {
-                    pick(self, cmds, nr.with_strength(st));
+                    pick(self, cmds, base.with_strength(st));
                 }
             }
         });
@@ -4613,49 +4643,53 @@ impl SdroxideApp {
             });
         });
 
-        // SAM's sidebands: its own row, one of four, greyed out outside SAM.
+        // SAM: its own row, greyed out outside SAM. One switch and one rail.
+        // MRC on is MRC+NR, with the pattern memory added as far as Grad says;
+        // off is classic SAM (both sidebands, equal weight). Grad 0 runs
+        // MRC+NR itself, so the memory's 0.5 s look-ahead is not paid while
+        // nothing is filled: the rail crossing 0 swaps MRC+NR and MRC+MEM.
+        // DSB as a choice of its own, USB, LSB, plain MRC and the τ steps left
+        // the row; the engine keeps every mode, so a state saved on one of
+        // them still plays and shows MRC off until it is clicked.
         // Why: HDZ 2026-11-16: "die SAM-Implementation ist nicht gut, machst du
-        //      das als Toggle-Knopf"; "das MRC klang gut"; later the same day
-        //      "neben SAM MRC noch SAM USB und SAM LSB, damit wir da alle SAM-
-        //      Varianten haben", and τ fixed ("0.2 sek wäre universell").
+        //      das als Toggle-Knopf"; "0.2 sek wäre universell".
+        // Why: HDZ 2026-11-29: "ich benutze dsb, usb, lsb eigentlich nie,
+        //      mrc-NR und MRCMEM sind doch durch den amount regler ineinander
+        //      geführt"; "je einfacher desto besser, weil die leute klicken
+        //      meist nur einen filter ein und aus, und wenn er hilft ist es gut".
         crate::chrome::menu_caption(ui, &tr!("topbar-sam-sideband"));
         let sam = self.state.rx[0].mode == Mode::Sam;
         ui.add_enabled_ui(sam, |ui| {
             ui.horizontal_wrapped(|ui| {
                 use sdroxide_types::SamSideband as S;
-                let (now, tau) = (self.state.rx[0].sam_sideband, self.state.rx[0].sam_mrc_tau_s);
+                let now = self.state.rx[0].sam_sideband;
+                let boost = self.state.rx[0].sam_mem_boost;
+                let on = matches!(now, S::Mrc | S::MrcNr | S::MrcMem);
+                let with_memory = |b: f32| if b > 0.0 { S::MrcMem } else { S::MrcNr };
                 let mut want = None;
-                for sb in S::ALL {
-                    let (label, hint) = match sb {
-                        S::Both => (tr!("topbar-sam-dsb"), tr!("topbar-sam-dsb-hint")),
-                        S::Mrc => (tr!("topbar-sam-mrc-chip"), tr!("topbar-sam-mrc-hint")),
-                        S::Upper => (tr!("topbar-sam-usb"), tr!("topbar-sam-usb-hint")),
-                        S::Lower => (tr!("topbar-sam-lsb"), tr!("topbar-sam-lsb-hint")),
-                    };
-                    if crate::chrome::chip(ui, now == sb, label).on_hover_text(hint).clicked()
-                        && now != sb
-                    {
-                        want = Some((sb, tau));
-                    }
+                if crate::chrome::chip(ui, on, tr!("topbar-sam-mrc-chip"))
+                    .on_hover_text(tr!("topbar-sam-mrc-hint"))
+                    .clicked()
+                {
+                    want = Some(if on { S::Both } else { with_memory(boost) });
                 }
-                // MRC's averaging time, three steps, live only in MRC.
-                ui.separator();
-                ui.add_enabled_ui(now == S::Mrc, |ui| {
-                    for (t, label) in sdroxide_types::SAM_MRC_TAU_CHOICES_S.into_iter().zip([
-                        tr!("topbar-sam-tau-short"),
-                        tr!("topbar-sam-tau-mid"),
-                        tr!("topbar-sam-tau-long"),
-                    ]) {
-                        if crate::chrome::chip(ui, tau == t, label)
-                            .on_hover_text(tr!("topbar-sam-tau-hint"))
-                            .clicked()
-                            && tau != t
-                        {
-                            want = Some((now, t));
+                ui.add_enabled_ui(on, |ui| {
+                    let (lo, hi) = sdroxide_types::SAM_MEM_BOOST_RANGE;
+                    let mut b = boost;
+                    ui.label(tr!("topbar-sam-mem-boost"));
+                    if crate::chrome::slider(ui, Slider::new(&mut b, lo..=hi).fixed_decimals(1))
+                        .on_hover_text(tr!("topbar-sam-mem-boost-hint"))
+                        .changed()
+                    {
+                        self.state.rx[0].sam_mem_boost = b; // optimistic echo
+                        cmds.push(Command::SetSamMemBoost { rx: RxId::Main, boost: b });
+                        if with_memory(b) != now {
+                            want = Some(with_memory(b));
                         }
                     }
                 });
-                if let Some((sideband, tau_s)) = want {
+                if let Some(sideband) = want {
+                    let tau_s = sdroxide_types::SAM_MRC_DEFAULT_TAU_S;
                     let r = &mut self.state.rx[0]; // optimistic echo
                     r.sam_sideband = sideband;
                     r.sam_mrc_tau_s = tau_s;

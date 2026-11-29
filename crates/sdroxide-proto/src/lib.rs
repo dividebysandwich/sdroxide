@@ -1793,7 +1793,12 @@ use sdroxide_types::{
 /// v227: HPSDR ATU diagnostics. `AtuState` gains `reg7_supported`,
 /// `reg7_status`, `reg7_fresh` and `command_error`, changing the serialized
 /// `RadioState` layout.
-pub const PROTO_VERSION: u16 = 227;
+///
+/// v228: SAM MRC+NR and MRC+MEM. `SamSideband` gains `MrcNr` and `MrcMem`,
+/// `RxState` gains `sam_mem_boost` (the pattern memory's Grad) at its tail and
+/// `Command` gains a trailing `SetSamMemBoost`; `RxState` rides whole inside
+/// `RadioState`, so a v227 peer fails to decode every state.
+pub const PROTO_VERSION: u16 = 228;
 const VERSION_BYTE: u8 = 0x13;
 
 #[derive(Debug, thiserror::Error)]

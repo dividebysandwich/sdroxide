@@ -718,12 +718,15 @@ menu. Ordinary dragging and keyboard adjustment still work.
   programme are exactly what it cancels, so it took the station away with the
   whistle (issue #434).
 - **NR** — noise reduction on the audio, with five selectable engines. The button
-  always reads just `NR` and lights when noise reduction is in circuit, or the
-  **SK** or **HUM** filter from its picker — that is
-  all it tells you, and it never changes width under the buttons beside it. Click
-  it for a picker with an **Engine** row and a **Strength** row, which is where
-  you both read back what is running and change it, so any setting is two clicks
-  away; hovering the button names it too. A keyboard or MIDI binding cycles the
+  always reads just `NR` and lights when anything in its picker works on the
+  audio — an engine, **HUM** or **SK**, **DECRACKLE** in NFM, **MRC** in SAM — that
+  is all it tells you, and it never changes width under the buttons beside it.
+  Click it for a picker with an **Engine** row and a **Strength** row, which is
+  where you both read back what is running and change it, so any setting is two
+  clicks away; hovering the button names it too. Switching NR back on — an
+  engine or a strength picked from Off — returns to the engine and strength
+  that ran last, remembered across restarts; with none yet it starts at the
+  least, **Low**. A keyboard or MIDI binding cycles the
   *strength* within whichever engine is selected — Off → Low → Med → High → Off —
   and never changes the engine underneath you.
   - **RNN** — a neural **RNNoise** denoiser. Trained on speech, it recognises the
@@ -803,27 +806,34 @@ menu. Ordinary dragging and keyboard adjustment still work.
     slider is the **sensitivity**, 0.1 to 0.6: how deep the magnitude must dip,
     as a share of its mean, for a jump to count as a slip; 0.2 is the start,
     higher repairs more. All three are remembered for NFM.
-  - **SAM** (SAM only, greyed out in other modes) — a row of its own that
-    picks what the synchronous detector hears after it has locked the
-    carrier. **DSB** is plain SAM, both sidebands with equal weight.
-    **MRC** (the start) works against the fading of a skywave AM station
-    and is usually the best choice there.
+  - **SAM** (SAM only, greyed out in other modes) — a row of its own with
+    one switch, **MRC**, and one rail, **Grad**. With MRC off the detector
+    is classic SAM, both sidebands with equal weight. MRC works against the
+    fading of a skywave AM station.
     Two paths a millisecond apart turn the channel into a comb of notches
     that drifts across the signal: a notch on the carrier makes plain AM
     distort, and a notch on one sideband takes out that audio frequency on
     that side only. MRC combines the upper and lower sideband frequency by
     frequency, each in proportion to how well it came through
-    (maximal-ratio combining), so where one sideband is in a notch the other
-    carries that frequency; on a channel without fading it sounds exactly
-    like DSB. Beside it, **0.2 s**, **0.5 s** and **1 s** set how long MRC
-    averages each sideband's quality: 0.2 s (the start) follows fast fading,
-    longer is steadier. **USB** and **LSB** take one sideband
-    alone, at the same level, for a neighbour that sits on the other side
-    of the carrier. In MRC, USB and LSB the carrier loop also steers in
-    proportion to the carrier's level, so it stays on frequency while the
-    carrier is faded instead of wandering off with the noise and having to
-    pull in again; these three delay the audio by about 27 ms. The choice is
-    remembered for SAM.
+    (maximal-ratio combining, averaged over 0.2 s), so where one sideband is
+    in a notch the other carries that frequency; on a channel without
+    fading it sounds like classic SAM. It measures the noise of each
+    sideband separately, so a neighbour that splashes into one side is
+    weighted out instead of steering the combination (for the first three
+    seconds after switching it assumes both sides equally noisy), and takes
+    that noise out of the combined sidebands. Because the noise is measured
+    rather than guessed from pauses, this works on music, which has none.
+    The carrier loop steers in proportion to the carrier's level, so it
+    stays on frequency while the carrier is faded. MRC delays the audio by
+    about 27 ms.
+    **Grad** (0–1) adds a pattern memory for music: where both sidebands
+    fade at once, the gap is filled from moments of the last few seconds
+    that sounded alike, or with what followed a similar moment a beat or so
+    earlier. A fill dies away like a reverberation and never holds more
+    energy than the sound before the gap. At 0 the memory is off and MRC
+    runs without it; above 0 it adds half a second of delay. Speech has no
+    repetitions to draw on and is spared on its own. MRC is remembered for
+    SAM; Grad is not.
 
 - **BIN** (CW and SSB) — **binaural** audio: the receive passband spread across
   the two ears, so that a signal's *pitch* becomes a *direction*. Whatever sits

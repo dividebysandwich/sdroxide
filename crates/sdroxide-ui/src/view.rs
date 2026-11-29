@@ -97,6 +97,14 @@ pub struct ViewState {
     pub tune_locked: bool,
     /// Draw a decaying peak-hold trace over the spectrum.
     pub peak_hold: bool,
+    /// The last NR engine and strength that ran, so switching NR back on
+    /// (the chip, or an engine or strength from Off) returns to it. `None`
+    /// until one has run: then the least, RNNoise at Low.
+    // Why: HDZ 2026-11-29: "die default einstellungen der NR filter sollten
+    //      sich gemerkt werden und ohne historie auf die kleinste einheit
+    //      zurückfallen".
+    #[serde(default)]
+    pub nr_last: Option<sdroxide_types::NrLevel>,
     /// Draw the S/N guide over the spectrum: everything seen since it was
     /// switched on, accumulated into one mean per frequency and drawn as its
     /// height over the noise floor ([`crate::mean_spectrum`]).
@@ -804,6 +812,7 @@ impl Default for ViewState {
             spectrum_fraction: 0.35,
             peak_hold: false,
             tune_locked: false,
+            nr_last: None,
             snr_guide: false,
             sk_guide: false,
             sk_guide_top_db: sk_guide_top_default(),

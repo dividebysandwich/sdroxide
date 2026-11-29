@@ -74,6 +74,9 @@ pub trait Demodulator: Send {
     /// must be cheap when nothing changes.
     fn set_sam_sideband(&mut self, _sideband: sdroxide_types::SamSideband, _tau_s: f32) {}
 
+    /// MRC+MEM's strength (0–1); only SAM acts on it, called every block.
+    fn set_sam_mem_boost(&mut self, _boost: f32) {}
+
     /// How much of the difference channel is currently mixed in (0 = mono,
     /// 1 = full stereo). Diagnostic; the blend is driven by pilot SNR.
     fn stereo_blend(&self) -> f32 {
@@ -739,6 +742,8 @@ impl Demodulator for SamDemod {
         let pick = match sideband {
             S::Both => None,
             S::Mrc => Some(Pick::Mrc),
+            S::MrcNr => Some(Pick::MrcNr),
+            S::MrcMem => Some(Pick::MrcMem),
             S::Upper => Some(Pick::Upper),
             S::Lower => Some(Pick::Lower),
         };
@@ -758,6 +763,12 @@ impl Demodulator for SamDemod {
             (None, _) => self.mrc = None,
         }
         self.sideband = sideband;
+    }
+
+    fn set_sam_mem_boost(&mut self, boost: f32) {
+        if let Some(m) = self.mrc.as_mut() {
+            m.set_mem_boost(boost);
+        }
     }
 
     fn audio_rate(&self) -> f64 {
