@@ -6104,3 +6104,19 @@ hfdl-feed-sbs-lan-hint = オフ：このコンピューター上のプログラ�
 hfdl-feed-sbs-status = { $clients ->
        *[other] { $clients } 件の接続 · 位置 { $n } 件を送信済み
     }
+
+backend-perseus = Microtelecom Perseus (USB)
+
+settings-radio-no-perseus-found-press = Perseus 受信機が見つかりません — 再スキャンしてください
+
+settings-radio-settled-at-open = 開くときに確定します。受信機はこのレート用に FPGA を再プログラムするため、変更するとラジオを開き直します
+
+settings-radio-preselector = プリセレクター
+
+settings-radio-preselector-hover = 受信機のプリセレクター・フィルター。1.5 MHz より上でのみ使えます。それより下では無線機がこれを切り離します。入れたままだと帯域ではなく信号そのものが消えるためです。
+
+settings-radio-perseus-below-1-5-mhz = 受信専用です。1.5 MHz より下ではプリセレクターが自動的に切り離されます。そこでは入れておくと放送帯ではなく信号が消えるためです。
+
+settings-radio-dither-hover = ADC のハードウェア・ディザリング。下位ビットを線形に保つため少しノイズを加えます。静かなバンドではオフ、よりきれいな測定ではオン。
+
+settings-radio-preamp-hover = ADC のプリアンプ。受信機の 2 段目の増幅で、約 10 dB。静かなバンドで必要でなければオフ。信号と一緒にノイズフロアも上がります。

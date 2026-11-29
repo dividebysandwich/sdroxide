@@ -8597,6 +8597,7 @@ dependencies = [
  "sdroxide-limerfe",
  "sdroxide-net",
  "sdroxide-nrsc5",
+ "sdroxide-perseus",
  "sdroxide-pluto",
  "sdroxide-proto",
  "sdroxide-radio",
@@ -9053,6 +9054,16 @@ dependencies = [
  "sdroxide-types",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "sdroxide-perseus"
+version = "1.7.4"
+dependencies = [
+ "libloading 0.9.0",
+ "rtrb",
+ "thiserror 2.0.20",
+ "tracing",
 ]
 
 [[package]]

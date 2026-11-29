@@ -6089,3 +6089,19 @@ hfdl-feed-sbs-lan-hint = 关闭：只有本机上的程序可以连接。开启�
 hfdl-feed-sbs-status = { $clients ->
        *[other] 已连接 { $clients } 个客户端 · 已发送 { $n } 个位置
     }
+
+backend-perseus = Microtelecom Perseus (USB)
+
+settings-radio-no-perseus-found-press = 未找到 Perseus 接收机 — 请重新扫描
+
+settings-radio-settled-at-open = 打开时确定：接收机会为此速率重新编程 FPGA，更改后需要重新打开电台
+
+settings-radio-preselector = 预选器
+
+settings-radio-preselector-hover = 接收机的预选器滤波器。仅在 1.5 MHz 以上可用；以下时电台会自动断开，否则接入会去掉信号而不是波段。
+
+settings-radio-perseus-below-1-5-mhz = 仅接收。1.5 MHz 以下预选器会自动断开：在那一频段接入它会去掉信号，而不是广播波段。
+
+settings-radio-dither-hover = ADC 的硬件抖动：加入一点噪声，使最低位保持线性。安静的波段关闭，更干净的测量开启。
+
+settings-radio-preamp-hover = ADC 的前置放大器——接收机的第二级增益，约 10 dB。除非安静的波段需要，否则关闭：它会随信号一起抬高噪声底。

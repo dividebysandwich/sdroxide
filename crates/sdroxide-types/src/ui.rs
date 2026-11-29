@@ -887,7 +887,11 @@ pub struct UiSettings {
     /// This screen's preference, like the theme: the spots themselves are the
     /// station's, but what colour they are painted is the operator's, and a
     /// remote client picks its own.
-    #[serde(default = "default_spot_colors", deserialize_with = "spot_colors", serialize_with = "as_list")]
+    #[serde(
+        default = "default_spot_colors",
+        deserialize_with = "spot_colors",
+        serialize_with = "as_list"
+    )]
     pub spot_colors: [[u8; 3]; SpotKind::COUNT],
     /// The shade each band-plan class wears on the strip along the bottom of
     /// the waterfall, indexed by [`BandplanKind::index`]. Starts at
@@ -896,7 +900,11 @@ pub struct UiSettings {
     /// This screen's preference, like the spot tints above: the plan itself is
     /// the station's, but what colour an allocation is shaded is whatever the
     /// operator looking at it can read (issue #145).
-    #[serde(default = "default_bandplan_colors", deserialize_with = "bandplan_colors", serialize_with = "as_list")]
+    #[serde(
+        default = "default_bandplan_colors",
+        deserialize_with = "bandplan_colors",
+        serialize_with = "as_list"
+    )]
     pub bandplan_colors: [[u8; 3]; BandplanKind::COUNT],
     /// Which layout the window wears, or `Auto` to pick from the viewport.
     pub layout: LayoutMode,
@@ -1069,7 +1077,11 @@ pub struct UiSettings {
     /// **Native only.** The browser has no second window and keeps every module
     /// in-window, so the flags are ignored there. Machine-local: where a window
     /// sits is a property of this screen.
-    #[serde(default = "default_detached", deserialize_with = "detached_slots", serialize_with = "as_list")]
+    #[serde(
+        default = "default_detached",
+        deserialize_with = "detached_slots",
+        serialize_with = "as_list"
+    )]
     pub detached: [DetachedState; DetachableModule::COUNT],
     /// The first-start welcome has been answered with "done", so it is not
     /// shown again. It only ever appears to a station with no callsign, which

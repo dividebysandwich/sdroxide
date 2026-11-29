@@ -6147,3 +6147,19 @@ hfdl-feed-sbs-status = { $clients ->
         [one] { $clients } cliente conectado
        *[other] { $clients } clientes conectados
     } · { $n } posiciones enviadas
+
+backend-perseus = Microtelecom Perseus (USB)
+
+settings-radio-no-perseus-found-press = No se ha encontrado ningún receptor Perseus — vuelve a buscar
+
+settings-radio-settled-at-open = se fija al abrir: el receptor reprograma su FPGA para esta tasa, cambiarla reabre la radio
+
+settings-radio-preselector = Preselector
+
+settings-radio-preselector-hover = El filtro preselector del receptor. Solo es utilizable por encima de 1,5 MHz; por debajo la radio lo desconecta, pues en circuito eliminaría la señal en vez de la banda.
+
+settings-radio-perseus-below-1-5-mhz = Solo recepción. Por debajo de 1,5 MHz el preselector se desconecta automáticamente: ahí, en circuito, elimina la señal en vez de la banda de radiodifusión.
+
+settings-radio-dither-hover = Dithering por hardware en el CAD: un poco de ruido añadido para que sus bits bajos sean lineales. Apagado para una banda silenciosa, encendido para una medición más limpia.
+
+settings-radio-preamp-hover = El preamplificador del CAD: la segunda etapa de ganancia del receptor, unos 10 dB. Apagado salvo que una banda silenciosa lo necesite: sube el ruido de fondo junto con la señal.

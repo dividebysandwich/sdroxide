@@ -396,10 +396,8 @@ impl DigiEngine for WsprController {
                     // of it later in the same one.
                     let heard: Vec<&WsprDecode> =
                         res.decodes.iter().filter(|d| self.known.admit(d)).collect();
-                    let spots: Vec<WsprSpot> = heard
-                        .iter()
-                        .map(|d| self.to_spot(d, res.slot_utc, res.dial_hz))
-                        .collect();
+                    let spots: Vec<WsprSpot> =
+                        heard.iter().map(|d| self.to_spot(d, res.slot_utc, res.dial_hz)).collect();
                     self.spots_last_slot = spots.len() as u32;
                     self.clock.observe_dts(heard.iter().map(|d| d.dt_sec));
                     self.status_dirty = true;
@@ -838,11 +836,8 @@ mod tests {
             power_dbm: 37,
         };
         let t2 = || WsprMessage::Type2 { callsign: "30O/RY3T".into(), power_dbm: 40 };
-        let t3 = || WsprMessage::Type3 {
-            callsign_hash: 0x029d9,
-            grid6: "JO41QF".into(),
-            power_dbm: 30,
-        };
+        let t3 =
+            || WsprMessage::Type3 { callsign_hash: 0x029d9, grid6: "JO41QF".into(), power_dbm: 30 };
         let mut k = KnownCalls::default();
 
         assert!(!k.admit(&at(t1("FN42"), true)), "OSD named a station nobody has heard");
