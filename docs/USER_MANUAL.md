@@ -1372,7 +1372,9 @@ them all at once.
   for each way the waterfall is drawn (**PEAK**, **WELCH**, **REASSIGN**, see
   the FFT module below); switching FIT on again starts the shift in force over
   at zero, and switching the look refits. With FIT off, the sliders simply set
-  the levels.
+  the levels. While the radio is transmitting, FIT holds still: the picture is
+  then your own signal, and the levels fitted to the band are kept for when you
+  are back on receive.
 - **CTR** — keep the tuned frequency in the **middle** of the panadapter. Lit,
   the window slides under the dial every time you tune **and every time you
   zoom**, so the marker stays put and the band scrolls past it. It is **off**

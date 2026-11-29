@@ -1161,10 +1161,21 @@ impl SdroxideApp {
     /// ([`Self::fit_levels_now`]) is exempt — it is a request for *this*
     /// picture, now.
     ///
+    /// Nothing moves while the radio is on the air: what is drawn then is our
+    /// own transmission, and levels fitted to it are wrong for the band the
+    /// moment the over ends.
+    ///
     /// Runs after the panadapter has drawn, so this frame's pan, zoom and
     /// retune are already in `view`, and before the debounced config update, so
     /// each step goes out to the engine in the frame it was taken.
     pub(in crate::app) fn auto_fit_tick(&mut self, now: f64) {
+        if self.on_air() {
+            // Counted as a change, so that after the over the fit waits for
+            // frames of the receiver again before it measures — see
+            // `FIT_SETTLE_S`. What it had learnt of the band is kept.
+            self.fit.changed_at = now;
+            return;
+        }
         // Tracked even while auto-fit is off, so switching it on doesn't count
         // a pan made while it was off as a change and refit a second time
         // straight after the click's own fit.
