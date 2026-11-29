@@ -2217,27 +2217,10 @@ topbar-fm-deemph = DE-EMPH
 topbar-fm-deemph-hint = De-Emphasis 6 dB/Oktave ab 300 Hz; aus bei Sendern ohne Pre-Emphasis
 topbar-fm-decrackle-sens-hint = Empfindlichkeit: Betragseinbruch unter diesen Anteil des Mittels; 0,2 Grundwert, höher greift öfter
 topbar-sam-sideband = SAM
-topbar-sam-dsb = DSB
-topbar-sam-dsb-hint = Beide Seitenbänder gleich gewichtet; klassisches SAM ohne Verzögerung
+topbar-sam-mrc-hint = MRC: Seitenbänder nach Güte kombiniert, Rauschen je Seitenband gemessen und entfernt; gegen Fading, auch für Musik. Aus: klassisches SAM
+topbar-sam-mem-boost-hint = Musterspeicher: 0 = nur MRC+NR, ohne Verzögerung; bis 1 füllt Fading-Kerben aus den letzten 3 s, 0,5 s Verzögerung
 topbar-sam-mrc-chip = MRC
-topbar-sam-mrc-hint = USB und LSB je Frequenz nach Güte kombiniert (Maximal-Ratio), PLL folgt Trägerpegel
-topbar-sam-mrcnr-chip = MRC+NR
-topbar-sam-mrcnr-hint = MRC plus Rauschfilter; Rauschen je Seitenband gemessen statt aus Pausen geschätzt, daher auch für Musik
-topbar-sam-mrcmem-chip = MRC+MEM
-topbar-sam-mrcmem-hint = MRC+NR plus Musterspeicher; Fading-Kerben aus ähnlichen Momenten der letzten 3 s gefüllt, 0,5 s Verzögerung
 topbar-sam-mem-boost = Grad
-topbar-sam-mem-boost-hint = Stärke Musterspeicher: 0 ruht, 1 voll; Nachhall klingt ab, Sprache wird selbsttätig geschont
-    Meist beste Wahl gegen selektives Fading; ~27 ms Verzögerung
-topbar-sam-usb = USB
-topbar-sam-usb-hint = Nur oberes Seitenband, synchron demoduliert; gegen Störer unterhalb des Trägers
-    PLL folgt Trägerpegel; ~27 ms Verzögerung
-topbar-sam-lsb = LSB
-topbar-sam-lsb-hint = Nur unteres Seitenband, synchron demoduliert; gegen Störer oberhalb des Trägers
-    PLL folgt Trägerpegel; ~27 ms Verzögerung
-topbar-sam-tau-short = 0,2 s
-topbar-sam-tau-mid = 0,5 s
-topbar-sam-tau-long = 1 s
-topbar-sam-tau-hint = MRC-Mittelungszeit der Seitenbandgüte; kürzer folgt schnellem Fading, länger ruhiger
 topbar-nr-filters = FILTER
 topbar-sk-filter-hint = SK-Nachfilter verfeinert neuronale oder andere Rauschentfernung: bestraft Restrauschen
     (Filter resoniert, dadurch Echo) · Filter von HDZ
