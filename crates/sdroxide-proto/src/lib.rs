@@ -1783,7 +1783,12 @@ use sdroxide_types::{
 /// v225: the Hermes-Lite 2's PA switch per band. `RadioState` gains
 /// `pa_enable` on its tail, which changes every state frame, and `Command`
 /// gains a trailing `SetPa`.
-pub const PROTO_VERSION: u16 = 225;
+///
+/// v226: SAM MRC+NR and MRC+MEM. `SamSideband` gains `MrcNr` and `MrcMem`,
+/// `RxState` gains `sam_mem_boost` (the pattern memory's Grad) at its tail and
+/// `Command` gains a trailing `SetSamMemBoost`; `RxState` rides whole inside
+/// `RadioState`, so a v225 peer fails to decode every state.
+pub const PROTO_VERSION: u16 = 226;
 const VERSION_BYTE: u8 = 0x12;
 
 #[derive(Debug, thiserror::Error)]
