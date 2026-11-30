@@ -396,9 +396,10 @@ enum Job {
     MapAirports,
 }
 
-/// The answer for a [`Job`]: the body, `None` for "no such file", or an error.
+/// The answer for a [`Job`]: the body, `None` for "no such file", or an error,
+/// with the [`RouteBook::reload`] generation it was asked in.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-type Done = (Job, Result<Option<String>, String>);
+type Done = (u32, Job, Result<Option<String>, String>);
 
 /// What a [`RouteBook`] holds: the map's airports once in, the files in,
 /// the ones that failed (asked again after a while), the ones on their way.
@@ -435,6 +436,9 @@ pub struct RouteBook {
     /// `online` as the last poll saw it: switched on, what failed offline is
     /// asked again at once.
     was_online: bool,
+    /// Bumped by [`RouteBook::reload`]: a fetch that was under way when it was
+    /// pressed lands afterwards and would put the old copy back.
+    generation: u32,
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     tx: std::sync::mpsc::Sender<Done>,
     rx: std::sync::mpsc::Receiver<Done>,
@@ -456,6 +460,7 @@ impl Default for RouteBook {
             online: false,
             fresh_after: 0,
             was_online: false,
+            generation: 0,
             tx,
             rx,
         }
@@ -583,6 +588,7 @@ impl RouteBook {
         self.split.clear();
         self.queue.clear();
         self.fresh_after = now_s();
+        self.generation = self.generation.wrapping_add(1);
     }
 
     /// Drop the failures, so the next ask fetches again.
@@ -635,9 +641,13 @@ impl RouteBook {
 
     /// Take in what has arrived and start what is queued. Once a frame.
     pub fn poll(&mut self, ctx: &eframe::egui::Context) {
-        while let Ok((job, res)) = self.rx.try_recv() {
+        while let Ok((generation, job, res)) = self.rx.try_recv() {
             self.in_flight = self.in_flight.saturating_sub(1);
-            self.take(job, res);
+            // From before a reload: the slot was cleared, and whoever asks
+            // again has queued a fetch of their own.
+            if generation == self.generation {
+                self.take(job, res);
+            }
         }
         if self.online && !self.was_online {
             self.forget_failed();
@@ -656,10 +666,11 @@ impl RouteBook {
             let ctx = ctx.clone();
             let fresh_after = self.fresh_after;
             let disk_only = !self.online;
+            let generation = self.generation;
             let spawned =
                 std::thread::Builder::new().name("sdroxide-adsb-route".into()).spawn(move || {
                     let res = fetch(&job, fresh_after, disk_only);
-                    let _ = tx.send((job, res));
+                    let _ = tx.send((generation, job, res));
                     ctx.request_repaint();
                 });
             if spawned.is_err() {

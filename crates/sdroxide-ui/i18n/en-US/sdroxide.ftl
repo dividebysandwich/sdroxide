@@ -4616,10 +4616,10 @@ adsb-wd-sa = Sat
 adsb-wd-su = Sun
 adsb-chip-airports = AIRPORTS
 adsb-chip-airports-tip = Airports with code, more as you zoom in
+  OurAirports, public domain · right-click: source
 adsb-chip-airports-have = { $n } from OurAirports; missing ones: ADS-B SETUP › RELOAD
 adsb-chip-airports-offline = None in yet: ADS-B SETUP › Online lookups
 adsb-chip-airports-loading = Loading from OurAirports; stuck: ADS-B SETUP › RELOAD
-  OurAirports, public domain · right-click: source
 adsb-chip-range = RANGE
 adsb-chip-range-tip = Reception per 5° and 10 km, continuous tracks only (gap ≤ 20 s).
   points of the flight tracks, last 10 min

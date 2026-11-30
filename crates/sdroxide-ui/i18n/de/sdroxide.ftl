@@ -4489,10 +4489,10 @@ adsb-wd-sa = Sa
 adsb-wd-su = So
 adsb-chip-airports = FLUGHÄFEN
 adsb-chip-airports-tip = Flughäfen mit Code, mehr beim Hineinzoomen
+  OurAirports, gemeinfrei · Rechtsklick: Quelle
 adsb-chip-airports-have = { $n } aus OurAirports; fehlen welche: ADS-B SETUP › NEU LADEN
 adsb-chip-airports-offline = Noch keine da: ADS-B SETUP › Online-Abfragen
 adsb-chip-airports-loading = Laden von OurAirports; hängt es: ADS-B SETUP › NEU LADEN
-  OurAirports, gemeinfrei · Rechtsklick: Quelle
 adsb-chip-range = REICHWEITE
 adsb-chip-range-tip = Empfang je 5° und 10 km, nur durchgehende Spuren (Lücke ≤ 20 s).
   Punkte des Spurenbuchs, letzte 10 min
