@@ -52,12 +52,14 @@ pub(crate) struct Stream {
 
     /// Highest sequence the peer has reached, if it has sent anything.
     rx_high: Option<u16>,
-    /// Packets in a row that arrived far behind `rx_high` without being asked
-    /// for. A run of them is a peer that restarted its sequence lower down,
-    /// not stray duplicates; see [`Stream::accept`].
-    behind_run: u8,
+    /// A run of packets far behind `rx_high` that may be a peer restarting
+    /// its sequence lower down; see [`Stream::accept`].
+    restart: Option<Restart>,
     /// Sequences we have not seen yet, and how many times we have asked.
     missing: BTreeMap<u16, u8>,
+    /// Sequenced datagrams thrown away as repeats since the owner last asked
+    /// ([`Stream::take_duplicates`]).
+    duplicates: u64,
 
     ping_seq: u16,
     last_rx: Instant,
@@ -112,8 +114,9 @@ impl Stream {
             send_seq: 0,
             tx_buf: VecDeque::with_capacity(timing::TX_BUFFER),
             rx_high: None,
-            behind_run: 0,
+            restart: None,
             missing: BTreeMap::new(),
+            duplicates: 0,
             ping_seq: 0,
             last_rx: now,
             next_idle: now,
@@ -140,6 +143,18 @@ impl Stream {
 
     pub(crate) fn my_id(&self) -> u32 {
         self.my_id
+    }
+
+    /// Datagrams dropped as duplicates since the last call. A stream that
+    /// goes quiet while these climb is a peer still sending into a sequence we
+    /// no longer follow.
+    pub(crate) fn take_duplicates(&mut self) -> u64 {
+        std::mem::take(&mut self.duplicates)
+    }
+
+    /// The highest sequence the peer has reached.
+    pub(crate) fn rx_high(&self) -> Option<u16> {
+        self.rx_high
     }
 
     /// Nothing heard for [`timing::STALE_MS`].
@@ -277,6 +292,7 @@ impl Stream {
         // Everything else carries a sequence worth tracking. Pings are excluded
         // above; a zero sequence is the protocol's "unsequenced" marker.
         if h.kind == 0 && h.seq != 0 && !self.accept(h.seq) {
+            self.duplicates += 1;
             return Event::Handled;
         }
         if n == proto::CONTROL_SIZE {
@@ -291,6 +307,10 @@ impl Stream {
     /// Record an incoming sequence. Returns false for a duplicate, which is
     /// what a retransmit we had already recovered from looks like.
     fn accept(&mut self, seq: u16) -> bool {
+        self.accept_at(seq, Instant::now())
+    }
+
+    fn accept_at(&mut self, seq: u16, now: Instant) -> bool {
         let Some(high) = self.rx_high else {
             self.rx_high = Some(seq);
             return true;
@@ -298,7 +318,9 @@ impl Stream {
         // Signed distance, so a wrap at 0xFFFF reads as +1 and not -65535.
         let ahead = seq.wrapping_sub(high) as i16;
         if ahead > 0 || self.missing.contains_key(&seq) {
-            self.behind_run = 0;
+            // The old sequence is still alive: whatever arrived far behind it
+            // was late, not a restart.
+            self.restart = None;
         }
         if ahead > 0 {
             if ahead as usize > timing::MAX_MISSING {
@@ -324,21 +346,40 @@ impl Stream {
             if self.missing.remove(&seq).is_some() {
                 return true;
             }
-            // Far behind, and again and again: the peer started its sequence
-            // over lower down (a wfview server restarting its audio does,
-            // #904). The jump forward above resynchronises; this is its mirror
-            // image, and without it every packet was dropped as a duplicate
-            // until the new sequence climbed past the old mark — minutes of
-            // silence with the CI-V stream still running. One stray old packet
-            // is not enough to move the mark.
+            // Far behind, climbing, and nothing at the old mark for a while:
+            // the peer started its sequence over lower down (a wfview server
+            // restarting its audio does, #904). The jump forward above
+            // resynchronises; this is its mirror image, and without it every
+            // packet was dropped as a duplicate until the new sequence climbed
+            // past the old mark — minutes of silence with the CI-V stream
+            // still running.
+            //
+            // Counting packets alone is not enough. An X6100 on WiFi loses
+            // bursts and answers the retransmit requests late, long after we
+            // gave up on them: three of those in a row read as a restart, the
+            // mark went back, the next fresh packet jumped it forward again,
+            // and hundreds of good packets in between were dropped as
+            // duplicates. Late answers always arrive among fresh packets, which
+            // clear the candidate above; a real restart leaves the old mark
+            // silent, so it is the silence that confirms it.
             if usize::from(ahead.unsigned_abs()) > timing::MAX_MISSING {
-                self.behind_run += 1;
-                if self.behind_run >= 3 {
+                let continues = self.restart.as_ref().is_some_and(|r| {
+                    let step = seq.wrapping_sub(r.last) as i16;
+                    step > 0 && step as usize <= timing::MAX_MISSING
+                });
+                if !continues {
+                    self.restart = Some(Restart { last: seq, count: 1, since: now });
+                    return false;
+                }
+                let r = self.restart.as_mut().expect("checked above");
+                r.last = seq;
+                r.count = r.count.saturating_add(1);
+                if r.count >= RESTART_PACKETS && now.duration_since(r.since) >= RESTART_CONFIRM {
                     self.trace.note(format!(
                         "{}: sequence went back {:#06x} → {:#06x}, resynchronising",
                         self.tag, high, seq
                     ));
-                    self.behind_run = 0;
+                    self.restart = None;
                     self.missing.clear();
                     self.rx_high = Some(seq);
                     return true;
@@ -432,6 +473,25 @@ impl Stream {
     }
 }
 
+/// A candidate sequence restart: packets far behind the mark, climbing.
+#[derive(Debug, Clone, Copy)]
+struct Restart {
+    /// The latest sequence in the run.
+    last: u16,
+    /// How many packets the run has had.
+    count: u8,
+    /// When its first packet arrived.
+    since: Instant,
+}
+
+/// Packets a restart candidate needs before it is believed.
+const RESTART_PACKETS: u8 = 3;
+/// How long the old mark has to stay silent while the candidate climbs. At the
+/// 50–100 packets a second of an audio stream a burst of late retransmits is
+/// interrupted by a fresh packet within milliseconds; a real restart loses
+/// this much audio once.
+const RESTART_CONFIRM: Duration = Duration::from_millis(250);
+
 /// Milliseconds since this process started talking to radios, wrapped into the
 /// field the radio expects. It only has to advance monotonically — the radio
 /// echoes it back untouched and never interprets it.
@@ -482,25 +542,63 @@ mod tests {
         assert_eq!(missing, vec![0x0000, 0xffff], "sorted, so the wrap reads low-first");
     }
 
-    /// A peer that starts its sequence over lower down is followed once it
-    /// has done so for a few packets; one stray old packet moves nothing.
+    /// A peer that starts its sequence over lower down is followed once the
+    /// old mark has stayed silent for a while; one stray old packet, or a
+    /// quick run of them, moves nothing.
     #[test]
     fn a_sequence_that_restarts_lower_is_followed() {
+        let t0 = Instant::now();
+        let ms = |n: u64| t0 + Duration::from_millis(n);
         let mut s = a_stream();
         for q in 3000..3010 {
-            assert!(s.accept(q));
+            assert!(s.accept_at(q, t0));
         }
         // A single far-behind packet is a stray: dropped, mark kept.
-        assert!(!s.accept(100));
-        assert!(s.accept(3010));
+        assert!(!s.accept_at(100, ms(1)));
+        assert!(s.accept_at(3010, ms(2)));
         assert_eq!(s.rx_high, Some(3010));
-        // A run of them is a restart.
-        assert!(!s.accept(1));
-        assert!(!s.accept(2));
-        assert!(s.accept(3));
-        assert_eq!(s.rx_high, Some(3));
-        assert!(s.accept(4));
+        // The peer restarts: a climbing run far behind, every 20 ms, and
+        // nothing more at the old mark. Dropped until the silence confirms it.
+        let mut q = 1u16;
+        let mut at = 10;
+        while !s.accept_at(q, ms(at)) {
+            assert!(at < 400, "a real restart is followed within a few hundred ms");
+            q += 1;
+            at += 20;
+        }
+        assert!(at >= 250, "not before the old mark has been silent a while");
+        assert_eq!(s.rx_high, Some(q));
+        assert!(s.accept_at(q + 1, ms(at + 20)));
         assert!(s.missing.is_empty());
+    }
+
+    /// What an X6100 on WiFi does at 48 kHz (#904): a burst is lost, the
+    /// retransmits answer long after we gave up on them, and they arrive among
+    /// fresh packets. That is not a restart — every fresh packet is kept and
+    /// the mark never goes back.
+    #[test]
+    fn late_retransmits_among_fresh_packets_are_not_a_restart() {
+        let t0 = Instant::now();
+        let mut s = a_stream();
+        for q in 0x0010..0x00c0 {
+            assert!(s.accept_at(q, t0));
+        }
+        // Late answers for 0x0066..0x0080, far behind 0x00c0, interleaved
+        // with fresh traffic after every three, over a whole second. Three in
+        // a row was all the old rule needed to move the mark back.
+        let mut fresh = 0x00c0u16;
+        let mut late = 0x0066u16;
+        for i in 0..200u64 {
+            let at = t0 + Duration::from_millis(5 * i);
+            if i % 4 == 3 {
+                assert!(s.accept_at(fresh, at), "fresh packet {fresh:#06x} dropped");
+                fresh += 1;
+            } else if late < 0x0080 {
+                assert!(!s.accept_at(late, at));
+                late += 1;
+            }
+        }
+        assert_eq!(s.rx_high, Some(fresh - 1), "the mark never went back");
     }
 
     #[test]

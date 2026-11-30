@@ -424,6 +424,14 @@ impl SessionThread {
         let mut civ_ready = false;
         let mut civ_overflowed = false;
         let mut audio_ready = false;
+        // When the last audio payload was delivered, and the stall in progress
+        // if there is one: where it began and the duplicate count at that
+        // moment. A field report of a waterfall that froze while the CI-V kept
+        // coming (#904) is only readable if the trace says when the audio
+        // stopped and what the audio socket was receiving instead.
+        let mut last_audio: Option<Instant> = None;
+        let mut audio_stall: Option<(Instant, u64)> = None;
+        let mut last_audio_inner: u16 = 0;
         let mut rate_window = Instant::now();
         let mut rate_frames: u32 = 0;
         let mut pcm = Vec::<f32>::with_capacity(4096);
@@ -695,6 +703,23 @@ impl SessionThread {
                             audio_ready = true;
                             if let Some(payload) = proto::parse_audio_data(&buf) {
                                 self.trace.audio_packet(payload.len());
+                                // The server's own audio counter, big-endian,
+                                // apart from the packet sequence: a server that
+                                // restarts its audio resets this one.
+                                let inner = u16::from_be_bytes([buf[0x12], buf[0x13]]);
+                                if let Some((since, dups_then)) = audio_stall.take() {
+                                    self.trace.note(format!(
+                                        "audio: back after {:.1} s, seq {:#06x}, audio counter \
+                                         {:#06x} (was {:#06x}); {} dropped as duplicates meanwhile",
+                                        since.elapsed().as_secs_f64(),
+                                        proto::u16_at(&buf, 6),
+                                        inner,
+                                        last_audio_inner,
+                                        self.trace.counters().audio_duplicates - dups_then,
+                                    ));
+                                }
+                                last_audio = Some(Instant::now());
+                                last_audio_inner = inner;
                                 pcm.clear();
                                 proto::decode_pcm(codec, payload, &mut pcm);
                                 rate_frames += pcm.len() as u32;
@@ -707,11 +732,40 @@ impl SessionThread {
                                         break;
                                     }
                                 }
+                            } else {
+                                self.trace.audio_unparsed();
+                                if self.trace.counters().audio_unparsed <= 5 {
+                                    self.trace.note(format!(
+                                        "audio: unreadable datagram, {} bytes: {}",
+                                        buf.len(),
+                                        hex_head(&buf, 24)
+                                    ));
+                                }
                             }
                         }
                         Event::Disconnect => break 'session Err(Error::Closed),
                         _ => worked = true,
                     }
+                }
+
+                let dups = a.take_duplicates();
+                if dups > 0 {
+                    self.trace.audio_duplicates(dups);
+                }
+                if let Some(t) = last_audio
+                    && audio_stall.is_none()
+                    && t.elapsed() >= AUDIO_STALL
+                {
+                    audio_stall = Some((t, self.trace.counters().audio_duplicates));
+                    self.trace.note(format!(
+                        "audio: nothing for {:.1} s (last seq {}, audio counter {:#06x}); \
+                         the audio port last heard from {:.1} s ago, CI-V {:.1} s ago",
+                        t.elapsed().as_secs_f64(),
+                        a.rx_high().map_or("none".into(), |q| format!("{q:#06x}")),
+                        last_audio_inner,
+                        a.quiet_for().as_secs_f64(),
+                        last_civ_data.elapsed().as_secs_f64(),
+                    ));
                 }
 
                 // Transmit whatever the engine has queued — but not before the
@@ -932,6 +986,15 @@ impl SessionThread {
         })
     }
 }
+
+/// The first `n` bytes of a datagram as hex, for the trace.
+fn hex_head(b: &[u8], n: usize) -> String {
+    b.iter().take(n).map(|x| format!("{x:02x}")).collect::<Vec<_>>().join(" ")
+}
+
+/// How long the audio may pause before the trace says so. A healthy stream
+/// delivers every 10–20 ms; a second is a stall, not jitter.
+const AUDIO_STALL: Duration = Duration::from_secs(1);
 
 /// Say goodbye on all three streams, giving the token back so the radio does
 /// not hold the session open for the next client.
