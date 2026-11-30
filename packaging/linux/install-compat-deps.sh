@@ -43,16 +43,31 @@ grep '^deb ' /etc/apt/sources.list
 # the install would report every package as missing: --error-on=any makes the
 # failure an error. The install is retried as well; the .debs fetched before a
 # failure stay in /var/cache/apt/archives, so each attempt only fetches what is
-# still missing. Five attempts with growing pauses ride out ~10 minutes.
+# still missing. Eight attempts with pauses growing to 5 minutes ride out
+# ~25 minutes of outage.
+#
+# apt's own retries are switched off, so these are the only ones. jammy's apt
+# (2.4) re-queues a failed fetch as a "delayed item", and after a burst of 503s
+# that queue can jam for good: apt then logs "Tried to start delayed item ...,
+# but failed" in a busy loop and never exits (1.2 million lines in the
+# 2026-11-30 release run, until the job died; Debian #1111554 — apt 3.1.8 only
+# quietened the message). `Acquire::Retries::Delay "false"` is no way out: it
+# still re-queues the item through the same path, just due at once
+# (acquire-worker.cc, HandleFailure). With no retries a failed .deb fails the
+# attempt instead, after apt has fetched everything else it could. `timeout`
+# bounds each attempt all the same, for any other way apt can hang; a killed
+# attempt keeps what it fetched, partial files included, so a slow-but-moving
+# snapshot (87 kB/s that day) still gets there over several attempts.
+echo 'Acquire::Retries "0";' > /etc/apt/apt.conf.d/80-sdroxide-no-retries
 retry() {
   local attempt
-  for attempt in 1 2 3 4 5; do
-    "$@" && return 0
-    if [[ $attempt == 5 ]]; then
-      echo "::error::snapshot.ubuntu.com unreachable for $APT_SNAPSHOT after 5 attempts: $*" >&2
+  for attempt in 1 2 3 4 5 6 7 8; do
+    timeout --kill-after=1m 20m "$@" && return 0
+    if [[ $attempt == 8 ]]; then
+      echo "::error::snapshot.ubuntu.com unreachable for $APT_SNAPSHOT after 8 attempts: $*" >&2
       exit 1
     fi
-    sleep $((attempt * 60))
+    sleep $(( (attempt < 5 ? attempt : 5) * 60 ))
   done
 }
 retry apt-get update --error-on=any
