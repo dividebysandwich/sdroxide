@@ -659,10 +659,10 @@ pub mod transfer;
 /// Under `SDROXIDE_CONFIG_DIR` they go in its `models` folder instead, keeping
 /// a test or a second installation self-contained.
 pub fn model_dir() -> Result<PathBuf, ConfigError> {
-    if let Some(dir) = std::env::var_os("SDROXIDE_CONFIG_DIR") {
-        if !dir.is_empty() {
-            return Ok(PathBuf::from(dir).join("models"));
-        }
+    if let Some(dir) = std::env::var_os("SDROXIDE_CONFIG_DIR")
+        && !dir.is_empty()
+    {
+        return Ok(PathBuf::from(dir).join("models"));
     }
     directories::ProjectDirs::from("org", "sdroxide", "sdroxide")
         .map(|d| d.cache_dir().join("models"))

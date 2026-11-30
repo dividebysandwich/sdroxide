@@ -265,7 +265,10 @@ pub fn install_renderer_panic_note() {
             .or_else(|| info.payload().downcast_ref::<String>().cloned())
             .unwrap_or_default();
         let at = info.location().map(|l| l.to_string()).unwrap_or_default();
-        if is_renderer_panic(&at, &msg) {
+        // The Voice NR model runs on wgpu too, on its own thread, which
+        // catches its panics and falls back to RNNoise: not the renderer's.
+        let voili = std::thread::current().name().is_some_and(|n| n.starts_with("voili"));
+        if !voili && is_renderer_panic(&at, &msg) {
             // Best effort by necessity: the process is already going down, and
             // a marker that could not be written costs the fallback and
             // nothing else.

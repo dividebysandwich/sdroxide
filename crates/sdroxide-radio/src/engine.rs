@@ -758,6 +758,17 @@ impl VoiliSlot {
     fn select(&mut self, level: NrLevel, switched: bool) {
         #[cfg(feature = "voili")]
         {
+            // Picked again after it failed (offline, a broken download): start
+            // over, rather than staying on the stand-in until a restart.
+            if switched
+                && self
+                    .nr
+                    .as_ref()
+                    .is_some_and(|nr| matches!(nr.state(), sdroxide_dsp::VoiliState::Fehler(_)))
+            {
+                self.nr = None;
+                self.warned = false;
+            }
             let nr = self
                 .nr
                 .get_or_insert_with(|| Box::new(sdroxide_dsp::VoiliNr::new(voili_model_dir())));
@@ -22085,7 +22096,9 @@ mod stereo_tests {
             })
             .collect();
 
-        for level in NrLevel::ALL {
+        // Not Voice: selecting it starts a 233 MB model download into the
+        // user's cache, and until that is in RNNoise runs, which is covered.
+        for level in NrLevel::ALL.into_iter().filter(|l| l.engine() != Some(NrEngine::Voice)) {
             rx.noise_reduction = level;
             for block in iq.chunks(16_384) {
                 let (out, _) = chain.run(block, &rx, false);

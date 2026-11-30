@@ -265,11 +265,18 @@ fn fehler(g: &Geteilt, msg: String) {
 /// The worker: fetch, load, warm up, then one network step per input step.
 fn arbeiter(dir: PathBuf, g: Arc<Geteilt>, rx: Receiver<Auftrag>, tx: Sender<(u64, Vec<f32>)>) {
     let pfad = dir.join(MODEL_FILE);
-    if !pfad.exists() {
-        setze(&g, S_DOWNLOAD);
-        if let Err(e) = herunterladen(&pfad, &g) {
-            fehler(&g, format!("model download failed: {e}"));
-            return;
+    {
+        // One download at a time: every receive chain has a stream of its
+        // own, and two writing the same `.part` file both lose.
+        static DOWNLOAD: Mutex<()> = Mutex::new(());
+        let _one = DOWNLOAD.lock().unwrap_or_else(|e| e.into_inner());
+        if !pfad.exists() {
+            setze(&g, S_DOWNLOAD);
+            if let Err(e) = herunterladen(&pfad, &g) {
+                let _ = std::fs::remove_file(pfad.with_extension("part"));
+                fehler(&g, format!("model download failed: {e}"));
+                return;
+            }
         }
     }
     setze(&g, S_LADEN);

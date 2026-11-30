@@ -2006,7 +2006,7 @@ pub enum NrLevel {
     Nr2Low,
     Nr2Med,
     Nr2High,
-    // Voice (Inworld Voice Isolator, `sdroxide-voili`) — appended in v226,
+    // Voice (Inworld Voice Isolator, `sdroxide-voili`) — appended in v231,
     // discriminants 16..18.
     VoiceLow,
     VoiceMed,
@@ -2204,10 +2204,6 @@ impl NrLevel {
         }
     }
 
-    /// DeepFilterNet's attenuation limit, in dB — the most it may take out of
-    /// any band. A limit rather than a wet/dry blend because it is the knob the
-    /// network itself exposes: a capped mask still tracks the speech, where a
-    /// dry blend at 45 % puts 45 % of the noise back with it.
     /// Voice's share of the original in its output, by strength: 20 % at Low,
     /// 5 % at Med, none at High. The original carries what the voice model
     /// takes for noise and all above the 6 kHz band it is run over; at High
@@ -2224,6 +2220,10 @@ impl NrLevel {
         }
     }
 
+    /// DeepFilterNet's attenuation limit, in dB — the most it may take out of
+    /// any band. A limit rather than a wet/dry blend because it is the knob the
+    /// network itself exposes: a capped mask still tracks the speech, where a
+    /// dry blend at 45 % puts 45 % of the noise back with it.
     pub fn df_atten_db(self) -> f32 {
         match self {
             NrLevel::DfLow => 6.0,
