@@ -874,8 +874,11 @@ menu. Ordinary dragging and keyboard adjustment still work.
     earlier. A fill dies away like a reverberation and never holds more
     energy than the sound before the gap. At 0 the memory is off and MRC
     runs without it; above 0 it adds half a second of delay. Speech has no
-    repetitions to draw on and is spared on its own. MRC is remembered for
-    SAM; Grad is not.
+    repetitions to draw on and is spared on its own. While the **Voice** noise
+    reduction runs, the memory rests and Grad greys out: a fill continues
+    from a moment before, and Voice makes the syllable it brings back clear,
+    so the voice would jump back at every fade. MRC is remembered for SAM;
+    Grad is not.
 
 - **BIN** (CW and SSB) — **binaural** audio: the receive passband spread across
   the two ears, so that a signal's *pitch* becomes a *direction*. Whatever sits
