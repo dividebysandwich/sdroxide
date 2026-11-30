@@ -1157,6 +1157,10 @@ impl eframe::App for SdroxideApp {
                 self.desired_at = now;
             }
             if self.sent_cfg.is_none() || now - self.desired_at >= CFG_DEBOUNCE_S {
+                let levels = |c: &SpectrumConfig| (c.db_floor, c.db_ceil);
+                if self.sent_cfg.as_ref().map(levels) != Some(levels(&ideal)) {
+                    self.levels_sent_at = now;
+                }
                 self.sent_cfg = Some(ideal);
                 cmds.push(Command::SetSpectrumCfg(ideal));
             }

@@ -1095,7 +1095,7 @@ impl SdroxideApp {
     /// zoomed off-screen (e.g. a strong broadcaster) don't skew the levels —
     /// the emitted frame carries slack beyond the view. `None` when there is no
     /// frame to measure yet.
-    fn wanted_levels(&self) -> Option<(f32, f32)> {
+    fn wanted_levels(&self, now: f64) -> Option<(f32, f32)> {
         let f = self.frame.as_ref()?;
         let n = f.bins.len();
         if n == 0 || f.span_hz <= 0.0 {
@@ -1108,6 +1108,9 @@ impl SdroxideApp {
         let slice = if i_hi > i_lo { &f.bins[i_lo..i_hi] } else { &f.bins[..] };
         let look = self.view.look();
         let (floor, ceil) = pick_levels(slice, f.db_floor, f.db_ceil)?;
+        // The fit is taken in true dB; the floor asked for is the one before
+        // the engine moved it with the resolution (see `floor_shift_db`).
+        let floor = floor - self.floor_shift_db(now);
         // REASSIGN draws the cells it leaves in place `reassign_dim_db` darker,
         // and with the gate at ten times the median that is nearly all of the
         // noise: the waterfall's ground lies about that much under the frame
@@ -1123,6 +1126,34 @@ impl SdroxideApp {
         Some((floor, ceil))
     }
 
+    /// How far the engine has moved the floor of the picture on screen from
+    /// the one asked for.
+    ///
+    /// A receive frame is drawn with its floor following the noise as the
+    /// resolution changes on a zoom, so the noise keeps its colour (see
+    /// `SpectrumAnalyzer::set_noise_ref_hz`); the frame names the floor it was
+    /// drawn over. The view keeps the floor it asked for, at the reference
+    /// resolution, and what the rail shows and what a fit measures are moved
+    /// by this much.
+    ///
+    /// Read off a frame only while the levels have stood still long enough
+    /// for the frames to be drawn over them: a frame still on its way from
+    /// before a change would put the old floor down as a shift, and the rail
+    /// being dragged would wander with it. A frame whose ceiling is not the
+    /// one asked for (the TX monitor) says nothing about it either. In
+    /// between, the last shift read stands.
+    pub(in crate::app) fn floor_shift_db(&self, now: f64) -> f32 {
+        const SETTLE_S: f64 = 0.3;
+        if let (Some(f), Some(c)) = (self.frame.as_ref(), self.sent_cfg.as_ref()) {
+            let settled = now - self.levels_sent_at >= SETTLE_S
+                && (c.db_floor, c.db_ceil) == (self.view.db_floor, self.view.db_ceil);
+            if settled && f.db_ceil == c.db_ceil {
+                self.floor_shift.set(f.db_floor - c.db_floor);
+            }
+        }
+        self.floor_shift.get()
+    }
+
     /// Fit the floor/ceiling now, on the operator's say-so (the FIT chip): it
     /// lands in one go, with none of the interval, settle wait or glide that
     /// pace a fit nobody asked for. With no frame to measure yet the fit is
@@ -1130,7 +1161,7 @@ impl SdroxideApp {
     /// fits as soon as one does.
     pub(in crate::app) fn fit_levels_now(&mut self, now: f64) {
         self.fit.gliding = false;
-        let Some(want) = self.wanted_levels() else {
+        let Some(want) = self.wanted_levels(now) else {
             // Nothing to measure yet. Leave the fit queued and clear of the
             // interval, so the first frame to arrive is fitted to.
             self.fit.pending = true;
@@ -1228,7 +1259,7 @@ impl SdroxideApp {
         if now - self.fit.stepped_at < FIT_STEP_S || now - self.fit.changed_at < FIT_SETTLE_S {
             return;
         }
-        let Some(want) = self.wanted_levels() else { return };
+        let Some(want) = self.wanted_levels(now) else { return };
         self.fit.stepped_at = now;
         let measured = average_in(self.fit.avg, want);
         self.fit.avg = Some(measured);
