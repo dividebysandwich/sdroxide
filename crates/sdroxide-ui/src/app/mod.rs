@@ -464,6 +464,12 @@ pub struct SdroxideApp {
     /// Result of the last PlutoSDR "Test connection".
     pluto_test_result: Option<TestOutcome>,
     seen_first_state: bool,
+    /// The decimations this screen's DEC chip has asked for and not yet seen
+    /// land. A change it did not ask for — `L SPECTRUM_SPAN` over rigctl,
+    /// another client — refits the view to the whole new span; one it did ask
+    /// for keeps the operator's zoom, as before. See `DecimAsks` and
+    /// `refit_on_outside_span_change` in `spectrum.rs`.
+    decim_asks: spectrum::DecimAsks,
     show_memories: bool,
     /// The RDS window. Opened from the RDS chip in the receive menu, which only
     /// appears on WFM.
@@ -1802,6 +1808,7 @@ impl SdroxideApp {
             pluto_devices: Vec::new(),
             pluto_test_result: None,
             seen_first_state: false,
+            decim_asks: spectrum::DecimAsks::default(),
             show_memories: false,
             show_rds: false,
             show_drm: false,
