@@ -1411,7 +1411,7 @@ impl HpsdrIoRxInput {
         }
     }
 
-    pub fn label(self) -> &'static str {
+    pub const fn label(self) -> &'static str {
         match self {
             HpsdrIoRxInput::Radio => "Radio's own input",
             HpsdrIoRxInput::IoBoard => "IO board J9",

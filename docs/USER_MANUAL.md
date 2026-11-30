@@ -1116,7 +1116,8 @@ socket, no receive aerial and no remote power never sees it.
   *changing your mind*, and the band memory is what saves you from having to.
   It appears only where there is a choice of sockets: an IC-7300MK2 has one,
   and shows **RX ANT** alone.
-  On a Hermes-Lite 2 with an HL2IOBoard, a fixed-width chip cycles through
+  Whenever an HL2IOBoard is detected on a Hermes-Lite 2, a fixed-width chip
+  cycles through
   **ANT** (the radio's own input), **AuxRF** (the IO board input), and **AuxRF+PS**
   (J9 with PureSignal on transmit). Hover for the full input names.
 - **PA** — the Hermes-Lite 2's onboard power amplifier: click to toggle,
@@ -9303,7 +9304,8 @@ does not choose the receive port: that is remembered **per band** already, so
 selecting the transverter's antenna once on the band leaves it there
 ([6.2](#62-radio-choosing-and-configuring-the-rig)). On a Hermes-Lite 2 with an
 HL2IOBoard that means its **IO board RX input** — offered on the ANT control
-once the setting is moved off *Radio's own input* ([6.2.3](#623-hpsdr-network-radios)).
+whenever the board is detected, including when *Radio's own input* is selected
+([6.2.3](#623-hpsdr-network-radios)).
 
 The one exception is an **ELAD FDM-DUO**, whose 0 dBm RF OUT port is made for a
 transverter: there the table has an extra **RF OUT** column, and a ticked row
@@ -10738,11 +10740,12 @@ going out.
   you have wired the IO board's own SMA jacks: J9 can replace the radio's receive
   input, and J10 is a PureSignal (transmit sample) input. Selecting **IO board
   J9** with nothing connected to it leaves the receiver deaf. Takes effect on
-  *Apply / reconnect*. Once it is set to one of the J9 choices, the three inputs
-  also appear on the receiver's **ANT** control and are remembered **per band**
+  *Apply / reconnect*. Whenever the IO board is detected, the three inputs
+  appear on the receiver's **ANT** control and are remembered **per band**
   like any other receiving antenna — so a transverter band can listen on J9
-  while HF stays on the radio's own jack. Left at *Radio's own input*, no ANT
-  control is shown, because an HL2 that has never used J9 has nothing there.
+  while HF stays on the radio's own jack. The selector remains visible with
+  *Radio's own input* selected; no prior J9 selection in Settings is needed.
+  No selector is shown if the IO board is not detected.
 
 > **Help wanted — the HPSDR backend is not fully tested yet.** 
 > If you own an HPSDR board, you can help by running with diagnostic logging 

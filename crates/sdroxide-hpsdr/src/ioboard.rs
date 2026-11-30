@@ -333,7 +333,12 @@ impl IoBoard {
             None => (None, None),
         };
 
-        crate::net::HpsdrTunerStatus { present, raw_status, updated_at }
+        crate::net::HpsdrTunerStatus {
+            io_board_present: matches!(self.presence, Presence::Present),
+            present,
+            raw_status,
+            updated_at,
+        }
     }
 
     /// Move the receive input while running.
@@ -896,6 +901,22 @@ mod tests {
     }
 
     #[test]
+    fn io_board_presence_is_published_without_a_tuner() {
+        let mut board = IoBoard::new(HpsdrIoRxInput::Radio);
+        let now = Instant::now();
+        assert!(!board.status_snapshot().io_board_present);
+
+        request_tuner_discovery(&mut board, now);
+        assert!(board.status_snapshot().io_board_present);
+        assert_eq!(board.status_snapshot().present, None);
+
+        ack(&mut board, now, [9, 7, TUNER_ABSENT, 0x00]);
+        let status = board.status_snapshot();
+        assert!(status.io_board_present);
+        assert_eq!(status.present, Some(false));
+    }
+
+    #[test]
     fn generic_tuner_discovery_detects_present_tuner_and_firmware_version() {
         let mut board = IoBoard::new(HpsdrIoRxInput::Radio);
         let now = Instant::now();
@@ -1109,6 +1130,7 @@ mod tests {
             now += PROBE_INTERVAL;
         }
         assert_eq!(board.presence, Presence::Absent);
+        assert!(!board.status_snapshot().io_board_present);
         // And never touches the bus again, however long it runs or however far
         // the operator tunes.
         for _ in 0..50 {

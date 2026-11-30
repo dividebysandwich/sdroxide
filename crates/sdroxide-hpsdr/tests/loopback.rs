@@ -255,6 +255,7 @@ fn p1_loopback_rx() {
     });
     let writes = i2c_seen.lock().unwrap().clone();
     assert!(told, "the IO board should be told the transmit frequency, got {writes:02X?}");
+    assert!(handle.tuner_status().io_board_present, "the detected IO board reaches the source");
     // First contact clears the board: its registers are static and may hold
     // whatever the last program to drive it left behind.
     assert_eq!(writes[0], (5, 1), "REG_CONTROL = 1 resets the board first");

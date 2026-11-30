@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use sdroxide_dsp::{Decimator, PureSignal};
 use sdroxide_hpsdr::{HpsdrAtuCommandResult, HpsdrBoard, HpsdrRx, LNA_GAIN_ELEMENT};
 use sdroxide_radio::{Complex32, ControlUpdate, IqSource, RadioError, Result};
+use sdroxide_types::HpsdrIoRxInput;
 
 use crate::device_registry::{DeviceKey, SharedDevice, registry};
 
@@ -51,6 +52,19 @@ fn atu_operation_deadline_expired(started_at: Instant, now: Instant) -> bool {
 
 fn atu_status_requests_rf(status: u8, operation: Option<AtuOperation>) -> bool {
     status == 0xEE && operation == Some(AtuOperation::Tune)
+}
+
+fn io_input_antennas(
+    input: Option<HpsdrIoRxInput>,
+    io_board_present: bool,
+) -> Option<&'static [&'static str]> {
+    input?;
+    const INPUTS: [&str; 3] = [
+        HpsdrIoRxInput::Radio.label(),
+        HpsdrIoRxInput::IoBoard.label(),
+        HpsdrIoRxInput::IoBoardPureSignal.label(),
+    ];
+    Some(if io_board_present { &INPUTS } else { &[] })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -264,14 +278,9 @@ impl HpsdrSource {
                 );
             }
         }
-        // Offered only where an operator has said J9 is wired — moving the
-        // setting off the radio's own input is that statement. A board with
-        // nothing on J9 is deaf there, so the choice is not put on the panel of
-        // an HL2 that has never used it.
-        let io_rx_input = (board.protocol() == 1
-            && board.has_io_board()
-            && cfg.ddc == 0
-            && cfg.io_rx_input != sdroxide_types::HpsdrIoRxInput::Radio)
+        // Keep the configured input even at its default. The selector is
+        // published when the accessory bus probe finds an IO board.
+        let io_rx_input = (board.protocol() == 1 && board.has_io_board() && cfg.ddc == 0)
             .then_some(cfg.io_rx_input);
         let pa = (cfg.ddc == 0 && board.has_switchable_pa()).then_some(cfg.pa_enable);
         Ok(HpsdrSource {
@@ -323,7 +332,7 @@ impl HpsdrSource {
     /// Whether the HL2IOBoard's receive inputs are offered as receive antennas,
     /// so the band memory keeps one per band (issue #292).
     pub fn io_inputs_offered(&self) -> bool {
-        self.io_rx_input.is_some()
+        self.learned_antennas().is_some_and(|inputs| !inputs.is_empty())
     }
 
     /// Whether this source owns a Protocol 1 accessory board that can
@@ -828,6 +837,13 @@ impl IqSource for HpsdrSource {
         self.io_rx_input.map_or_else(String::new, |i| i.label().to_string())
     }
 
+    fn learned_antennas(&self) -> Option<&'static [&'static str]> {
+        io_input_antennas(
+            self.io_rx_input,
+            self.rx.as_ref().is_some_and(|rx| rx.tuner_status().io_board_present),
+        )
+    }
+
     fn set_pa_enable(&mut self, on: bool) -> bool {
         if self.pa.is_none() {
             return false;
@@ -1101,6 +1117,20 @@ impl IqSource for HpsdrSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detected_io_board_offers_all_inputs_even_with_radio_selected() {
+        for input in HpsdrIoRxInput::ALL {
+            assert_eq!(io_input_antennas(Some(input), false), Some(&[][..]));
+            assert_eq!(
+                io_input_antennas(Some(input), true),
+                Some(&HpsdrIoRxInput::ALL.map(|i| i.label())[..]),
+            );
+        }
+        for present in [false, true] {
+            assert_eq!(io_input_antennas(None, present), None);
+        }
+    }
 
     #[test]
     fn only_a_fresh_ee_status_during_tune_requests_rf() {
