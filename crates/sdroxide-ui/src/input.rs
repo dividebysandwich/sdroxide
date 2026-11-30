@@ -2093,8 +2093,7 @@ mod tests {
     #[test]
     fn absolute_floor_is_the_floor_as_drawn() {
         let mut state = RadioState::default();
-        let mut view = ViewState::default();
-        view.db_ceil = 0.0;
+        let mut view = ViewState { db_ceil: 0.0, ..Default::default() };
         let mut flags = [false; 6];
         let mut speech_acts = Vec::new();
         let mut ui = sink(&mut view, &mut flags, &mut speech_acts);
@@ -2108,7 +2107,6 @@ mod tests {
             &mut ui,
             &mut cmds,
         );
-        drop(ui);
         assert_eq!(view.db_floor, -60.0);
     }
 
