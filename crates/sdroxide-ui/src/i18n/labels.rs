@@ -161,6 +161,7 @@ impl Tr for ModeControl {
     fn tr(self) -> String {
         match self {
             ModeControl::Cat => tr!("mode-control-cat"),
+            ModeControl::CatData => tr!("mode-control-cat-data"),
             ModeControl::Radio => tr!("mode-control-radio"),
         }
     }

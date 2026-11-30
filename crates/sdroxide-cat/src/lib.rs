@@ -2552,7 +2552,32 @@ fn commanded_mode(cfg: &CatConfig, app_mode: Mode, dial_hz: Option<f64>) -> Opti
     }
     match cfg.mode_control {
         ModeControl::Cat => Some(app_mode),
+        ModeControl::CatData => Some(match app_mode {
+            Mode::Usb => Mode::Digu,
+            Mode::Lsb => Mode::Digl,
+            m => m,
+        }),
         ModeControl::Radio => None,
+    }
+}
+
+/// Translate the mode the rig reports into the mode the app should show.
+///
+/// With [`ModeControl::CatData`], the app sends USB as DIGU and LSB as DIGL.
+/// When the rig then reports DIGU or DIGL, that is just our own command
+/// echoed back, so we report USB or LSB instead. Otherwise the app would
+/// switch to DIGU.
+///
+/// `app_mode` is the mode the app last requested (`None` at startup). If the
+/// app is on DIGU or a digital mode, the rig's mode is passed through as is.
+fn reported_app_mode(cfg: &CatConfig, rig: Mode, app_mode: Option<Mode>) -> Mode {
+    if cfg.mode_control != ModeControl::CatData {
+        return rig;
+    }
+    match (rig, app_mode) {
+        (Mode::Digu, None | Some(Mode::Usb)) => Mode::Usb,
+        (Mode::Digl, None | Some(Mode::Lsb)) => Mode::Lsb,
+        _ => rig,
     }
 }
 
@@ -2699,6 +2724,8 @@ fn serial_thread(
     let mode_cmd = |app_mode: Mode, dial: Option<f64>| -> Option<Mode> {
         commanded_mode(&cfg, app_mode, dial)
     };
+    // The mode the app last requested. Needed by `reported_app_mode`.
+    let mut app_mode: Option<Mode> = None;
 
     loop {
         // (Re)open the port, retrying on failure.
@@ -2983,6 +3010,7 @@ fn serial_thread(
                         dial_hz = Some(hz);
                     }
                     Ok(CatCmd::Mode(m)) => {
+                        app_mode = Some(m);
                         if let Some(mm) = mode_cmd(m, dial_hz) {
                             let f = protocol.set_mode(mm);
                             if mode_memory.needs(&f) {
@@ -3831,6 +3859,16 @@ fn serial_thread(
                     }
                     continue;
                 }
+                // Keep the rig's real mode for the mode memory, and send the
+                // translated mode to the app.
+                let rig_mode = match u {
+                    CatUpdate::Mode(m) => Some(m),
+                    _ => None,
+                };
+                let u = match u {
+                    CatUpdate::Mode(m) => CatUpdate::Mode(reported_app_mode(&cfg, m, app_mode)),
+                    u => u,
+                };
                 // Forward only genuine changes (poll repeats otherwise).
                 let changed = match u {
                     CatUpdate::Freq(hz) => {
@@ -3848,7 +3886,7 @@ fn serial_thread(
                         // Also where the rig's mode is learned: what it reports is the truth about
                         // what it is in, and anything that isn't what we last set means the next
                         // mode command has to go out for real.
-                        mode_memory.reported(&protocol.set_mode(m));
+                        mode_memory.reported(&protocol.set_mode(rig_mode.unwrap_or(m)));
                         let c = emit_mode != Some(m);
                         if c {
                             emit_mode = Some(m);
@@ -4215,6 +4253,39 @@ mod tests {
     fn an_on_screen_digu_still_obeys_mode_control_not_digi_mode() {
         let cfg = CatConfig { digi_mode: DigiMode::Radio, ..CatConfig::default() };
         assert_eq!(commanded_mode(&cfg, Mode::Digu, Some(7_040_000.0)), Some(Mode::Digu));
+    }
+
+    /// With SSB via DATA, USB and LSB are sent as DIGU and DIGL.
+    /// All other modes are sent the same as with plain CAT.
+    #[test]
+    fn ssb_via_data_puts_the_sidebands_on_the_data_input() {
+        let cfg = CatConfig { mode_control: ModeControl::CatData, ..CatConfig::default() };
+        let plain = CatConfig { mode_control: ModeControl::Cat, ..CatConfig::default() };
+        let at = Some(7_150_000.0);
+        assert_eq!(commanded_mode(&cfg, Mode::Usb, at), Some(Mode::Digu));
+        assert_eq!(commanded_mode(&cfg, Mode::Lsb, at), Some(Mode::Digl));
+        for m in [Mode::Cw, Mode::Am, Mode::Nfm, Mode::Digu, Mode::Digl, Mode::Ft8, Mode::Rade] {
+            assert_eq!(commanded_mode(&cfg, m, at), commanded_mode(&plain, m, at), "{m:?}");
+        }
+    }
+
+    /// With SSB via DATA, a rig reporting DIGU while the app is on USB is
+    /// shown as USB, so the app stays on USB. Plain USB from the rig (the
+    /// operator switched to the microphone) stays USB. If the app is on DIGU
+    /// or a digital mode, the rig's mode is passed through.
+    #[test]
+    fn ssb_via_data_reads_the_data_position_back_as_the_sideband() {
+        let cfg = CatConfig { mode_control: ModeControl::CatData, ..CatConfig::default() };
+        assert_eq!(reported_app_mode(&cfg, Mode::Digu, Some(Mode::Usb)), Mode::Usb);
+        assert_eq!(reported_app_mode(&cfg, Mode::Digl, Some(Mode::Lsb)), Mode::Lsb);
+        assert_eq!(reported_app_mode(&cfg, Mode::Digu, None), Mode::Usb);
+        assert_eq!(reported_app_mode(&cfg, Mode::Usb, Some(Mode::Usb)), Mode::Usb);
+        assert_eq!(reported_app_mode(&cfg, Mode::Digu, Some(Mode::Digu)), Mode::Digu);
+        assert_eq!(reported_app_mode(&cfg, Mode::Digu, Some(Mode::Ft8)), Mode::Digu);
+        assert_eq!(reported_app_mode(&cfg, Mode::Digl, Some(Mode::Usb)), Mode::Digl);
+        // Under plain CAT nothing is translated.
+        let plain = CatConfig { mode_control: ModeControl::Cat, ..CatConfig::default() };
+        assert_eq!(reported_app_mode(&plain, Mode::Digu, Some(Mode::Usb)), Mode::Digu);
     }
 
     /// The digital modes' sideband choice is not disturbed by how CW is keyed.

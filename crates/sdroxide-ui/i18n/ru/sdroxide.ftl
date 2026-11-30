@@ -5451,6 +5451,7 @@ rtl-sdr-agc-rtl = Цифровой AGC RTL
 rtl-sdr-agc-both = AGC тюнера + RTL
 mode-control-cat = CAT
 mode-control-radio = Управляется радио
+mode-control-cat-data = CAT, SSB через DATA (DIG-U/L)
 line-state-none = Нет
 line-state-high = Высокий
 line-state-low = Низкий

@@ -6030,6 +6030,7 @@ rtl-sdr-agc-rtl = RTL digital AGC
 rtl-sdr-agc-both = Tuner + RTL AGC
 mode-control-cat = CAT
 mode-control-radio = Radio controlled
+mode-control-cat-data = CAT, SSB via DATA (DIG-U/L)
 external-ptt-allow = Allow
 external-ptt-disable = Disable
 line-state-none = None

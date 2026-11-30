@@ -5885,6 +5885,7 @@ rtl-sdr-agc-rtl = RTL-Digital-AGC
 rtl-sdr-agc-both = Tuner- + RTL-AGC
 mode-control-cat = CAT
 mode-control-radio = Radio-gesteuert
+mode-control-cat-data = CAT, SSB über DATA (DIG-U/L)
 line-state-none = Keine
 line-state-high = Hoch
 line-state-low = Niedrig

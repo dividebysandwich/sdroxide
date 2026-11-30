@@ -5389,6 +5389,7 @@ rtl-sdr-agc-rtl = RTL 数字 AGC
 rtl-sdr-agc-both = 调谐器 + RTL AGC
 mode-control-cat = CAT
 mode-control-radio = 由电台控制
+mode-control-cat-data = CAT，SSB 经 DATA (DIG-U/L)
 line-state-none = 无
 line-state-high = 高
 line-state-low = 低

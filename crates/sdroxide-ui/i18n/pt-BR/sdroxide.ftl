@@ -5463,6 +5463,7 @@ rtl-sdr-agc-rtl = AGC digital do RTL
 rtl-sdr-agc-both = AGC do sintonizador + RTL
 mode-control-cat = CAT
 mode-control-radio = Controlado pelo rádio
+mode-control-cat-data = CAT, SSB via DATA (DIG-U/L)
 line-state-none = Nenhum
 line-state-high = Alto
 line-state-low = Baixo

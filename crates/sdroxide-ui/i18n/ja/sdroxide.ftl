@@ -5400,6 +5400,7 @@ rtl-sdr-agc-rtl = RTL デジタル AGC
 rtl-sdr-agc-both = チューナー + RTL AGC
 mode-control-cat = CAT
 mode-control-radio = 無線機が制御
+mode-control-cat-data = CAT、SSBをDATAで (DIG-U/L)
 line-state-none = なし
 line-state-high = High
 line-state-low = Low

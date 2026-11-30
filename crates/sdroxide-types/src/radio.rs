@@ -866,13 +866,27 @@ pub enum ModeControl {
     Cat,
     /// The operator sets the mode on the radio; the app just follows it.
     Radio,
+    /// Like [`ModeControl::Cat`], but USB and LSB are sent to the rig as its
+    /// data modes (DIG-U/DIG-L, USB-D, PKTUSB). Some rigs, like the Xiegu
+    /// G90, only use the audio from the computer in their data modes.
+    ///
+    /// The app itself stays on USB or LSB, so the logbook and the reporter
+    /// show the real mode. If the operator presses USB or LSB on the radio to
+    /// use its microphone, the app accepts that and does not switch back
+    /// until it sets a mode again.
+    ///
+    /// This variant is added at the end on purpose: that way the encoding of
+    /// the other variants does not change, and no new protocol version is
+    /// needed.
+    CatData,
 }
 
 impl ModeControl {
-    pub const ALL: [ModeControl; 2] = [ModeControl::Cat, ModeControl::Radio];
+    pub const ALL: [ModeControl; 3] = [ModeControl::Cat, ModeControl::CatData, ModeControl::Radio];
     pub fn label(self) -> &'static str {
         match self {
             ModeControl::Cat => "CAT",
+            ModeControl::CatData => "CAT, SSB via DATA (DIG-U/L)",
             ModeControl::Radio => "Radio controlled",
         }
     }
@@ -6737,6 +6751,21 @@ impl BandDriveTrim {
             return 1.0;
         }
         10f32.powf(db / if drive_is_power { 10.0 } else { 20.0 })
+    }
+}
+
+#[cfg(test)]
+mod mode_control_tests {
+    use super::*;
+
+    /// Adding `CatData` must not change how the other variants are encoded.
+    /// This is why it needs no new protocol version.
+    #[test]
+    fn mode_control_keeps_its_encoding() {
+        let enc = |m: ModeControl| postcard::to_allocvec(&m).unwrap();
+        assert_eq!(enc(ModeControl::Cat), vec![0]);
+        assert_eq!(enc(ModeControl::Radio), vec![1]);
+        assert_eq!(enc(ModeControl::CatData), vec![2]);
     }
 }
 

@@ -5462,6 +5462,7 @@ rtl-sdr-agc-rtl = CAG numérique RTL
 rtl-sdr-agc-both = CAG accord + RTL
 mode-control-cat = CAT
 mode-control-radio = Contrôlé par la radio
+mode-control-cat-data = CAT, BLU via DATA (DIG-U/L)
 line-state-none = Aucun
 line-state-high = Haut
 line-state-low = Bas
