@@ -283,6 +283,11 @@ pub(crate) struct Latest {
     /// second, but one that has landed or gone out of range sends nothing, and
     /// a client that attached later would never see where it went.
     pub sonde_status: Option<Box<sdroxide_types::SondeStatus>>,
+    /// What the HFDL decoder has heard. Replayed on connect like the vessel
+    /// table: a ground station squitters only every ~32 s and an aircraft may
+    /// say nothing for minutes, so a client that attached without it would show
+    /// DECODING OFF and an empty map in front of a working decoder.
+    pub hfdl_status: Option<Box<sdroxide_types::HfdlStatus>>,
     /// What the DRM decoder has made of the broadcast currently tuned. Replayed
     /// on connect for the same reason as `rds`: a station's label and the
     /// transmission's parameters are standing conditions, and a client that
@@ -1199,9 +1204,11 @@ fn handle_event(shared: &Shared, ev: RadioEvent) {
             // own hardware locally, so there is no `ServerMsg` variant for
             // this yet — see `RadioEvent::Qo100Status`'s own doc.
             RadioEvent::Qo100Status(_) => None,
-            // Native-only for the same reason as QO-100 above — the live HFDL
-            // decode log is engine-internal, bridged nowhere yet.
-            RadioEvent::HfdlStatus(_) => None,
+            RadioEvent::HfdlStatus(st) => {
+                let st = Box::new(st);
+                latest.hfdl_status = Some(st.clone());
+                Some(ServerMsg::HfdlStatus(st))
+            }
             // Not kept for replay: each carries only the lines new since the
             // last, so a client that attaches late picks the picture up from
             // the next ones.
