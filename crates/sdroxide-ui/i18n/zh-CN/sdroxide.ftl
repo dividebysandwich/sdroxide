@@ -570,6 +570,7 @@ settings-controls-points-per-step = 每步的平滑滚动量
 settings-controls-points-per-step-hover = 多少点平滑滚动算作一步：触控板、无段落感的拇指滚轮、把一格分成几段上报的滚轮。数值越小越快。按整格上报的滚轮无论此值如何，都是一格一步。
 settings-controls-zoom-rate = 缩放速率
 settings-controls-click-tune-rounding = 点击调谐取整
+settings-controls-click-tune-rounding-cw = 点击调谐取整（CW）
 settings-controls-invert-wheel-direction = 反转滚轮方向
 settings-controls-left-drag-tunes-well-pans = 左键拖动同时调谐和平移
 settings-controls-off-makes-left-drag-pan = 关闭后，左键拖动仅平移视图，与右键拖动相同。
@@ -825,8 +826,6 @@ settings-relay-line = 线路
 settings-relay-transmitting = 发射时为
 settings-relay-high-line = 高电平
 settings-relay-most-opto-isolated-interfaces-pull = 大多数光隔离接口会在电台按键时把线路拉低，因此通常应关闭此项
-settings-relay-belongs-radio = 所属电台
-settings-relay-which-radio-tab-sensed-transceiver = 被检测的收发信机属于哪个电台选项卡。在只有一台电台的站点上，此项为 1，且不影响任何内容。
 settings-relay-needs-serial-port-handshake-lines = 需要串口——握手线路位于其上。
 settings-relay-wiring-only-fail-safe-survives = 只有接线才是能够在本程序失效后仍然有效的故障保护。
 settings-relay-choose-tx-closes-so-de = 选择“发射时闭合”，使得*失电*的触点恰是你所需的状态：当板卡被拔掉、计算机关机或 sdroxide 未运行时。若接线使失电即接地，则继电器失效时接收机会失聪——令人烦恼，但安全。若接线方式相反，继电器失效加上一次发射，前端就会损坏。若其后接的是真正的功放，请选择前一种。
@@ -1043,6 +1042,7 @@ settings-profiles-delete = 删除“{ $name }”
 
 settings-relay-not-usable = 尚不可用：{ $why }
 settings-relay-receiving = 接收中
+settings-relay-owned-by-this-radio = 已分配给此电台
 settings-relay-rx-tx-words = { $rx } / 发射 { $tx }
 
 ## 设置窗口，服务器：带数值填充的消息
@@ -1855,8 +1855,6 @@ settings-radio-both-tuners-running-api-fixes = 当两个调谐器都运行时，
 settings-radio-rates-below-2-msps-run = 低于 2 Msps 的速率会让 ADC 以 2 Msps 运行，并在服务中进行抽取。在“应用”后生效。
 settings-radio-reduced-adc-resolution = {"  "}（降低的 ADC 分辨率）
 topbar-sdrplay-if-hint = 单调谐器以低中频 (1.620 MHz) 代替零中频运行：中心无直流尖峰、本振泄漏和镜像。2 Msps 以下默认开启；更高速率以零中频运行，在此点击将切换为低中频 2 Msps。切换会重新打开电台。
-topbar-sdrplay-if-low-hint = 低中频 (1.620 MHz)：中心无直流尖峰、本振泄漏和镜像。点击：零中频，用于 2 Msps 以上。
-topbar-sdrplay-if-zero-hint = 零中频：中心的直流尖峰、本振泄漏和镜像看起来像信号。将带宽降到 2 Msps 以使用低中频、避免这些伪影：点击。
 topbar-sdrplay-if-dual = 双调谐器运行的 RSPduo 本来就是低中频
 settings-radio-if-bandwidth = 中频带宽
 settings-radio-low-if = 低中频
@@ -2162,10 +2160,6 @@ topbar-radio-s-own-power-switch =
     要让“开”的指令能够生效，电台的控制端在关闭期间必须保持唤醒：即局域网上的“网络控制”，或在前面板关机、但仍由市电供电的机器上的 CI-V 端口。
 topbar-switch-radio = 开启电台
 topbar-switch-radio-off-audio-meters = 关闭电台。音频和表头随之停止。
-topbar-what-second-aerial-click-swap =
-    第二根天线的用途——点击即可切换。
-
-    “消除”会在增益、相位和延迟上将其从第一根天线中减去，使本地噪声源在两者上都对齐：这是降噪移相器的 DSP 形式。“合并”则以相互增强的相位把两者相加，并按各自的接收质量加权——即分集接收，用于填补衰落。
 topbar-hold = 保持
 topbar-stop-filter-moving-reach-moment = 让滤波器停止移动。一旦出现零点就应使用它：若滤波器持续自适应，它会重新对准变得最响的任何东西，而在安静的频段上，那往往就是你正在收听的电台。
 topbar-restart = 重新开始
@@ -5985,9 +5979,6 @@ textmodem-psk-coded-hint =
            *[other] 个载波
         }，{ $code }，带宽 { $bw } Hz
 
-topbar-sk-filter-after-nr-hint = SK 位于 RNN/DFNR 之后——因而也在 AGC 之后：滤波器削去的电平不会恢复（见旁边的提升）；关闭：位于恢复电平的 AGC 之前
-topbar-sk-filter-boost-hint = SK 滤波后的提升 0–18 dB（5 dB），在满刻度以下软限幅：NR 之后没有任何环节恢复滤波器削去的电平
-topbar-sk-filter-boost-before-nr = NR 之前由 AGC 恢复电平；提升仅在 NR 之后生效
 
 ## hfdl：地面站（src/app/hfdl.rs）
 

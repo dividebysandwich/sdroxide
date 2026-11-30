@@ -153,6 +153,12 @@ impl SeenDecodes {
             if !m.complete && !cfg.decodes.js8_partial {
                 continue;
             }
+            // A message still arriving with no text yet: speaking it now would
+            // say only the call, and the key below would then keep the whole
+            // message from ever being read.
+            if !m.complete && m.text.trim().is_empty() {
+                continue;
+            }
             let key = fnv1a(
                 format!("{}|{}|{}", m.from, m.first_slot_utc, m.audio_hz.round() as i64).as_bytes(),
             );

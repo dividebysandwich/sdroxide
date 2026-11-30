@@ -449,7 +449,9 @@ impl FlexHandle {
             Some(r) => {
                 fallback = bind_fallback(&trace);
                 trace.note(format!(
-                    "THE RADIO REFUSED `client udpport {udp_port}` (0x{:08X}{}).                      It will stream to whatever port it last recorded, which is not                      one we asked for — expect no spectrum.",
+                    "THE RADIO REFUSED `client udpport {udp_port}` (0x{:08X}{}). \
+                     It will stream to whatever port it last recorded, which is not \
+                     one we asked for — expect no spectrum.",
                     r.code,
                     if r.body.trim().is_empty() {
                         String::new()
@@ -2065,7 +2067,9 @@ impl DataThread {
                                 class_id = h.has_class_id,
                                 tsi = h.tsi,
                                 tsf = h.tsf,
-                                "DAX I/Q packet header is not the length this backend assumes —                                  the I/Q is being read out of step, which mirrors the spectrum                                  (issue #368)"
+                                "DAX I/Q packet header is not the length this backend assumes — \
+                                 the I/Q is being read out of step, which mirrors the spectrum \
+                                 (issue #368)"
                             );
                         }
                         iq.clear();

@@ -631,6 +631,10 @@ pub struct WheelSettings {
     pub zoom_rate: f32,
     /// Rounding applied by click-to-tune.
     pub click_tune_step_hz: f64,
+    /// The same for CW, where a click turns the dial to put the signal on the
+    /// sidetone pitch. Separate because there the rounding is the amount the
+    /// signal ends up beside that pitch.
+    pub cw_click_tune_step_hz: f64,
     /// Left-drag on the panadapter drags the tuning along with the view.
     pub drag_tunes: bool,
     /// Per-digit scroll stepping on the frequency readout.
@@ -656,6 +660,7 @@ impl Default for WheelSettings {
             tune_step_hz: 100.0,
             zoom_rate: 1.0,
             click_tune_step_hz: 10.0,
+            cw_click_tune_step_hz: 1.0,
             drag_tunes: true,
             digit_wheel: true,
             points_per_step: 30.0,

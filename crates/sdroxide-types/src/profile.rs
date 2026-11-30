@@ -58,6 +58,8 @@ pub struct ModeProfile {
     pub sam_sideband: Option<crate::SamSideband>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sam_mrc_tau_s: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sam_mem_boost: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wfm_stereo: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -109,6 +111,7 @@ impl ModeProfile {
             && self.auto_notch.is_none()
             && self.sam_sideband.is_none()
             && self.sam_mrc_tau_s.is_none()
+            && self.sam_mem_boost.is_none()
             && self.wfm_stereo.is_none()
             && self.fm_decrackle.is_none()
             && self.fm_deemph.is_none()
@@ -135,6 +138,7 @@ impl ModeProfile {
             auto_notch: self.auto_notch.or(base.auto_notch),
             sam_sideband: self.sam_sideband.or(base.sam_sideband),
             sam_mrc_tau_s: self.sam_mrc_tau_s.or(base.sam_mrc_tau_s),
+            sam_mem_boost: self.sam_mem_boost.or(base.sam_mem_boost),
             wfm_stereo: self.wfm_stereo.or(base.wfm_stereo),
             fm_decrackle: self.fm_decrackle.or(base.fm_decrackle),
             fm_deemph: self.fm_deemph.or(base.fm_deemph),
@@ -180,6 +184,9 @@ impl ModeProfile {
         }
         if self.sam_mrc_tau_s == default.sam_mrc_tau_s {
             self.sam_mrc_tau_s = None;
+        }
+        if self.sam_mem_boost == default.sam_mem_boost {
+            self.sam_mem_boost = None;
         }
         if self.wfm_stereo == default.wfm_stereo {
             self.wfm_stereo = None;
@@ -236,6 +243,7 @@ impl ModeProfile {
             && self.auto_notch.is_none_or(|v| v == rx.auto_notch)
             && self.sam_sideband.is_none_or(|v| v == rx.sam_sideband)
             && self.sam_mrc_tau_s.is_none_or(|v| v == rx.sam_mrc_tau_s)
+            && self.sam_mem_boost.is_none_or(|v| v == rx.sam_mem_boost)
             && self.wfm_stereo.is_none_or(|v| v == rx.wfm_stereo)
             && self.fm_decrackle.is_none_or(|v| v == rx.fm_decrackle)
             && self.fm_deemph.is_none_or(|v| v == rx.fm_deemph)
@@ -281,6 +289,10 @@ impl ModeProfile {
         if let Some(v) = self.sam_mrc_tau_s {
             rx.sam_mrc_tau_s = crate::sam_mrc_tau_snap(v);
         }
+        if let Some(v) = self.sam_mem_boost {
+            let (lo, hi) = crate::SAM_MEM_BOOST_RANGE;
+            rx.sam_mem_boost = v.clamp(lo, hi);
+        }
         if let Some(v) = self.wfm_stereo {
             rx.wfm_stereo = v;
         }
@@ -325,13 +337,87 @@ impl ModeProfile {
 
 /// Every mode's remembered overrides, as `modeprofiles.json`.
 ///
-/// The map is keyed by the mode's serialized name (`"Ft8"`), and unknown keys
-/// are kept rather than rejected: a file written by a build that knows a mode
-/// this one does not survives a round trip through this one.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+/// The map is keyed by the mode's serialized name (`"Ft8"`), and nothing this
+/// build cannot read is rejected or dropped: a mode it does not know, a field it
+/// does not know, and a value it does not know (an engine or SAM pick added by a
+/// later build) are kept verbatim in [`ModeProfiles::foreign`] and written back
+/// beside the fields it does know. So a file written by a newer build, or by
+/// one with patches of its own, survives a round trip through this one, and
+/// one unknown value no longer costs every other mode's settings.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ModeProfiles {
     pub modes: BTreeMap<String, ModeProfile>,
+    /// What this build could not read, by mode key: each entry exactly as it
+    /// stood in the file.
+    pub foreign: BTreeMap<String, serde_json::Map<String, serde_json::Value>>,
+}
+
+impl Serialize for ModeProfiles {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::Error;
+        let mut modes = serde_json::Map::new();
+        let keys: std::collections::BTreeSet<&String> =
+            self.modes.keys().chain(self.foreign.keys()).collect();
+        for k in keys {
+            let mut obj = match self.modes.get(k) {
+                Some(p) => match serde_json::to_value(p).map_err(S::Error::custom)? {
+                    serde_json::Value::Object(o) => o,
+                    _ => serde_json::Map::new(),
+                },
+                None => serde_json::Map::new(),
+            };
+            for (f, v) in self.foreign.get(k).into_iter().flatten() {
+                obj.entry(f.clone()).or_insert_with(|| v.clone());
+            }
+            modes.insert(k.clone(), serde_json::Value::Object(obj));
+        }
+        let mut top = serde_json::Map::new();
+        top.insert("modes".into(), serde_json::Value::Object(modes));
+        serde_json::Value::Object(top).serialize(s)
+    }
+}
+
+impl<'de> Deserialize<'de> for ModeProfiles {
+    /// Field by field: each `"field": value` is read on its own, so one this
+    /// build cannot read goes to [`ModeProfiles::foreign`] and takes nothing
+    /// else with it. Only a file that is not a JSON object of objects fails.
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+        let top = serde_json::Value::deserialize(d)?;
+        let mut out = ModeProfiles::default();
+        let modes = match top.get("modes") {
+            None | Some(serde_json::Value::Null) => return Ok(out),
+            Some(serde_json::Value::Object(m)) => m,
+            Some(_) => return Err(D::Error::custom("modes is not an object")),
+        };
+        for (key, entry) in modes {
+            let serde_json::Value::Object(fields) = entry else {
+                return Err(D::Error::custom(format!("modes.{key} is not an object")));
+            };
+            let mut profile = ModeProfile::default();
+            let mut foreign = serde_json::Map::new();
+            for (f, v) in fields {
+                let mut one = serde_json::Map::new();
+                one.insert(f.clone(), v.clone());
+                match serde_json::from_value::<ModeProfile>(serde_json::Value::Object(one)) {
+                    // A field this build knows, with a value it can read.
+                    Ok(p) if !p.is_empty() => profile = p.over(profile),
+                    // An unknown field (serde ignored it), a null, or a value
+                    // this build has no variant for.
+                    _ => {
+                        foreign.insert(f.clone(), v.clone());
+                    }
+                }
+            }
+            // Kept even when empty, as the plain map kept it: a mode entry
+            // round-trips whatever is in it.
+            out.modes.insert(key.clone(), profile);
+            if !foreign.is_empty() {
+                out.foreign.insert(key.clone(), foreign);
+            }
+        }
+        Ok(out)
+    }
 }
 
 impl ModeProfiles {
@@ -360,14 +446,17 @@ impl ModeProfiles {
         }
     }
 
-    /// Forget one mode's overrides.
+    /// Forget one mode's overrides, including any this build could not read.
     pub fn clear(&mut self, mode: Mode) {
-        self.modes.remove(&Self::key(mode));
+        let key = Self::key(mode);
+        self.modes.remove(&key);
+        self.foreign.remove(&key);
     }
 
-    /// Forget every mode's overrides.
+    /// Forget every mode's overrides, including any this build could not read.
     pub fn clear_all(&mut self) {
         self.modes.clear();
+        self.foreign.clear();
     }
 
     /// The defaults for `mode` with this station's overrides laid over them.
@@ -379,6 +468,52 @@ impl ModeProfiles {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A file from a build that knows more — a SAM pick and a field this one
+    /// has never heard of — loses nothing: the rest of that mode and every
+    /// other mode load, and what could not be read is written back verbatim.
+    // Why: HDZ 2026-11-29, starting a main build after a house build had saved
+    //      `"sam_sideband": "MrcMem"`: "modeprofiles.json was unreadable and
+    //      has been reset to defaults" — every mode's settings gone for one value.
+    #[test]
+    fn values_this_build_cannot_read_survive_a_round_trip() {
+        let text = r#"{"modes": {
+            "Sam": {"agc": "Slow", "sam_sideband": "SomeFuturePick", "sam_future_knob": 0.5, "hum_filter": true},
+            "Lsb": {"agc": "Fast"},
+            "FutureMode": {"agc": "Med"}
+        }}"#;
+        let p: ModeProfiles =
+            serde_json::from_str(text).expect("one unknown value must not fail the file");
+        let sam = p.overrides(Mode::Sam).expect("the readable part of SAM loads");
+        assert_eq!(sam.agc, Some(AgcMode::Slow));
+        assert_eq!(sam.hum_filter, Some(true));
+        assert_eq!(sam.sam_sideband, None);
+        assert_eq!(p.overrides(Mode::Lsb).and_then(|l| l.agc), Some(AgcMode::Fast));
+        assert_eq!(p.foreign["Sam"].len(), 2);
+        let back: serde_json::Value = serde_json::to_value(&p).unwrap();
+        assert_eq!(back["modes"]["Sam"]["sam_sideband"], "SomeFuturePick");
+        assert_eq!(back["modes"]["Sam"]["sam_future_knob"], 0.5);
+        assert_eq!(back["modes"]["Sam"]["agc"], "Slow");
+        assert_eq!(back["modes"]["FutureMode"]["agc"], "Med");
+        // And reading it back gives the same thing.
+        let again: ModeProfiles = serde_json::from_value(back).unwrap();
+        assert_eq!(again, p);
+    }
+
+    /// A value this build sets replaces the foreign one of the same field on
+    /// save, rather than both being written.
+    #[test]
+    fn a_known_value_wins_over_a_foreign_one_of_the_same_field() {
+        let mut p: ModeProfiles =
+            serde_json::from_str(r#"{"modes": {"Sam": {"sam_sideband": "SomeFuturePick"}}}"#)
+                .unwrap();
+        p.set(
+            Mode::Sam,
+            ModeProfile { sam_sideband: Some(crate::SamSideband::Mrc), ..Default::default() },
+        );
+        let back = serde_json::to_value(&p).unwrap();
+        assert_eq!(back["modes"]["Sam"]["sam_sideband"], "Mrc");
+    }
 
     #[test]
     fn a_profile_laid_over_the_defaults_keeps_only_its_own_fields() {

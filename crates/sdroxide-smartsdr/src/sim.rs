@@ -612,7 +612,8 @@ impl Session {
                 {
                     let (handle, _, _) = self.others.remove(pos);
                     self.status(&format!(
-                        "client 0x{handle:08X} disconnected forced=0                          wan_validation_failed=0 duplicate_client_id=1"
+                        "client 0x{handle:08X} disconnected forced=0 \
+                         wan_validation_failed=0 duplicate_client_id=1"
                     ));
                 }
                 self.gui_registered = true;

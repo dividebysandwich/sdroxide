@@ -371,6 +371,10 @@ pub struct SdroxideApp {
     /// the whole station: every radio tab holds the same one.
     alerts: alerts::AlertRuntime,
     radio_cfg: Option<sdroxide_types::RadioConfig>,
+    /// The SDRplay rate the IF chip left when it went to the low IF from a
+    /// span wider than the low IF reaches, so the click back to IF 0 can
+    /// return to it. Held for the session only; the SR chip clears it.
+    sdrplay_wide_rate_hz: Option<f64>,
     /// The config of the radio lent to this one as its panadapter receiver,
     /// by id: its diversity filter is the one this radio's DIV box drives
     /// (#637). Loaded once per lender rather than every frame.
@@ -877,7 +881,7 @@ pub struct SdroxideApp {
     adsb_tracks: crate::adsb_tracks::TrackBook,
     /// The DWD precipitation radar for the ADS-B map's WEATHER layer.
     adsb_wx: crate::adsb_wx::WxRadar,
-    /// Cloud and storm cells for the ADS-B map's CLOUDS and STORMS layers.
+    /// The cloud picture for the ADS-B map's CLOUDS layer.
     adsb_clouds: crate::adsb_clouds::CloudLayer,
     /// The note beside the 1090.000 chip after a gain save or recall, and
     /// when it was set.
@@ -896,6 +900,8 @@ pub struct SdroxideApp {
     adsb_log_week: bool,
     /// The lines the log showed last, for its chart on the right.
     adsb_log_shown: Vec<crate::adsb_log::Sighting>,
+    /// The station over time, sampled as the status arrives (chip GRAPHS).
+    adsb_graphs: crate::adsb_graphs::Graphs,
     /// The log shows only the aircraft in the live table now (today only).
     adsb_log_live: bool,
     /// AIS: the vessel table and everything the decoder is seeing, as the
@@ -1753,6 +1759,7 @@ impl SdroxideApp {
             speech_voices: Vec::new(),
             alerts: alerts::AlertRuntime::station(load_alerts_settings(storage)),
             radio_cfg: None,
+            sdrplay_wide_rate_hz: None,
             div_lender: None,
             converter_edit_hz: None,
             range_edit: None,
@@ -1935,6 +1942,7 @@ impl SdroxideApp {
             adsb_log_day: None,
             adsb_log_week: false,
             adsb_log_shown: Vec::new(),
+            adsb_graphs: crate::adsb_graphs::Graphs::default(),
             adsb_log_live: false,
             ais_status: None,
             ais_map: crate::ais_map::AisMapState::default(),
@@ -2241,7 +2249,14 @@ impl SdroxideApp {
 
     /// Whether this radio is on the air — the tab strip's TX badge.
     pub(crate) fn tab_tx_on(&self) -> bool {
-        self.state.tx.ptt || self.state.tx.tune
+        self.state.tx.ptt_on() || self.state.tx.tune
+    }
+
+    /// Whether this radio is transmitting, by our doing or by its own: a
+    /// transceiver keyed at its microphone leaves our PTT alone, but its meters
+    /// are those of a transmission all the same.
+    pub(in crate::app) fn on_air(&self) -> bool {
+        self.tab_tx_on() || self.meters.as_ref().is_some_and(|m| m.tx.is_some())
     }
 
     /// Whether this radio's engine reported a lost connection — the tab

@@ -593,6 +593,7 @@ settings-controls-points-per-step = Weiches Scrollen pro Schritt
 settings-controls-points-per-step-hover = Wie viel weiches Scrollen ein Schritt ist, in Punkten: ein Trackpad, ein frei laufendes Daumenrad, ein Rad, das eine Raste in Teilen meldet. Kleiner ist schneller. Ein Rad, das ganze Rasten meldet, macht einen Schritt pro Raste, was auch immer hier steht.
 settings-controls-zoom-rate = Zoomgeschwindigkeit
 settings-controls-click-tune-rounding = Runden beim Abstimmen per Klick
+settings-controls-click-tune-rounding-cw = Runden beim Abstimmen per Klick (CW)
 settings-controls-invert-wheel-direction = Radrichtung umkehren
 settings-controls-left-drag-tunes-well-pans = Ziehen mit links stimmt ab wie auch schwenkt
 settings-controls-off-makes-left-drag-pan = Aus macht das Ziehen mit links zum reinen Schwenken der Ansicht, wie das Ziehen mit rechts.
@@ -854,8 +855,6 @@ settings-relay-line = Leitung
 settings-relay-transmitting = Senden ist
 settings-relay-high-line = eine High-Leitung
 settings-relay-most-opto-isolated-interfaces-pull = Die meisten optoisolierten Schnittstellen ziehen die Leitung herunter, wenn das Gerät tastet; deshalb ist dies meist aus
-settings-relay-belongs-radio = Gehört zu Funkgerät
-settings-relay-which-radio-tab-sensed-transceiver = Zu welchem Funkgerät-Reiter der erkannte Transceiver gehört. Bei einer Station mit einem Funkgerät ist das 1, und nichts hängt davon ab.
 settings-relay-needs-serial-port-handshake-lines = Braucht einen seriellen Port — die Handshake-Leitungen liegen darauf.
 settings-relay-wiring-only-fail-safe-survives = Die Verdrahtung ist die einzige Ausfallsicherung, die dieses Programm übersteht.
 settings-relay-choose-tx-closes-so-de = „Senden schließt“ wählen, damit der *stromlose* Kontakt der gewünschte Zustand ist, wenn die Karte abgezogen ist, der Computer aus ist oder sdroxide nicht läuft. Verdrahtet so, dass stromlos Masse bedeutet, lässt ein totes Relais den SDR taub — lästig, aber sicher. Andersherum verdrahtet, bedeutet ein totes Relais plus eine Aussendung eine tote Frontstufe. Mit einem echten Verstärker dahinter die erste Option nehmen.
@@ -1083,6 +1082,7 @@ settings-profiles-delete = „{ $name }“ löschen
 
 settings-relay-not-usable = Noch nicht nutzbar: { $why }
 settings-relay-receiving = empfängt
+settings-relay-owned-by-this-radio = diesem Funkgerät zugeordnet
 settings-relay-rx-tx-words = { $rx } / TX { $tx }
 
 ## Settings window, Servers: messages with values
@@ -1913,9 +1913,10 @@ settings-radio-both-tuners-running-api-fixes = Laufen beide Tuner, fixiert die A
 settings-radio-rates-below-2-msps-run = Raten unter 2 Msps laufen mit dem ADC bei 2 Msps und dezimieren im Dienst. Wirkt nach Übernehmen.
 settings-radio-reduced-adc-resolution = {"  "}(verringerte ADC-Auflösung)
 topbar-sdrplay-if-hint = Einzelner Tuner auf niedriger ZF (1,620 MHz) statt Null-ZF: keine DC-Spitze, kein LO-Durchsprechen, kein Spiegel in der Mitte. Vorgabe bis 2 Msps; breitere Raten laufen auf Null-ZF, ein Klick dort setzt 2 Msps auf niedriger ZF. Umschalten öffnet das Radio neu.
-topbar-sdrplay-if-low-hint = Niedrige ZF (1,620 MHz): keine DC-Spitze, kein LO-Durchsprechen, kein Spiegel in der Mitte. Klick: Null-ZF, für Raten über 2 Msps.
-topbar-sdrplay-if-zero-hint = Null-ZF: DC-Spitze, LO-Durchsprechen und Spiegel in der Mitte sehen aus wie Signale. Bandbreite auf 2 Msps senken, um die niedrige ZF ohne diese Artefakte zu nutzen: Klick.
-topbar-sdrplay-if-dual = Ein RSPduo mit beiden Tunern läuft ohnehin auf niedriger ZF
+topbar-sdrplay-if-on-hint = ZF 1,620 MHz: LO neben dem Band, keine DC-Spitze, kein LO-Durchsprechen, kein Spiegel in Bandmitte. Klick: ZF 0, vorige breite Rate kehrt zurück. Öffnet Radio neu.
+topbar-sdrplay-if-off-hint = ZF 0, Direktmischung: LO im Band, DC-Spitze, LO-Durchsprechen und Spiegel in Bandmitte sehen aus wie Signale. Klick: ZF 1,620 MHz bei 2 Msps. Öffnet Radio neu.
+topbar-sdrplay-rate-hint = Abtastrate: Spanne des ganzen Panoramas. Klick breiter, Rechtsklick schmaler. Über 2 Msps nur ZF 0, über 6 Msps weniger ADC-Bits. Öffnet Radio neu.
+topbar-sdrplay-if-dual = Ein RSPduo mit beiden Tunern läuft ohnehin auf ZF 1,620 MHz
 settings-radio-if-bandwidth = ZF-Bandbreite
 settings-radio-low-if = Niedrige ZF
 settings-radio-low-if-check = ZF 1,620 MHz bis 2 Msps (wie SDRuno); breitere Raten auf Null-ZF
@@ -2217,40 +2218,12 @@ topbar-fm-deemph = DE-EMPH
 topbar-fm-deemph-hint = De-Emphasis 6 dB/Oktave ab 300 Hz; aus bei Sendern ohne Pre-Emphasis
 topbar-fm-decrackle-sens-hint = Empfindlichkeit: Betragseinbruch unter diesen Anteil des Mittels; 0,2 Grundwert, höher greift öfter
 topbar-sam-sideband = SAM
-topbar-sam-dsb = DSB
-topbar-sam-dsb-hint = Beide Seitenbänder gleich gewichtet; klassisches SAM ohne Verzögerung
+topbar-sam-mrc-hint = MRC: Seitenbänder nach Güte kombiniert, Rauschen je Seitenband gemessen und entfernt; gegen Fading, auch für Musik. Aus: klassisches SAM
+topbar-sam-mem-boost-hint = Musterspeicher: 0 = nur MRC+NR, ohne Verzögerung; bis 1 füllt Fading-Kerben aus den letzten 3 s, 0,5 s Verzögerung
 topbar-sam-mrc-chip = MRC
-topbar-sam-mrc-hint = USB und LSB je Frequenz nach Güte kombiniert (Maximal-Ratio), PLL folgt Trägerpegel
-    Meist beste Wahl gegen selektives Fading; ~27 ms Verzögerung
-topbar-sam-usb = USB
-topbar-sam-usb-hint = Nur oberes Seitenband, synchron demoduliert; gegen Störer unterhalb des Trägers
-    PLL folgt Trägerpegel; ~27 ms Verzögerung
-topbar-sam-lsb = LSB
-topbar-sam-lsb-hint = Nur unteres Seitenband, synchron demoduliert; gegen Störer oberhalb des Trägers
-    PLL folgt Trägerpegel; ~27 ms Verzögerung
-topbar-sam-tau-short = 0,2 s
-topbar-sam-tau-mid = 0,5 s
-topbar-sam-tau-long = 1 s
-topbar-sam-tau-hint = MRC-Mittelungszeit der Seitenbandgüte; kürzer folgt schnellem Fading, länger ruhiger
+topbar-sam-mem-boost = Grad
 topbar-nr-filters = FILTER
-topbar-sk-filter-hint = SK-Nachfilter verfeinert neuronale oder andere Rauschentfernung: bestraft Restrauschen
-    (Filter resoniert, dadurch Echo) · Filter von HDZ
-topbar-sk-filter-tau-hint = Zeitkonstante tau: lang = Filterkurve, kurz (0,1 s) = auch Silbentor
-topbar-sk-filter-open = auf
-topbar-sk-filter-close = zu
-topbar-sk-filter-open-hint = Öffnen: wie schnell ein Bin aufgeht, wenn dort gesprochen wird
-topbar-sk-filter-close-hint = Schließen: wie schnell es danach zugeht; kurz = weniger Nachhall
-topbar-sk-filter-width = Breite
-topbar-sk-filter-width-hint = Glättung der Maske, ±Bins à 47 Hz; breiter = weniger Klingeln, gröber
-topbar-sk-filter-after-nr = nach NR
-topbar-sk-filter-after-nr-hint = SK hinter RNN/DFNR — und damit hinter der AGC: was das Filter wegnimmt, bleibt weg (dafür der Booster daneben); aus: vor der AGC, die den Pegel ausgleicht
-topbar-sk-filter-boost-hint = Anhebung nach dem SK-Filter, 0–18 dB (5 dB), weich unter Vollaussteuerung begrenzt: hinter NR gleicht sonst niemand den Pegel aus, den das Filter wegnimmt
-topbar-sk-filter-boost-before-nr = Vor NR gleicht die AGC den Pegel aus; der Booster wirkt nur hinter NR
-topbar-sk-filter-caption = SK-NACHFILTER
-topbar-sk-filter-reset-hint = SK auf Grundwerte: τ 0,1 s, auf 0,01 s, zu 1 s, Breite ±1, vor NR
-topbar-sk-filter-before-nr = vor NR
-topbar-sk-preset-hint = Klick lädt, Rechtsklick speichert die aktuellen Werte
-    { $values }
+topbar-sk-filter-hint = SK-Nachfilter verfeinert neuronale oder andere Rauschentfernung: bestraft Restrauschen. Festes Rezept: τ 0,10 s, auf 0,010 s, zu 0,11 s, Breite ±3, nach NR, +6 dB.
 topbar-hum-filter-hint = Hochpass 300 Hz: Netzbrumm 50/60 Hz und Oberwellen
 topbar-tone = TON
 topbar-ctcss-dcs-no-sub-audible = CTCSS / DCS — kein Unterton auf diesem Signal
@@ -2274,10 +2247,8 @@ topbar-radio-s-own-power-switch =
     Damit EIN irgendetwas erreicht, muss das Steuerende des Funkgeräts im ausgeschalteten Zustand wach bleiben: Network Control über das LAN oder ein CI-V-Port, der bei einem vorn ausgeschalteten Gerät weiter aus dem Netz gespeist wird.
 topbar-switch-radio = Das Funkgerät einschalten
 topbar-switch-radio-off-audio-meters = Das Funkgerät ausschalten. Audio und Messgeräte stoppen damit.
-topbar-what-second-aerial-click-swap =
-    Wofür die zweite Antenne da ist — klicken, um zu tauschen.
-
-    AUSLÖSCHEN zieht sie von der ersten ab, mit der Verstärkung, Phase und Verzögerung, die eine lokale Störquelle auf beiden Antennen gleich ausrichten: die DSP-Form eines störauslöschenden Phasenschiebers. KOMBINIEREN addiert die beiden in der Phase, die verstärkt, gewichtet danach, wie gut jede hört — Diversitätsempfang, der Schwunglöcher füllt.
+topbar-div-cancel-hint = CANCEL: zweite Antenne wird von der ersten abgezogen, mit Verstärkung, Phase und Verzögerung, die eine lokale Störquelle auf beiden gleich ausrichten — Störphasenschieber in DSP. Klick: COMBINE.
+topbar-div-combine-hint = COMBINE: beide Antennen werden in der verstärkenden Phase addiert, gewichtet nach Empfangsgüte — Diversitätsempfang, füllt Schwunglöcher. Klick: CANCEL.
 topbar-hold = HALTEN
 topbar-stop-filter-moving-reach-moment = Das Filter am Bewegen hindern. Danach greifen, sobald eine Auslöschung erscheint: Ein Filter, das weiter anpasst, richtet sich auf das aus, was am lautesten wird, und auf einem ruhigen Band ist das der Sender, den Sie hören.
 topbar-restart = NEUSTART
@@ -4212,6 +4183,13 @@ scanner-settles = Wartet je Abschnitt
 scanner-settles-hint = Wartezeit nach dem Umstimmen, bevor das Spektrum gelesen wird. Länger: ruhigeres Bild, langsamerer Durchlauf.
 scanner-pano-width = Abschnittsbreite
 scanner-pano-width-hint = Anteil der Empfängerbreite je Abschnitt. Weniger: frei vom Randabfall; mehr: schnellerer Durchlauf. Abschnitte überlappen 10 %.
+scanner-pano-level = Pegel
+scanner-pano-hold = VERST. FEST
+scanner-pano-hold-hint = Verstärkung beim Durchlauf fest: SDRplay-AGC, Auto-LNA, Bandwerte.
+    Beim Stopp zurück, nicht gespeichert.
+scanner-pano-flat = GLATT
+scanner-pano-flat-hint = Durchlasskurve über Abschnitte gelernt, je Abschnitt abgezogen.
+    Glättet Hängematten im Rauschboden; Träger bleiben.
 scanner-pano-pause = Pause nach jeder Zeile
 scanner-pano-pause-hint = Wartezeit nach jedem vollen Durchlauf, bevor der nächste beginnt. 0: ohne Pause.
 scanner-pano-now = Jetzt
@@ -4343,12 +4321,8 @@ adsb-lic-nasa = NASA, frei
 adsb-chip-clouds = WOLKEN
 adsb-chip-clouds-tip = Bewölkung aus Satelliten, stündlich, weltweit
   NOAA/NESDIS über nowCOAST, gemeinfrei · Rechtsklick: Quelle
-adsb-chip-storms = GEWITTER
-adsb-chip-storms-tip = Gewitterzellen, geschätzt aus kalten Wolkenobergrenzen, stündlich
-  NOAA/NESDIS über nowCOAST, gemeinfrei · Rechtsklick: Quelle
 adsbmap-clouds-credit = Wolken: NOAA/NESDIS Satellitenmosaik, { $time }
 adsbmap-clouds-loading = Wolken: NOAA/NESDIS, wird geladen …
-adsbmap-storm = Gewitter: Tops { $top } km, ~{ $rate } Blitze/min
 adsb-chip-wx = WETTER
 adsb-chip-wx-tip = Niederschlag: { $src }
   { $lic } · Rechtsklick: Quelle
@@ -4367,8 +4341,8 @@ adsb-wx-source = Wetterradar
 adsb-map-stamp = Kartenstempel rechts unten
 adsb-map-stamp-tip = Quelle, Flugzeuge auf der Karte, UTC-Zeit
   für Screenshots
-adsb-alt-planes = Mit HÖHE: Flugzeuge in Höhenfarbe (aus: weiß)
-adsb-alt-planes-tip = Symbolfarbe bei HÖHE: Farbe der aktuellen Flughöhe oder weiß
+adsb-alt-planes = Mit HÖHE/SIG: Flugzeuge in Spurfarbe (aus: weiß)
+adsb-alt-planes-tip = Symbolfarbe bei HÖHE oder SIG: aktuelle Höhe bzw. aktueller Pegel, oder weiß
   Auswahl, Zeiger, Notfall bleiben hervorgehoben
 adsb-wx-auto = AUTO
 adsb-wx-auto-tip = Nach Standort: DWD, USA, Kanada; sonst Satellit (WELT)
@@ -4460,6 +4434,25 @@ adsb-chip-map = KARTE
 adsb-chip-map-tip = Karte rechts
 adsb-chip-plots = PLOTS
 adsb-chip-plots-tip = Balkendiagramm der Log-Zeilen rechts
+adsb-chip-graphs = GRAPHS
+adsb-chip-graphs-tip = Station über die Zeit: Rate, Flugzeuge, Reichweite
+  Mit readsb-Zulieferung auch Signal, Rauschen, Temperatur, WLAN
+adsb-graph-rate = Meldungen
+adsb-graph-aircraft = Flugzeuge
+adsb-graph-heard = gehört
+adsb-graph-placed = mit Position
+adsb-graph-range = Entfernung der Positionen
+adsb-graph-max = max
+adsb-graph-q75 = 75 %
+adsb-graph-median = Median
+adsb-graph-level = Pegel
+adsb-graph-signal = Signal
+adsb-graph-noise = Rauschen
+adsb-graph-strong = Starke Signale (> −3 dBFS)
+adsb-graph-temp = Temperatur
+adsb-graph-wifi = WLAN
+adsb-graph-note-local = Alle 10 s aus diesem Decoder; Flugzeuge und Reichweite der letzten Minute
+adsb-graph-note-remote = Alle 10 s; Pegel und Anteil starker Signale vom readsb der Zulieferung, Temperatur und WLAN aus deren station.json; roter Strich = Strom- oder Wärmegrenze
 adsb-plot-x = X-Achse
 adsb-plot-daytime = Tageszeit (h)
 adsb-plot-height = Höhe (FL)
@@ -4486,10 +4479,12 @@ adsb-chip-airports-tip = Flughäfen mit Code, mehr beim Hineinzoomen
   OurAirports, gemeinfrei · Rechtsklick: Quelle
 adsb-chip-range = REICHWEITE
 adsb-chip-range-tip = Empfang je 5° und 10 km, nur durchgehende Spuren (Lücke ≤ 20 s).
-adsb-chip-alt = HÖHE
-adsb-chip-alt-tip = Spur nach Flughöhe gefärbt, Legende unten
   Punkte des Spurenbuchs, letzte 10 min
     Helligkeit = Signal, Linie = äußerster sicherer Empfang
+adsb-chip-alt = HÖHE
+adsb-chip-alt-tip = Spur nach Flughöhe gefärbt, Legende unten
+adsb-chip-sig = SIG
+adsb-chip-sig-tip = Spur nach Signalpegel (dBFS) je Punkt, Flugzeug nach aktuellem Pegel; Legende unten
 adsb-chip-range-no-home = Braucht Standort: Locator in der Digimode-Einrichtung
 adsb-chip-pointer = CURSOR
 adsb-chip-pointer-tip = Mauszeiger-Details: Kurs, Entfernung, Reichweitenzelle
@@ -5305,6 +5300,9 @@ winlink-to-heading = AN
 adsbmap-ft-min =
     {""}
     { $vr } ft/min
+adsbmap-sig-seen =
+    {""}
+    SIG { $sig } dBFS   zuletzt vor { $s } s
 
 ## aismap: messages with values (src/ais_map.rs)
 

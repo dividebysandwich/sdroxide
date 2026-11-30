@@ -93,6 +93,15 @@ pub enum ControlUpdate {
     /// capability rails as the on-screen button, and ignores a key-down that
     /// arrives while something else already owns the transmitter.
     Ptt(bool),
+    /// Current state of an external antenna-tuner operation.
+    ///
+    /// RF permission is true only while a fresh tuner status is 0xEE.
+    /// The operation interlock remains true from command acceptance until
+    /// a terminal status (0x00 or 0xFA..=0xFD), or command-delivery failure.
+    AtuState {
+        rf_requested: bool,
+        operation_active: bool,
+    },
     /// The radio in front of us is transmitting **on its own** — its mic
     /// button, foot switch, VOX or keyer — and sdroxide is not driving the
     /// over. `true` is on the air.
@@ -108,7 +117,9 @@ pub enum ControlUpdate {
     /// them off mid-word.
     ///
     /// So the engine *observes* it: the meter follows the over and shows its
-    /// SWR, and sdroxide will not key on top of it. It does not transmit.
+    /// SWR, and sdroxide will not key on top of it. An explicitly opted-in
+    /// source may accept host voice audio while locally keyed, without CAT
+    /// key/unkey commands — see [`IqSource::feeds_audio_on_rig_tx`].
     RigTx(bool),
 }
 
@@ -327,6 +338,17 @@ pub trait IqSource: Send {
     /// Not an assertion: what comes back is adopted. Free on a front end with
     /// nothing to ask.
     fn reread_rx_antenna(&mut self) {}
+    /// Whether this source reports the lifecycle of tuner operations through
+    /// `ControlUpdate::AtuState`.
+    ///
+    /// The engine uses this capability to apply the operation-wide transmit
+    /// interlock only to sources that report operation completion.
+    ///
+    /// Default: false. Sources should return true only when they report both
+    /// RF permission and the completion or failure of each tuner operation.
+    fn reports_atu_operation_state(&self) -> bool {
+        false
+    }
     /// Whether this radio has a built-in antenna tuner sdroxide can drive, and
     /// what it is doing.
     ///
@@ -375,6 +397,11 @@ pub trait IqSource: Send {
     /// Stop transmitting and restore RX.
     fn tx_end(&mut self) -> Result<()> {
         Ok(())
+    }
+    /// The radio is already keyed locally and its selected input accepts host
+    /// voice audio. Enables audio feeding only, never `tx_begin` or `tx_end`.
+    fn feeds_audio_on_rig_tx(&self) -> bool {
+        false
     }
     /// Discard any RX samples buffered while transmitting, so the first read
     /// after [`Self::tx_end`] returns fresh data instead of a stale backlog.
@@ -553,6 +580,24 @@ pub trait IqSource: Send {
     /// the whole gain list several hundred times a second to learn, nearly
     /// always, that nothing happened. Default: never.
     fn rx_gains_moved(&mut self) -> bool {
+        false
+    }
+
+    /// Hold the receive gain where it stands, or let it go again.
+    ///
+    /// `true` stands every loop the front end runs on its own gain still — an
+    /// RSP's IF AGC and its automatic LNA — at the gain it has reached, and
+    /// puts aside what it took to do that. `false` puts back exactly what was
+    /// put aside, with whatever the operator set in between winning over it.
+    /// Neither is a setting: nothing of it goes into the radio's saved
+    /// configuration, so a hold the engine never let go of (a crash, a pulled
+    /// cable) costs nothing beyond the session it happened in.
+    ///
+    /// The engine holds the gain while a panorama sweeps, where a loop that
+    /// moves between slices is a level step at every seam. Answers whether
+    /// there was anything to hold or let go; the default is a front end with
+    /// no loop of its own, for which the answer is no and nothing happens.
+    fn hold_rx_gain(&mut self, _hold: bool) -> bool {
         false
     }
     /// What this radio's adaptive-predistortion loop is doing, where it runs
@@ -1651,6 +1696,9 @@ impl IqSource for ConvertedSource {
     fn reread_rx_antenna(&mut self) {
         self.inner.reread_rx_antenna();
     }
+    fn reports_atu_operation_state(&self) -> bool {
+        self.inner.reports_atu_operation_state()
+    }
     /// The tuner sits between the radio and its aerial, behind any converter
     /// on the receive side, so it is the inner radio's.
     fn atu(&self) -> Option<sdroxide_types::AtuState> {
@@ -1694,6 +1742,10 @@ impl IqSource for ConvertedSource {
 
     fn tx_end(&mut self) -> Result<()> {
         self.inner.tx_end()
+    }
+
+    fn feeds_audio_on_rig_tx(&self) -> bool {
+        self.inner.feeds_audio_on_rig_tx()
     }
 
     /// Both of these are about the receiver behind the converter, which is the
@@ -1764,6 +1816,9 @@ impl IqSource for ConvertedSource {
     }
     fn rx_gains_moved(&mut self) -> bool {
         self.inner.rx_gains_moved()
+    }
+    fn hold_rx_gain(&mut self, hold: bool) -> bool {
+        self.inner.hold_rx_gain(hold)
     }
     fn sample_full_scale(&self) -> f32 {
         self.inner.sample_full_scale()

@@ -9,6 +9,7 @@
 
 mod adsb_clouds;
 mod adsb_coverage;
+mod adsb_graphs;
 mod adsb_log;
 mod adsb_map;
 /// The sighting log as a bar chart, the x axis picked from a list.
@@ -271,7 +272,8 @@ pub fn install_renderer_panic_note() {
             let _ = std::fs::write(
                 &path,
                 format!(
-                    "sdroxide {} died in the graphics driver.\n\nat {at}\n{msg}\n\n                     Delete this file to use the default renderer again.\n",
+                    "sdroxide {} died in the graphics driver.\n\nat {at}\n{msg}\n\n\
+                     Delete this file to use the default renderer again.\n",
                     sdroxide_version::VERSION,
                 ),
             );
@@ -313,7 +315,9 @@ fn fallback_backends(configured: egui_wgpu::wgpu::Backends) -> Option<egui_wgpu:
         return None;
     }
     eprintln!(
-        "sdroxide: the last session ended inside the graphics driver, so this window renders \n         through OpenGL instead. Delete {} to go back to the default renderer, or set \n         WGPU_BACKEND to choose one yourself.",
+        "sdroxide: the last session ended inside the graphics driver, so this window renders \
+         through OpenGL instead. Delete {} to go back to the default renderer, or set \
+         WGPU_BACKEND to choose one yourself.",
         path.display()
     );
     Some(wgpu::Backends::GL)

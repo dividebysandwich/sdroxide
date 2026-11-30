@@ -1160,8 +1160,12 @@ impl Mode {
             squelch_db: Some(crate::SQUELCH_OPEN_DB),
             noise_reduction: Some(NrLevel::Off),
             auto_notch: Some(false),
-            sam_sideband: Some(crate::SamSideband::Mrc),
+            // MRC on, at its least: MRC+NR without the pattern memory. The
+            // SAM row's one switch is MRC+NR (HDZ 2026-11-29, "ohne historie
+            // auf die kleinste einheit").
+            sam_sideband: Some(crate::SamSideband::MrcNr),
             sam_mrc_tau_s: Some(crate::SAM_MRC_DEFAULT_TAU_S),
+            sam_mem_boost: Some(crate::SAM_MEM_DEFAULT_BOOST),
             wfm_stereo: Some(true),
             fm_decrackle: Some(true),
             fm_deemph: Some(true),
@@ -2090,10 +2094,13 @@ impl NrLevel {
         })
     }
 
-    /// The same strength on a different engine. From `Off`, starts at Med — the
-    /// level worth trying first on every one of them.
+    /// The same strength on a different engine. From `Off`, starts at Low —
+    /// the least an engine does; the UI passes a remembered level instead
+    /// when it has one.
+    // Why: HDZ 2026-11-29: "ohne historie auf die kleinste einheit
+    //      zurückfallen" (was Med).
     pub fn with_engine(self, e: NrEngine) -> NrLevel {
-        e.at(self.strength().unwrap_or(NrStrength::Med))
+        e.at(self.strength().unwrap_or(NrStrength::Low))
     }
 
     /// The same engine at a different strength. From `Off`, picks RNNoise: the
@@ -2690,7 +2697,7 @@ mod tests {
     #[test]
     fn nr_from_off_picks_sensible_defaults() {
         assert_eq!(NrLevel::Off.with_strength(NrStrength::High), NrLevel::RnnHigh);
-        assert_eq!(NrLevel::Off.with_engine(NrEngine::DeepFilter), NrLevel::DfMed);
+        assert_eq!(NrLevel::Off.with_engine(NrEngine::DeepFilter), NrLevel::DfLow);
         assert_eq!(NrLevel::SpecHigh.with_engine(NrEngine::Rnn), NrLevel::RnnHigh);
     }
 

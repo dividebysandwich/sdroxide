@@ -573,6 +573,7 @@ settings-controls-points-per-step = Adım başına yumuşak kaydırma
 settings-controls-points-per-step-hover = Ne kadar yumuşak kaydırmanın bir adım sayılacağı, punto olarak: dokunmatik yüzey, serbest dönen başparmak tekeri, bir çentiği parçalar hâlinde bildiren teker. Küçük değer daha hızlıdır. Tam çentik bildiren bir teker, bu değer ne olursa olsun çentik başına bir adım atar.
 settings-controls-zoom-rate = Yakınlaştırma hızı
 settings-controls-click-tune-rounding = Tıklayarak ayarda yuvarlama
+settings-controls-click-tune-rounding-cw = Tıklayarak ayarda yuvarlama (CW)
 settings-controls-invert-wheel-direction = Tekerlek yönünü ters çevir
 settings-controls-left-drag-tunes-well-pans = Sol sürükleme hem ayarlar hem kaydırır
 settings-controls-off-makes-left-drag-pan = Kapalıyken sol sürükleme, sağ sürükleme gibi yalnızca görünümü kaydırır.
@@ -828,8 +829,6 @@ settings-relay-line = Hat
 settings-relay-transmitting = Yayında olmak
 settings-relay-high-line = yüksek hat
 settings-relay-most-opto-isolated-interfaces-pull = Çoğu optik izoleli arayüz, telsiz anahtarlandığında hattı aşağı çeker; bu yüzden genellikle kapalıdır
-settings-relay-belongs-radio = Bağlı olduğu radyo
-settings-relay-which-radio-tab-sensed-transceiver = Algılanan telsizin hangi radyo sekmesinde olduğu. Tek radyolu bir istasyonda bu 1'dir ve hiçbir şey buna bağlı değildir.
 settings-relay-needs-serial-port-handshake-lines = Bir seri bağlantı noktası gerektirir — el sıkışma hatları onun üzerindedir.
 settings-relay-wiring-only-fail-safe-survives = Bu programdan sağ kurtulan tek emniyet, kablolamadır.
 settings-relay-choose-tx-closes-so-de = “TX closes” seçin; böylece kart çekildiğinde, bilgisayar kapalıyken ya da sdroxide çalışmazken istediğiniz durum *enerjisiz* kontak olsun. Enerjisiz olmanın topraklı anlamına gelecek şekilde kablolandığında, ölü bir röle SDR'yi sağır bırakır — rahatsız edici ama güvenli. Diğer yönde kablolandığında ölü bir röle ve tek bir yayın, ölü bir ön uç demektir. Arkasında gerçek bir amplifikatör varsa ilkini alın.
@@ -1046,6 +1045,7 @@ settings-profiles-delete = “{ $name }” sil
 
 settings-relay-not-usable = Henüz kullanılamaz: { $why }
 settings-relay-receiving = alıyor
+settings-relay-owned-by-this-radio = bu telsize atandı
 settings-relay-rx-tx-words = { $rx } / TX { $tx }
 
 ## Ayarlar penceresi, Sunucular: değerli iletiler
@@ -1877,8 +1877,6 @@ settings-radio-both-tuners-running-api-fixes = Her iki tuner çalışırken API,
 settings-radio-rates-below-2-msps-run = 2 Msps'nin altındaki hızlar ADC'yi 2 Msps'de çalıştırır ve servisteki seyreltmeyle elde edilir. Uygula ile etkinleşir.
 settings-radio-reduced-adc-resolution = {"  "}(azaltılmış ADC çözünürlüğü)
 topbar-sdrplay-if-hint = Tek tuner sıfır IF yerine düşük IF'de (1,620 MHz): merkezde DC tepesi, LO sızıntısı veya imge yok. 2 Msps'ye kadar varsayılan; daha geniş hız sıfır IF'de çalışır, oradaki tıklama düşük IF'de 2 Msps'ye geçer. Geçiş radyoyu yeniden açar.
-topbar-sdrplay-if-low-hint = Düşük IF (1,620 MHz): merkezde DC tepesi, LO sızıntısı veya imge yok. Tıkla: 2 Msps üstü hızlar için sıfır IF.
-topbar-sdrplay-if-zero-hint = Sıfır IF: merkezdeki DC tepesi, LO sızıntısı ve imge sinyal gibi görünür. Bu artefaktlardan kaçınmak için bant genişliğini 2 Msps'ye düşürüp düşük IF kullan: tıkla.
 topbar-sdrplay-if-dual = İki tuner'ı çalışan bir RSPduo zaten düşük IF'de
 settings-radio-if-bandwidth = IF bant genişliği
 settings-radio-low-if = Düşük IF
@@ -2184,10 +2182,6 @@ topbar-radio-s-own-power-switch =
     AÇIK komutunun bir şeye ulaşması için radyonun kontrol ucu kapalıyken uyanık kalmalıdır: LAN üzerinden Network Control, ya da ön panelden kapalı bir cihazda şebekeden beslenmeye devam eden bir CI-V portu.
 topbar-switch-radio = Radyoyu aç
 topbar-switch-radio-off-audio-meters = Radyoyu kapat. Ses ve metreler onunla birlikte durur.
-topbar-what-second-aerial-click-swap =
-    İkinci anten ne için — değiştirmek için tıklayın.
-
-    İPTAL, onu birinciden, yerel bir gürültü kaynağının her ikisinde de hizalandığı kazanç, faz ve gecikmeyle çıkarır: gürültü iptal eden bir fazlayıcının DSP biçimi. BİRLEŞTİR, ikisini her birinin ne kadar iyi duyduğuna göre ağırlıklandırıp güçlendiren fazda toplar — çeşitlilik alımı, sönümlemeleri doldurur.
 topbar-hold = TUT
 topbar-stop-filter-moving-reach-moment = Filtrenin hareket etmesini durdurun. Bir boşluk belirir belirmez buna uzanın: uyarlanmaya bırakılmış bir filtre, en yüksek olan şeye yeniden yönelir; sessiz bir bantta bu, dinlediğiniz istasyondur.
 topbar-restart = YENİDEN BAŞLAT
@@ -6043,9 +6037,6 @@ textmodem-psk-coded-hint =
            *[other] taşıyıcı
         }, { $code }, { $bw } Hz genişlik
 
-topbar-sk-filter-after-nr-hint = SK, RNN/DFNR'den sonra — dolayısıyla AGC'den de sonra: filtrenin aldığı geri gelmez (yanındaki güçlendirmeye bak); kapalı: seviyeyi geri getiren AGC'den önce
-topbar-sk-filter-boost-hint = SK filtresinden sonra güçlendirme, 0–18 dB (5 dB), tam ölçeğin altında yumuşak sınırlı: NR'den sonra filtrenin aldığı seviyeyi kimse geri getirmez
-topbar-sk-filter-boost-before-nr = NR'den önce AGC seviyeyi geri getirir; güçlendirme yalnızca NR'den sonra çalışır
 
 ## hfdl: yer istasyonları (src/app/hfdl.rs)
 

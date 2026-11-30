@@ -69,6 +69,46 @@ pub struct AdsbMapState {
     pub view: MapView,
     /// The aircraft whose card is open, by ICAO address.
     pub selected: Option<u32>,
+    /// The last few signal levels per aircraft, for its colour under SIG.
+    sig: SigSmooth,
+}
+
+/// How many of an aircraft's latest signal levels its symbol's SIG colour is
+/// the mean of.
+/// Why: HDZ 2026-11-27: „das s/n für die farbe des flugzeuges als gleitendes
+///      mittel sonst wabbelt es zu sehr, letzte 3 werte“. A level a frame
+///      apart swings by several dB with the antenna pattern and multipath,
+///      and one colour stop is five.
+const SIG_MEAN_N: usize = 3;
+
+/// The latest [`SIG_MEAN_N`] levels per aircraft: one taken each time a table
+/// snapshot shows a newer frame than the last, so an aircraft that has gone
+/// quiet is not counted again and again at its last value.
+#[derive(Default)]
+struct SigSmooth {
+    by: std::collections::HashMap<u32, (i64, std::collections::VecDeque<f32>)>,
+}
+
+impl SigSmooth {
+    /// Take in a snapshot and answer the mean level per aircraft in it, dB.
+    fn update(&mut self, aircraft: &[AdsbAircraft]) -> std::collections::HashMap<u32, f32> {
+        for a in aircraft {
+            let (at, vals) = self.by.entry(a.icao).or_default();
+            if *at != a.last_at {
+                *at = a.last_at;
+                vals.push_back(a.rssi_dbfs);
+                while vals.len() > SIG_MEAN_N {
+                    vals.pop_front();
+                }
+            }
+        }
+        self.by.retain(|icao, _| aircraft.iter().any(|a| a.icao == *icao));
+        self.by
+            .iter()
+            .filter(|(_, (_, v))| !v.is_empty())
+            .map(|(&icao, (_, v))| (icao, v.iter().sum::<f32>() / v.len() as f32))
+            .collect()
+    }
 }
 
 /// The coverage diagram: each cell an annular slice, yellow like the
@@ -99,17 +139,52 @@ fn draw_coverage(
         }
         pts
     };
+    // How opaque a cell is: brighter for a stronger mean level (−30 dBFS weak
+    // … −3 dBFS strong), more opaque for more positions.
+    let shade = |n: f32, mean_rssi: f32| -> f32 {
+        let q = ((mean_rssi + 30.0) / 27.0).clamp(0.0, 1.0);
+        let fill = (n.ln_1p() / 20f32.ln_1p()).min(1.0);
+        18.0 + 80.0 * fill * (0.35 + 0.65 * q)
+    };
+    // The innermost ring as one disc. Its 5° slices are under a kilometre wide
+    // at their inner edge, and few aircraft pass right overhead, so drawn cell
+    // by cell it is a starburst of slivers and seams; but whatever the station
+    // hears at 10 km, it hears all round. One disc, in the pooled mean of the
+    // ring's cells and the mean count of those that have any.
+    // Why: HDZ 2026-11-27: „fixe mal den innersten reichweitenring, der ist
+    //      hässlich segmentiert, da kann man ja von ausgehen, dass der gefüllt
+    //      sein muss“.
+    let (mut n0, mut sum0, mut with0) = (0u32, 0.0f32, 0u32);
+    for s in 0..SECTORS {
+        let c = cov.cells[s * RINGS];
+        if c.n > 0 {
+            n0 += c.n;
+            sum0 += c.rssi_sum;
+            with0 += 1;
+        }
+    }
+    if n0 > 0 {
+        let disc: Vec<Pos2> = (0..SECTORS)
+            .map(|s| {
+                let (la, lo) = destination(cov.home, s as f64 * step, RING_KM);
+                project(la, lo)
+            })
+            .collect();
+        let a = shade(n0 as f32 / with0 as f32, sum0 / n0 as f32);
+        p.add(eframe::egui::Shape::convex_polygon(
+            disc,
+            alpha(yellow, a),
+            eframe::egui::Stroke::NONE,
+        ));
+    }
     for s in 0..SECTORS {
         let (b0, b1) = (s as f64 * step, (s + 1) as f64 * step);
-        for r in 0..RINGS {
+        for r in 1..RINGS {
             let c = cov.cells[s * RINGS + r];
             if c.n == 0 {
                 continue;
             }
-            // −30 dBFS weak … −3 dBFS strong.
-            let q = ((c.mean_rssi() + 30.0) / 27.0).clamp(0.0, 1.0);
-            let fill = ((c.n as f32).ln_1p() / 20f32.ln_1p()).min(1.0);
-            let a = 18.0 + 80.0 * fill * (0.35 + 0.65 * q);
+            let a = shade(c.n as f32, c.mean_rssi());
             let pts = slice(b0, b1, r as f64 * RING_KM, (r + 1) as f64 * RING_KM);
             p.add(eframe::egui::Shape::convex_polygon(
                 pts,
@@ -282,46 +357,6 @@ fn draw_world_image(
         let at = nw + vec2(k * 360.0 * px_per_deg, 0.0);
         p.image(tex, Rect::from_min_size(at, size), uv, Color32::WHITE);
     }
-}
-
-/// Thunderstorm cells: a ring of the storm's area in the hazard colour and a
-/// lightning stroke in it, thicker for a harder-working storm.
-fn draw_storms(
-    p: &eframe::egui::Painter,
-    rect: Rect,
-    lon_span: f64,
-    cells: &[sdroxide_solar::clouds::ConvCell],
-    project: &dyn Fn(f64, f64) -> Pos2,
-) {
-    let px_per_deg = rect.width() / lon_span as f32;
-    let ink = theme::HAZARD();
-    for c in cells {
-        let at = project(f64::from(c.lat), f64::from(c.lon));
-        if !rect.expand(40.0).contains(at) {
-            continue;
-        }
-        let r = (c.radius_deg * px_per_deg).max(6.0);
-        p.circle_filled(at, r, alpha(ink, 22.0));
-        p.circle_stroke(at, r, (1.0, alpha(ink, 150.0)));
-        let s = 5.0;
-        let bolt =
-            [at + vec2(1.5, -s), at + vec2(-2.0, 0.5), at + vec2(1.5, 0.0), at + vec2(-1.5, s)];
-        let w = 1.2 + c.flash_rate.clamp(0.0, 2.0);
-        p.add(eframe::egui::Shape::line(bolt.to_vec(), (w, alpha(ink, 230.0))));
-    }
-}
-
-/// The storm under the pointer, for the readout.
-fn storm_near(
-    cells: &[sdroxide_solar::clouds::ConvCell],
-    at: (f64, f64),
-) -> Option<&sdroxide_solar::clouds::ConvCell> {
-    cells.iter().find(|c| {
-        let d = ((f64::from(c.lat) - at.0).powi(2)
-            + (wrap180(f64::from(c.lon) - at.1) * at.0.to_radians().cos()).powi(2))
-        .sqrt();
-        d <= f64::from(c.radius_deg).max(0.3)
-    })
 }
 
 /// How far in (degrees of longitude across the map) each airport rank shows:
@@ -544,29 +579,39 @@ pub struct Layers<'a> {
     pub wx: Option<WxLayer>,
     /// The cloud picture (CLOUDS), a world image like WORLD's.
     pub clouds: Option<eframe::egui::TextureId>,
-    /// Thunderstorm cells (STORMS).
-    pub storms: Option<&'a [sdroxide_solar::clouds::ConvCell]>,
     /// The clouds' source line with the hour of the picture.
     pub clouds_credit: Option<String>,
     /// The AIRPORTS layer, when on and its file is in.
     pub airports: Option<&'a [crate::adsb_route::MapAirport]>,
     /// The bottom right box: source, aircraft on the map, UTC time.
     pub stamp: bool,
+    /// Each aircraft's route as the table's short code (`EDDL›EGLL`), by
+    /// address, for the first line of its tooltip.
+    pub routes: Option<&'a std::collections::HashMap<u32, String>>,
     /// Trails coloured by altitude (chip ALT): the kept points of the
     /// flight tracks, drawn as lines instead of the engine's dots.
     pub alt_trails: Option<&'a Recent>,
     /// With ALT on, the aircraft in the colour of their altitude; else white.
+    /// With SIG on, the same, in the colour of their signal now.
     pub alt_planes: bool,
+    /// Colour the trails (and, with [`Self::alt_planes`], the aircraft) by
+    /// signal level instead of altitude (chip SIG). Only with
+    /// [`Self::alt_trails`]: the two chips share the trail and the legend.
+    pub sig: bool,
 }
 
-/// A kept point of a flight track as the map draws it: where, when, how high.
-/// Filled by [`crate::adsb_tracks`] (native only; the browser has no tracks).
+/// A kept point of a flight track as the map draws it: where, when, how high,
+/// how strong. Filled by [`crate::adsb_tracks`] (native only; the browser has
+/// no tracks).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TrailPoint {
     pub t: i64,
     pub lat: f32,
     pub lon: f32,
     pub alt_ft: Option<i32>,
+    /// Signal level of the aircraft's last frame when the point was kept,
+    /// dBFS — what the SIG chip colours the trail by.
+    pub sig_dbfs: f32,
 }
 
 /// Kept points per aircraft, oldest first.
@@ -614,6 +659,82 @@ pub fn alt_color(ft: i32) -> Color32 {
         (f32::from(lo.1[i]) + (f32::from(hi.1[i]) - f32::from(lo.1[i])) * f).round() as u8
     };
     Color32::from_rgb(mix(0), mix(1), mix(2))
+}
+
+/// The signal scale, dBFS → colour: dark red from −30 dBFS down, where a
+/// frame barely decodes, through orange and yellow to green and cyan for a
+/// strong one, magenta from −3 dBFS, where readsb counts a message as strong
+/// and the receiver is close to overload. Linear in dB between the stops.
+/// Why: HDZ 2026-11-27: „neben dem höhen farbcode noch einen s/n farbcode …
+///      die punkte der spur die farbe bekommen, die sie da hatten und das
+///      flugzeug dann die aktuelle“; „einfache robuste fassung“ — the frame's
+///      level as the table's SIG column shows it, no noise floor subtracted:
+///      the noise is in the demodulator or in readsb's stats.json, not in a
+///      Beast frame, and over minutes it is a constant that only moves labels.
+///      Red from −30: „−40 ist utopisch“ (a station with an LNA hears its
+///      weakest aircraft around −25 to −30 dBFS).
+const SIG_STOPS: [(f32, [u8; 3]); 7] = [
+    (-30.0, [0x8E, 0x1E, 0x1E]),
+    (-25.0, [0xD9, 0x48, 0x2B]),
+    (-20.0, [0xE8, 0x9B, 0x3A]),
+    (-15.0, [0xE0, 0xD0, 0x46]),
+    (-10.0, [0x7F, 0xC4, 0x3C]),
+    (-6.0, [0x4F, 0xB8, 0xD0]),
+    (-3.0, [0xC8, 0x3C, 0xD8]),
+];
+
+/// The colour of a signal level in dBFS; below −30 as −30, above −3 as −3.
+pub fn sig_color(dbfs: f32) -> Color32 {
+    let first = SIG_STOPS[0];
+    let last = SIG_STOPS[SIG_STOPS.len() - 1];
+    let v = if dbfs.is_finite() { dbfs.clamp(first.0, last.0) } else { first.0 };
+    let k = SIG_STOPS.iter().position(|s| s.0 >= v).unwrap_or(SIG_STOPS.len() - 1).max(1);
+    let (lo, hi) = (SIG_STOPS[k - 1], SIG_STOPS[k]);
+    let f = ((v - lo.0) / (hi.0 - lo.0)).clamp(0.0, 1.0);
+    let mix = |i: usize| {
+        (f32::from(lo.1[i]) + (f32::from(hi.1[i]) - f32::from(lo.1[i])) * f).round() as u8
+    };
+    Color32::from_rgb(mix(0), mix(1), mix(2))
+}
+
+/// The signal legend in the altitude legend's place: the bar from −30 to
+/// −3 dBFS, linear, labelled at the stops.
+fn draw_sig_legend(p: &eframe::egui::Painter, rect: Rect, sea: Color32) {
+    let w = (rect.width() * 0.45).clamp(160.0, 420.0);
+    let bar =
+        Rect::from_min_size(pos2(rect.center().x - w / 2.0, rect.bottom() - 26.0), vec2(w, 7.0));
+    p.rect_filled(
+        bar.expand2(vec2(6.0, 4.0)).with_max_y(rect.bottom() - 4.0),
+        3.0,
+        alpha(sea, 200.0),
+    );
+    let (lo, hi) = (SIG_STOPS[0].0, SIG_STOPS[SIG_STOPS.len() - 1].0);
+    let n = 120;
+    for i in 0..n {
+        let db = lo + (hi - lo) * (i as f32 + 0.5) / n as f32;
+        let x0 = bar.left() + w * i as f32 / n as f32;
+        let x1 = bar.left() + w * (i + 1) as f32 / n as f32 + 0.5;
+        p.rect_filled(Rect::from_x_y_ranges(x0..=x1, bar.y_range()), 0.0, sig_color(db));
+    }
+    let font = FontId::monospace(8.0);
+    for (k, &(db, _)) in SIG_STOPS.iter().enumerate() {
+        let x = bar.left() + w * (db - lo) / (hi - lo);
+        p.line_segment([pos2(x, bar.top()), pos2(x, bar.bottom())], (1.0, Color32::BLACK));
+        // −6 would crowd the last label, which carries the unit.
+        if db == -6.0 {
+            continue;
+        }
+        let last = k + 1 == SIG_STOPS.len();
+        let label = if last { format!("{db:.0} dBFS") } else { format!("{db:.0}") };
+        let align = if last { Align2::RIGHT_TOP } else { Align2::CENTER_TOP };
+        p.text(
+            pos2(x, bar.bottom() + 1.0),
+            align,
+            label.replace('-', "\u{2212}"),
+            font.clone(),
+            alpha(Color32::WHITE, 200.0),
+        );
+    }
 }
 
 /// The altitude legend along the bottom of the map, centred: the bar with its
@@ -694,6 +815,10 @@ pub fn show(
     // where it used to be either.
     let live: Vec<&AdsbAircraft> =
         aircraft.iter().filter(|a| !a.pos_stale(now, cfg.drop_map_s)).collect();
+    // The level each symbol and its last trail segment are coloured by under
+    // SIG: the mean of the latest few, not the last frame's alone.
+    let sig_mean = state.sig.update(aircraft);
+    let sig_of = |a: &AdsbAircraft| sig_mean.get(&a.icao).copied().unwrap_or(a.rssi_dbfs);
 
     // ── the view ──
     let aspect = (rect.height() / rect.width()) as f64;
@@ -759,9 +884,6 @@ pub fn show(
             if let Some(cov) = layers.coverage {
                 draw_coverage(&p, cov, selected_pos, &project);
             }
-            if let Some(cells) = layers.storms {
-                draw_storms(&p, rect, lon_span, cells, &project);
-            }
         },
     );
 
@@ -791,22 +913,28 @@ pub fn show(
     }
 
     // ── history, under everything ──
-    // With ALT, the kept points of the flight tracks as a line coloured by
-    // altitude, up to where the aircraft is now; else the engine's dots.
+    // With ALT or SIG, the kept points of the flight tracks as a line coloured
+    // by altitude or by signal, up to where the aircraft is now; else the
+    // engine's dots. A point keeps the signal it had when it was kept; the
+    // last segment, to the aircraft, takes the signal now.
     if let Some(trails) = layers.alt_trails {
         for a in &live {
             let Some(pts) = trails.get(&a.icao) else { continue };
-            let here = a.lat.zip(a.lon).map(|(la, lo)| (project(la, lo), a.altitude_ft));
+            let here = a.lat.zip(a.lon).map(|(la, lo)| (project(la, lo), a.altitude_ft, sig_of(a)));
             let mut prev: Option<(Pos2, Option<i32>)> = None;
-            for (c, alt) in pts
+            for (c, alt, sig) in pts
                 .iter()
-                .map(|q| (project(f64::from(q.lat), f64::from(q.lon)), q.alt_ft))
+                .map(|q| (project(f64::from(q.lat), f64::from(q.lon)), q.alt_ft, q.sig_dbfs))
                 .chain(here)
             {
                 if let Some((pc, palt)) = prev {
-                    // A segment takes the altitude it ends at; on the ground
-                    // (no altitude) the ground's colour.
-                    let col = alt_color(alt.or(palt).unwrap_or(0));
+                    // A segment takes the value it ends at; on the ground (no
+                    // altitude) the ground's colour.
+                    let col = if layers.sig {
+                        sig_color(sig)
+                    } else {
+                        alt_color(alt.or(palt).unwrap_or(0))
+                    };
                     p.line_segment([pc, c], (2.0, alpha(col, 230.0)));
                 }
                 prev = Some((c, alt));
@@ -886,6 +1014,8 @@ pub fn show(
             map.dx
         } else if top {
             map.hover
+        } else if alt_mode && alt_planes && layers.sig {
+            sig_color(sig_of(a))
         } else if alt_mode && alt_planes {
             alt_color(if a.on_ground { 0 } else { a.altitude_ft.unwrap_or(0) })
         } else if alt_mode {
@@ -1046,13 +1176,6 @@ pub fn show(
             };
             lines.push(format!("{code}  {}", ap.name));
         }
-        if let Some(c) = layers.storms.and_then(|cells| storm_near(cells, at)) {
-            lines.push(tr!(
-                "adsbmap-storm",
-                top = format!("{:.0}", c.top_km),
-                rate = format!("{:.0}", c.flash_rate * 60.0)
-            ));
-        }
         if let Some(h) = bearing {
             let km = sdroxide_types::distance_km(h, at);
             let bear = sdroxide_types::bearing_deg(h, at);
@@ -1098,7 +1221,13 @@ pub fn show(
     let mut clicked = None;
     if let Some(i) = hover {
         let a = live[i];
-        let mut tip = a.label();
+        let mut tip = layers
+            .routes
+            .and_then(|r| r.get(&a.icao))
+            .filter(|r| !r.is_empty())
+            .map(|r| format!("{r}\n"))
+            .unwrap_or_default();
+        tip.push_str(&a.label());
         if !a.callsign.is_empty() {
             tip.push_str(&format!("  {}", a.hex()));
         }
@@ -1114,6 +1243,14 @@ pub fn show(
             let bear = sdroxide_types::bearing_deg(h, (lat, lon));
             tip.push_str(&format!("\n{km:.0} km   {bear:.0}°"));
         }
+        // The level of its last frame and how long ago that was (HDZ
+        // 2026-11-27: „im tooltip des flugzeuges noch als info den s/n wert
+        // mit bei und last seen in sek“).
+        tip.push_str(&tr!(
+            "adsbmap-sig-seen",
+            sig = format!("{:.1}", a.rssi_dbfs),
+            s = (now - a.last_at).max(0).to_string()
+        ));
         if let Some(e) = &a.emergency {
             tip.push_str(&format!("\n{e}"));
         }
@@ -1151,7 +1288,11 @@ pub fn show(
     //      Anzeige mit UTC und wieviele plains on the map sind. für
     //      screenshots“; text „Sdr Oxide . xy planes 5345324 UTC“; switchable.
     if layers.alt_trails.is_some() {
-        draw_alt_legend(&p, rect, map.sea);
+        if layers.sig {
+            draw_sig_legend(&p, rect, map.sea);
+        } else {
+            draw_alt_legend(&p, rect, map.sea);
+        }
     }
     let mut hint_bottom = rect.bottom() - 4.0;
     if layers.stamp {
@@ -1189,6 +1330,37 @@ fn utc_stamp(now: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The symbol's level is the mean of the latest three frames; a snapshot
+    /// repeating the same frame adds nothing, and an aircraft gone from the
+    /// table is forgotten.
+    #[test]
+    fn the_symbol_level_is_the_mean_of_the_last_three_frames() {
+        let mut sm = SigSmooth::default();
+        let mut a = AdsbAircraft::new(0x48C223, 0);
+        for (t, db) in [(1, -20.0), (2, -10.0), (3, -15.0), (4, -5.0)] {
+            a.last_at = t;
+            a.rssi_dbfs = db;
+            sm.update(std::slice::from_ref(&a));
+        }
+        // −10, −15, −5: the first one has dropped out.
+        assert_eq!(sm.update(std::slice::from_ref(&a))[&0x48C223], -10.0);
+        a.rssi_dbfs = -30.0; // same frame time: not a new value
+        assert_eq!(sm.update(std::slice::from_ref(&a))[&0x48C223], -10.0);
+        assert!(sm.update(&[]).is_empty());
+    }
+
+    #[test]
+    fn signal_colours_follow_the_legend() {
+        assert_eq!(sig_color(-30.0), Color32::from_rgb(0x8E, 0x1E, 0x1E));
+        assert_eq!(sig_color(-45.0), sig_color(-30.0), "below the scale is its weak end");
+        assert_eq!(sig_color(-10.0), Color32::from_rgb(0x7F, 0xC4, 0x3C));
+        assert_eq!(sig_color(-3.0), Color32::from_rgb(0xC8, 0x3C, 0xD8));
+        assert_eq!(sig_color(0.0), sig_color(-3.0), "near overload, one colour");
+        assert_eq!(sig_color(f32::NAN), sig_color(-30.0), "no level is the weak end");
+        // Half-way between −15 and −10 is half-way between yellow and green.
+        assert_eq!(sig_color(-12.5), Color32::from_rgb(0xB0, 0xCA, 0x41));
+    }
 
     /// The altitude colours: the stops as read off the legend, mixed between
     /// them, and held at both ends.

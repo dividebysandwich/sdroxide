@@ -252,9 +252,9 @@ pub use radio::{
     DIV_FREEZE_ELEMENT, DIV_MODE_ELEMENT, DIV_RATE_ELEMENT, DIV_RESET_ELEMENT, DIV_TAPS_ELEMENT,
     DIVERSITY_MAX_TAPS, DigiMode, DiversityMode, ELAD_ATTENUATOR_DB, ELAD_CAT_BAUDS,
     ELAD_DEFAULT_CAT_BAUD, ELAD_DEFAULT_RATE_HZ, ELAD_SAMPLE_RATES, EladAntenna, EladConfig,
-    EladDevice, EladTxInput, FREQ_RANGE_MAX_HZ, FobosConfig, FobosDevice, FobosPort, HackRfConfig,
-    HackRfDevice, HpsdrConfig, HpsdrDevice, HpsdrFilterBoard, HpsdrIoRxInput, HpsdrOcPlan,
-    HpsdrOcRow, HydraSdrConfig, HydraSdrDevice, HydraSdrGain, HydraSdrPort, IcomModel,
+    EladDevice, EladTxInput, ExternalPtt, FREQ_RANGE_MAX_HZ, FobosConfig, FobosDevice, FobosPort,
+    HackRfConfig, HackRfDevice, HpsdrConfig, HpsdrDevice, HpsdrFilterBoard, HpsdrIoRxInput,
+    HpsdrOcPlan, HpsdrOcRow, HydraSdrConfig, HydraSdrDevice, HydraSdrGain, HydraSdrPort, IcomModel,
     IcomNetConfig, IcomRxSource, IcomScopeSpan, IfModeClass, KenwoodSend, KiwiConfig,
     LimeAuxConfig, LimeAuxRole, LimeConfig, LimeDevice, LineState, MAX_TRANSVERTERS, ModeControl,
     PANADAPTER_OFFSET_MAX_HZ, PanadapterAudio, PanadapterConfig, PanadapterTap, Parity,
@@ -314,15 +314,16 @@ pub use speech::{
 pub use spot::{Spot, SpotKind, TCI_SPOT_LIFETIME_SECS};
 pub use sstv::{SstvMode, SstvStatus};
 pub use state::{
-    AtuState, AtuStatus, CESSB_MAX_DB, FM_DECRACKLE_DEFAULT_DIP, FM_DECRACKLE_DIP_RANGE,
-    MAX_DECIMATION, MAX_MANUAL_GAIN_DB, MIN_DECIMATED_RATE_HZ, OffsetState, RadioState, RxId,
-    RxState, SAM_MRC_DEFAULT_TAU_S, SAM_MRC_TAU_CHOICES_S, SK_FILTER_BOOST_RANGE_DB,
-    SK_FILTER_CLOSE_RANGE_S, SK_FILTER_DEFAULT_AFTER_NR, SK_FILTER_DEFAULT_BOOST_DB,
-    SK_FILTER_DEFAULT_CLOSE_S, SK_FILTER_DEFAULT_OPEN_S, SK_FILTER_DEFAULT_TAU_S,
-    SK_FILTER_DEFAULT_WIDTH, SK_FILTER_MAX_WIDTH, SK_FILTER_OPEN_RANGE_S, SK_FILTER_TAU_RANGE_S,
-    SQUELCH_CLOSED_DB, SQUELCH_OPEN_DB, SWR_LIMIT_MAX, SWR_LIMIT_MIN, SWR_TUNE_LIMIT_SCALE,
-    SamSideband, TxState, Vfo, ZOOM_LANE_MARGIN, max_decimation, panadapter_fft_ceiling,
-    sam_mrc_tau_snap, swr_tune_limit, zoom_lane_decimation,
+    AtuCommandError, AtuState, AtuStatus, CESSB_MAX_DB, FM_DECRACKLE_DEFAULT_DIP,
+    FM_DECRACKLE_DIP_RANGE, MAX_DECIMATION, MAX_MANUAL_GAIN_DB, MIN_DECIMATED_RATE_HZ, OffsetState,
+    RadioState, RxId, RxState, SAM_MEM_BOOST_RANGE, SAM_MEM_DEFAULT_BOOST, SAM_MRC_DEFAULT_TAU_S,
+    SAM_MRC_TAU_CHOICES_S, SK_FILTER_BOOST_RANGE_DB, SK_FILTER_CLOSE_RANGE_S,
+    SK_FILTER_DEFAULT_AFTER_NR, SK_FILTER_DEFAULT_BOOST_DB, SK_FILTER_DEFAULT_CLOSE_S,
+    SK_FILTER_DEFAULT_OPEN_S, SK_FILTER_DEFAULT_TAU_S, SK_FILTER_DEFAULT_WIDTH,
+    SK_FILTER_MAX_WIDTH, SK_FILTER_OPEN_RANGE_S, SK_FILTER_TAU_RANGE_S, SQUELCH_CLOSED_DB,
+    SQUELCH_OPEN_DB, SWR_LIMIT_MAX, SWR_LIMIT_MIN, SWR_TUNE_LIMIT_SCALE, SamSideband, TxState, Vfo,
+    ZOOM_LANE_MARGIN, max_decimation, panadapter_fft_ceiling, sam_mrc_tau_snap, swr_tune_limit,
+    zoom_lane_decimation,
 };
 pub use station::StationConfig;
 pub use tciserver::TciServerConfig;

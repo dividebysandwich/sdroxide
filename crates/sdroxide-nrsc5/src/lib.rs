@@ -72,6 +72,16 @@ impl Mode {
             Mode::Am => 30_000.0,
         }
     }
+
+    /// How far either side of the carrier the digital sidebands reach: the
+    /// outermost subcarrier, ±546 × 363.373 Hz in FM and ±81 × 181.7 Hz on AM.
+    /// Everything the decoder needs lies inside it.
+    pub fn sideband_edge_hz(self) -> f64 {
+        match self {
+            Mode::Fm => 198_402.0,
+            Mode::Am => 14_717.0,
+        }
+    }
 }
 
 /// A decoded event from the HD Radio receive path.

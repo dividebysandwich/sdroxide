@@ -570,6 +570,7 @@ settings-controls-points-per-step = 1ステップあたりのスムーズスク�
 settings-controls-points-per-step-hover = スムーズスクロールの何ポイントを1ステップとするか：トラックパッド、クリックのないサムホイール、1ノッチを分割して報告するホイール。小さいほど速くなります。ノッチ単位で報告するホイールは、この値にかかわらず1ノッチで1ステップです。
 settings-controls-zoom-rate = ズーム速度
 settings-controls-click-tune-rounding = クリック同調の丸め
+settings-controls-click-tune-rounding-cw = クリック同調の丸め (CW)
 settings-controls-invert-wheel-direction = ホイールの方向を反転
 settings-controls-left-drag-tunes-well-pans = 左ドラッグで表示を移動するとともに同調する
 settings-controls-off-makes-left-drag-pan = オフにすると、左ドラッグは右ドラッグと同様に表示の移動のみを行います。
@@ -825,8 +826,6 @@ settings-relay-line = 回線
 settings-relay-transmitting = 送信中は
 settings-relay-high-line = 高レベルの回線
 settings-relay-most-opto-isolated-interfaces-pull = ほとんどのフォトアイソレーション・インターフェースは、無線機がキーされると回線を下げるため、通常はオフです
-settings-relay-belongs-radio = 所属する無線機
-settings-relay-which-radio-tab-sensed-transceiver = 検出されたトランシーバーがどの無線機タブかです。無線機が 1 台のステーションでは 1 で、他には影響しません。
 settings-relay-needs-serial-port-handshake-lines = シリアルポートが必要です。ハンドシェイク回線がそこにあります。
 settings-relay-wiring-only-fail-safe-survives = このプログラムが終了しても残る唯一のフェイルセーフは配線です。
 settings-relay-choose-tx-closes-so-de = 「送信時に閉じる」を選び、ボードが抜かれたとき、コンピューターの電源が切れたとき、または sdroxide が動いていないときに、*励磁されていない*接点が望ましい状態になるようにしてください。励磁されていないときに接地される配線にすると、リレーが故障してもSDR は聞こえなくなります。迷惑ですが安全です。逆に配線すると、リレーの故障と 1 回の送信でフロントエンドが壊れます。背後に本物のアンプがある場合は、前者を選んでください。
@@ -1044,6 +1043,7 @@ settings-profiles-delete = 「{ $name }」を削除
 
 settings-relay-not-usable = まだ使用できません：{ $why }
 settings-relay-receiving = 受信中
+settings-relay-owned-by-this-radio = このラジオに割り当て済み
 settings-relay-rx-tx-words = { $rx } / TX { $tx }
 
 ## 設定ウィンドウ、サーバー：値を含むメッセージ。
@@ -1858,8 +1858,6 @@ settings-radio-both-tuners-running-api-fixes = 両方のチューナーが動い
 settings-radio-rates-below-2-msps-run = 2 Msps より低いレートでは、ADC は 2 Msps で動作し、サービス内で間引きを行います。適用で有効になります。
 settings-radio-reduced-adc-resolution = {"  "}（ADC の分解能が低下）
 topbar-sdrplay-if-hint = 単一チューナーをゼロIFではなく低IF (1.620 MHz) で動作: 中央のDCスパイク、LO漏れ、イメージなし。2 Msps までは既定でオン。それより広いレートはゼロIFで動作し、そこでクリックすると 2 Msps の低IFに切替。切替で無線機を再接続。
-topbar-sdrplay-if-low-hint = 低IF (1.620 MHz): 中央にDCスパイク、LO漏れ、イメージなし。クリック: ゼロIF (2 Msps 超用)。
-topbar-sdrplay-if-zero-hint = ゼロIF: 中央のDCスパイク、LO漏れ、イメージが信号に見える。帯域幅を 2 Msps に下げて低IFでアーティファクトを回避: クリック。
 topbar-sdrplay-if-dual = 両チューナー動作中の RSPduo はもともと低IF
 settings-radio-if-bandwidth = IF 帯域幅
 settings-radio-low-if = 低IF
@@ -2165,10 +2163,6 @@ topbar-radio-s-own-power-switch =
     ON が何かに届くためには、電源が切れている間も無線機の制御側が起きている必要があります。LAN 上の Network Control、または前面で電源を切った機器でも、まだ電源が供給されている CI-V ポートです。
 topbar-switch-radio = 無線機の電源を入れる
 topbar-switch-radio-off-audio-meters = 無線機の電源を切ります。音声とメーターもそれとともに止まります。
-topbar-what-second-aerial-click-swap =
-    2 本目のアンテナの用途です。クリックで入れ替えます。
-
-    キャンセルは、ローカルのノイズ源が両方で揃うような利得、位相、遅延で、それを 1 本目から差し引きます。これはノイズキャンセリングのフェーザーの DSP 版です。合成は、各々がどれだけよく聴こえるかで重み付けし、強め合う位相で 2 つを加えます。ダイバーシティ受信で、フェードを埋めます。
 topbar-hold = ホールド
 topbar-stop-filter-moving-reach-moment = フィルターの動きを止めます。ヌルが現れた瞬間にこれに手を伸ばしてください。適応したままのフィルターは、最も大きくなったものに自分を合わせ直します。静かなバンドでは、それがあなたが聴いている局になります。
 topbar-restart = 再開
@@ -6000,9 +5994,6 @@ textmodem-psk-coded-hint =
            *[other] 搬送波
         }、{ $code }、帯域幅 { $bw } Hz
 
-topbar-sk-filter-after-nr-hint = SK を RNN/DFNR の後に — つまり AGC の後: フィルターが下げたレベルは戻らない (隣のブースト参照)。オフ: レベルを戻す AGC の前
-topbar-sk-filter-boost-hint = SK フィルター後のブースト 0–18 dB (5 dB)、フルスケール手前でソフトリミット: NR の後ではフィルターが下げたレベルを戻すものがない
-topbar-sk-filter-boost-before-nr = NR の前では AGC がレベルを戻すため、ブーストは NR の後のみ有効
 
 ## hfdl：地上局（src/app/hfdl.rs）
 

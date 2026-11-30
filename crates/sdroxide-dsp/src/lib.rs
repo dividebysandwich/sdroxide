@@ -43,6 +43,7 @@ mod notch;
 mod nr;
 mod nr2;
 mod olivia;
+mod pattern_memory;
 mod predistort;
 mod psk;
 mod rds;

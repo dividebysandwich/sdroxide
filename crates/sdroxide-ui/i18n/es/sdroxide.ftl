@@ -566,6 +566,7 @@ settings-controls-points-per-step = Desplazamiento suave por paso
 settings-controls-points-per-step-hover = Cuánto desplazamiento suave es un paso, en puntos: un trackpad, una rueda lateral libre, una rueda que informa de una muesca por partes. Menos es más rápido. Una rueda que informa de muescas enteras da un paso por muesca diga lo que diga este valor.
 settings-controls-zoom-rate = Velocidad de zoom
 settings-controls-click-tune-rounding = Redondeo de la sintonía por clic
+settings-controls-click-tune-rounding-cw = Redondeo de la sintonía por clic (CW)
 settings-controls-invert-wheel-direction = Invertir el sentido de la rueda
 settings-controls-left-drag-tunes-well-pans = Arrastrar con el botón izquierdo sintoniza además de desplazar
 settings-controls-off-makes-left-drag-pan = Desactivado hace que arrastrar con el izquierdo solo desplace la vista, como con el derecho.
@@ -828,8 +829,6 @@ settings-relay-line = Línea
 settings-relay-transmitting = Transmitir es
 settings-relay-high-line = una línea alta
 settings-relay-most-opto-isolated-interfaces-pull = La mayoría de las interfaces optoaisladas bajan la línea cuando el equipo se activa, así que esto suele estar desactivado
-settings-relay-belongs-radio = Pertenece a la radio
-settings-relay-which-radio-tab-sensed-transceiver = Qué pestaña de radio es el transceptor detectado. En una estación con una sola radio es 1 y nada depende de ello.
 settings-relay-needs-serial-port-handshake-lines = Necesita un puerto serie — las líneas de handshake están en él.
 settings-relay-wiring-only-fail-safe-survives = El cableado es la única protección que sobrevive a este programa.
 settings-relay-choose-tx-closes-so-de = Elige «TX cierra» de modo que el contacto *desenergizado* sea el estado que quieres cuando la placa está desenchufada, el ordenador apagado o sdroxide no se está ejecutando. Cableado de forma que desenergizado signifique a masa, un relé muerto deja el SDR sordo — molesto, pero seguro. Cableado al revés, un relé muerto más una transmisión es una etapa de entrada muerta. Con un amplificador de verdad detrás, toma la primera.
@@ -1046,6 +1045,7 @@ settings-profiles-delete = Eliminar «{ $name }»
 
 settings-relay-not-usable = Aún no utilizable: { $why }
 settings-relay-receiving = recibiendo
+settings-relay-owned-by-this-radio = asignado a esta radio
 settings-relay-rx-tx-words = { $rx } / TX { $tx }
 
 ## Settings window, Servers: messages with values
@@ -1877,8 +1877,6 @@ settings-radio-both-tuners-running-api-fixes = Con los dos sintonizadores en mar
 settings-radio-rates-below-2-msps-run = Las frecuencias inferiores a 2 Msps hacen funcionar el ADC a 2 Msps y diezman en el servicio. Surte efecto con Aplicar.
 settings-radio-reduced-adc-resolution = {"  "}(resolución del ADC reducida)
 topbar-sdrplay-if-hint = Un sintonizador en FI baja (1,620 MHz) en vez de FI cero: sin pico de DC, fuga de LO ni imagen en el centro. Activado por defecto hasta 2 Msps; una tasa mayor va en FI cero y un clic allí pasa a 2 Msps en FI baja. Cambiar reabre la radio.
-topbar-sdrplay-if-low-hint = FI baja (1,620 MHz): sin pico de DC, fuga de LO ni imagen en el centro. Clic: FI cero, para tasas de más de 2 Msps.
-topbar-sdrplay-if-zero-hint = FI cero: el pico de DC, la fuga de LO y la imagen en el centro parecen señales. Reduce el ancho de banda a 2 Msps para usar FI baja sin estos artefactos: clic.
 topbar-sdrplay-if-dual = Un RSPduo con ambos sintonizadores ya va en FI baja
 settings-radio-if-bandwidth = Ancho de banda de FI
 settings-radio-low-if = FI baja
@@ -2184,10 +2182,6 @@ topbar-radio-s-own-power-switch =
     Para que ENCENDER llegue a algo, el extremo de control de la radio tiene que seguir despierto mientras está apagada: Network Control por la LAN, o un puerto CI-V todavía alimentado desde la red eléctrica en un equipo apagado desde el frontal.
 topbar-switch-radio = Encender la radio
 topbar-switch-radio-off-audio-meters = Apagar la radio. El audio y los medidores se detienen con ella.
-topbar-what-second-aerial-click-swap =
-    Para qué sirve la segunda antena — haz clic para cambiar.
-
-    CANCELAR la resta de la primera, con la ganancia, fase y retardo que hacen que una fuente de ruido local coincida en ambas: la forma DSP de un fasador de cancelación de ruido. COMBINAR suma las dos en la fase que refuerza, ponderadas por lo bien que oye cada una — recepción en diversidad, que rellena los desvanecimientos.
 topbar-hold = MANTENER
 topbar-stop-filter-moving-reach-moment = Detiene el movimiento del filtro. Recurre a esto en cuanto aparezca un nulo: un filtro que se deja adaptando se volverá a apuntar a lo que se vuelva más fuerte, que en una banda tranquila es la estación que estás escuchando.
 topbar-restart = REINICIAR
@@ -6042,9 +6036,6 @@ textmodem-psk-coded-hint =
            *[other] portadoras
         }, { $code }, { $bw } Hz de ancho
 
-topbar-sk-filter-after-nr-hint = SK tras RNN/DFNR — y tras el AGC, así que lo que quita el filtro no vuelve (ver el refuerzo al lado); apagado: antes del AGC, que repone el nivel
-topbar-sk-filter-boost-hint = Refuerzo tras el filtro SK, 0–18 dB (5 dB), limitado suavemente bajo plena escala: tras NR nada repone el nivel que quita el filtro
-topbar-sk-filter-boost-before-nr = Antes de NR el AGC repone el nivel; el refuerzo solo actúa tras NR
 
 ## hfdl: ground stations (src/app/hfdl.rs)
 

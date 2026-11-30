@@ -280,7 +280,8 @@ fn wrl_error(status: u16, reply: &str) -> String {
     };
     match code.as_str() {
         "MISSING_CREDENTIALS" | "INVALID_KEY" | "KEY_REVOKED" => {
-            "WRL: the API key was rejected — generate a fresh one in World Radio League under              Integrations → Developer API"
+            "WRL: the API key was rejected — generate a fresh one in World Radio League under \
+             Integrations → Developer API"
                 .into()
         }
         "MEMBERSHIP_REQUIRED" | "INSUFFICIENT_SCOPE" => {
@@ -290,7 +291,8 @@ fn wrl_error(status: u16, reply: &str) -> String {
         // the logbook, which is where it was going.
         "CONFLICT" => "WRL: already logged".into(),
         "LOGBOOK_REQUIRED" => {
-            "WRL: this account has several logbooks and no default one — set a default in World              Radio League, and contacts will go there"
+            "WRL: this account has several logbooks and no default one — set a default in World \
+             Radio League, and contacts will go there"
                 .into()
         }
         "VALIDATION_ERROR" => format!("WRL: the contact was rejected{}", detail()),

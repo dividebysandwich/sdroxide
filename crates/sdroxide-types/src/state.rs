@@ -176,6 +176,16 @@ pub struct RxState {
     /// steadier. Ignored by DSB, USB and LSB.
     #[serde(default = "sam_mrc_default_tau")]
     pub sam_mrc_tau_s: f32,
+    /// MRC+MEM's strength, 0–1: 0 lets the memory rest (the UI then runs
+    /// MRC+NR itself, without the delay), 1 is full. Kept per mode, like the
+    /// rest of the SAM row.
+    // Why: HDZ 2026-11-27: "ich würde gerne einen regler für noch mehr bumm
+    //      haben, um den effekt kennenzulernen".
+    // Why kept, and 0 to start: HDZ 2026-11-29: "die default einstellungen
+    //      der NR filter sollten sich gemerkt werden und ohne historie auf die
+    //      kleinste einheit zurückfallen".
+    #[serde(default = "sam_mem_default_boost")]
+    pub sam_mem_boost: f32,
 }
 
 /// MRC's averaging times on offer, and the one to start with.
@@ -188,6 +198,14 @@ pub const SAM_MRC_DEFAULT_TAU_S: f32 = 0.2;
 
 fn sam_mrc_default_tau() -> f32 {
     SAM_MRC_DEFAULT_TAU_S
+}
+
+/// MRC+MEM's strength to start with, and its range.
+pub const SAM_MEM_DEFAULT_BOOST: f32 = 0.0;
+pub const SAM_MEM_BOOST_RANGE: (f32, f32) = (0.0, 1.0);
+
+fn sam_mem_default_boost() -> f32 {
+    SAM_MEM_DEFAULT_BOOST
 }
 
 /// The offered averaging time nearest to `tau_s` (the start for NaN).
@@ -219,12 +237,27 @@ pub enum SamSideband {
     Upper,
     /// The lower sideband alone.
     Lower,
+    // Appended, not beside `Mrc`: the wire carries the variant index.
+    /// MRC, then a noise filter whose noise is measured per sideband.
+    // Why: HDZ 2026-11-27: "rauschen bekämpfen, mach a, repariere mrc".
+    MrcNr,
+    /// MRC+NR, then fading notches filled from a pattern memory of the last
+    /// 2.5 s and the next 0.5 s (0.5 s more delay).
+    // Why: HDZ 2026-11-27: "wir bräuchten ein 'musterspeicher' … 0.5 sek
+    //      sind gut vertretbar, entwickle was schönes dazu".
+    MrcMem,
 }
 
 impl SamSideband {
     /// Display order of the picker.
-    pub const ALL: [SamSideband; 4] =
-        [SamSideband::Both, SamSideband::Mrc, SamSideband::Upper, SamSideband::Lower];
+    pub const ALL: [SamSideband; 6] = [
+        SamSideband::Both,
+        SamSideband::Mrc,
+        SamSideband::MrcNr,
+        SamSideband::MrcMem,
+        SamSideband::Upper,
+        SamSideband::Lower,
+    ];
 }
 
 /// FM-Decrackle sensitivity: the bench optimum, and the range the NR menu
@@ -254,7 +287,7 @@ pub const SK_FILTER_DEFAULT_AFTER_NR: bool = true;
 /// The SK boost the NR menu offers, in dB.
 pub const SK_FILTER_BOOST_RANGE_DB: (f32, f32) = (0.0, 18.0);
 /// The SK boost to start with, in dB.
-pub const SK_FILTER_DEFAULT_BOOST_DB: f32 = 5.0;
+pub const SK_FILTER_DEFAULT_BOOST_DB: f32 = 6.0;
 
 fn sk_filter_default_boost() -> f32 {
     SK_FILTER_DEFAULT_BOOST_DB
@@ -274,11 +307,18 @@ fn sk_filter_default_tau() -> f32 {
     SK_FILTER_DEFAULT_TAU_S
 }
 
-/// The SK filter's open and close times to start with, in seconds, and their
-/// ranges in the NR menu. Close starts long, so the filter sounds as it did
-/// before it had the control.
+/// The SK filter's open and close times, in seconds, and the ranges the
+/// engine clamps them to.
+///
+/// The SK row is one switch since 2026-11-29, and every `SK_FILTER_DEFAULT_*`
+/// is its one recipe: τ 0.10 s, open 0.010 s, close 0.11 s, width ±3, behind
+/// NR, +6 dB. The UI sends exactly these when SK goes on.
+// Why: HDZ 2026-11-29: "den sk filter vereinfachen, der ist zu kompliziert,
+//      ich denke wir kreieren einen preset nur mit diesen parametern" (his row
+//      at the time: τ 0.10 s, auf 0.010 s, zu 0.11 s, Breite ±3, nach NR,
+//      +6 dB).
 pub const SK_FILTER_DEFAULT_OPEN_S: f32 = 0.01;
-pub const SK_FILTER_DEFAULT_CLOSE_S: f32 = 1.0;
+pub const SK_FILTER_DEFAULT_CLOSE_S: f32 = 0.11;
 pub const SK_FILTER_OPEN_RANGE_S: (f32, f32) = (0.005, 1.0);
 pub const SK_FILTER_CLOSE_RANGE_S: (f32, f32) = (0.01, 5.0);
 
@@ -291,7 +331,7 @@ fn sk_filter_default_close() -> f32 {
 }
 
 /// The SK mask's smoothing width to start with, and the most the menu offers.
-pub const SK_FILTER_DEFAULT_WIDTH: u8 = 1;
+pub const SK_FILTER_DEFAULT_WIDTH: u8 = 3;
 pub const SK_FILTER_MAX_WIDTH: u8 = 16;
 
 fn sk_filter_default_width() -> u8 {
@@ -329,6 +369,7 @@ impl RxState {
             fm_decrackle_dip: FM_DECRACKLE_DEFAULT_DIP,
             sam_sideband: SamSideband::Mrc,
             sam_mrc_tau_s: SAM_MRC_DEFAULT_TAU_S,
+            sam_mem_boost: SAM_MEM_DEFAULT_BOOST,
         }
     }
 }
@@ -336,6 +377,7 @@ impl RxState {
 /// Transmit-side settings and status.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct TxState {
+    /// PTT commanded by sdroxide, distinct from the radio's own PTT.
     pub ptt: bool,
     pub tune: bool,
     /// 0.0..=1.0 fraction of maximum drive.
@@ -399,6 +441,16 @@ pub struct TxState {
     /// exactly as TUNE is; this only chooses the waveform.
     #[serde(default)]
     pub two_tone: bool,
+    /// Observed local radio PTT; status only, never a request to key.
+    #[serde(default)]
+    pub external_ptt: bool,
+}
+
+impl TxState {
+    /// PTT indication, regardless of who owns the transmission.
+    pub fn ptt_on(&self) -> bool {
+        self.ptt || self.external_ptt
+    }
 }
 
 /// The most controlled-envelope compression the control offers, in decibels.
@@ -776,7 +828,7 @@ pub enum AtuStatus {
     Bypass,
     /// The last tune found no match.
     Failed,
-    /// The last tune was cut short before it finished.
+    /// The last tuner operation was cut short before it finished.
     Aborted,
 }
 
@@ -791,6 +843,30 @@ pub struct AtuState {
     /// than tuning for it — the tuner's memories, kept and applied by the
     /// radio itself.
     pub using_memory: bool,
+    /// Whether this tuner exposes the HPSDR Pico Reg7 diagnostic register.
+    /// Other tuner backends leave this false.
+    #[serde(default)]
+    pub reg7_supported: bool,
+    /// Raw Reg7 byte from the HPSDR Pico tuner, retained for diagnostics.
+    #[serde(default)]
+    pub reg7_status: Option<u8>,
+    /// Whether the last Reg7 byte is within the source's freshness window.
+    /// The byte itself is retained when stale so the last diagnostic remains
+    /// visible without presenting it as current.
+    #[serde(default)]
+    pub reg7_fresh: bool,
+    /// Host-side failure to deliver the command, distinct from a Pico Reg7 fault.
+    #[serde(default)]
+    pub command_error: Option<AtuCommandError>,
+}
+
+/// A failure reported by the host command-delivery path, not by the tuner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AtuCommandError {
+    /// The command was rejected before the I2C write was queued.
+    Rejected,
+    /// The I2C write failed or was not acknowledged.
+    DeliveryFailed,
 }
 
 impl Default for RadioState {
@@ -949,15 +1025,15 @@ mod sk_filter_tests {
         assert!(read.sk_filter_after_nr, "a stored state without the field");
     }
 
-    /// The SK boost starts at +5 dB, for a fresh receiver and for one stored
-    /// before the boost existed.
+    /// The SK boost starts at the recipe's +6 dB, for a fresh receiver and
+    /// for one stored before the boost existed.
     #[test]
-    fn the_sk_boost_starts_at_five_db() {
+    fn the_sk_boost_starts_at_the_recipe() {
         let fresh = RxState::with_mode(Mode::Usb);
-        assert_eq!(fresh.sk_filter_boost_db, 5.0);
+        assert_eq!(fresh.sk_filter_boost_db, 6.0);
         let mut stored = serde_json::to_value(fresh).unwrap();
         stored.as_object_mut().unwrap().remove("sk_filter_boost_db");
         let read: RxState = serde_json::from_value(stored).unwrap();
-        assert_eq!(read.sk_filter_boost_db, 5.0, "a stored state without the field");
+        assert_eq!(read.sk_filter_boost_db, 6.0, "a stored state without the field");
     }
 }
