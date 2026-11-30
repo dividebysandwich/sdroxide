@@ -742,13 +742,17 @@ fn ensure_dfnr(slot: &mut Option<Box<DeepFilterNr>>, failed: &mut bool) {
 /// starts fetching (once) and loading the model on a thread of its own, so
 /// the engine thread never waits for it. A build without the `voili` feature
 /// carries nothing here, and every call reports Voili unavailable.
+///
+/// When it fails (no GPU, a download that did not finish, a GPU too slow for
+/// realtime) [`Self::take_failure`] says so once, and the engine moves the
+/// receiver to RNNoise, so the NR picker shows what is really running.
 #[derive(Default)]
 struct VoiliSlot {
     #[cfg(feature = "voili")]
     nr: Option<Box<sdroxide_dsp::VoiliNr>>,
-    /// Said once that it cannot run, so the log is not filled block by block.
+    /// The failure has been handed to the engine, so it is handed over once.
     #[cfg(feature = "voili")]
-    warned: bool,
+    reported: bool,
 }
 
 impl VoiliSlot {
@@ -767,7 +771,7 @@ impl VoiliSlot {
                     .is_some_and(|nr| matches!(nr.state(), sdroxide_dsp::VoiliState::Fehler(_)))
             {
                 self.nr = None;
-                self.warned = false;
+                self.reported = false;
             }
             let nr = self
                 .nr
@@ -787,15 +791,9 @@ impl VoiliSlot {
         if let Some(nr) = self.nr.as_mut() {
             match nr.state() {
                 sdroxide_dsp::VoiliState::Bereit => {}
-                sdroxide_dsp::VoiliState::Fehler(e) => {
-                    if !self.warned {
-                        self.warned = true;
-                        warn!("Voice noise reduction (Voili) is unavailable: {e}");
-                    }
-                    return false;
-                }
                 // Fetching or loading: the stand-in runs meanwhile, without
-                // Voili's delay.
+                // Voili's delay. Failed: the same, until the engine has moved
+                // the receiver off Voice ([`Self::take_failure`]).
                 _ => return false,
             }
             nr.set_rate(rate);
@@ -805,15 +803,27 @@ impl VoiliSlot {
         false
     }
 
-    /// Why Voili cannot run on this host, if it cannot; `None` while it is
-    /// fetching or loading, which is not a failure.
+    /// Why it stopped, once per failure; `None` while it is fetching, loading
+    /// or running.
+    fn take_failure(&mut self) -> Option<String> {
+        #[cfg(feature = "voili")]
+        if !self.reported
+            && let Some(sdroxide_dsp::VoiliState::Fehler(e)) = self.nr.as_ref().map(|nr| nr.state())
+        {
+            self.reported = true;
+            warn!("Voice noise reduction (Voili) stopped: {e}");
+            return Some(e);
+        }
+        None
+    }
+
+    /// Why Voice can never run in this build, if it cannot. With the feature
+    /// it is always worth a try: picking it again after a failure starts over
+    /// ([`Self::select`]), and a new failure is reported like the first.
     fn unavailable(&self) -> Option<String> {
         #[cfg(feature = "voili")]
         {
-            match self.nr.as_ref().map(|nr| nr.state()) {
-                Some(sdroxide_dsp::VoiliState::Fehler(e)) => Some(e),
-                _ => None,
-            }
+            None
         }
         #[cfg(not(feature = "voili"))]
         {
@@ -5498,6 +5508,7 @@ fn engine_thread(
         // owned actions to avoid borrowing `engine.digi` and `engine` at once.
         engine.poll_digi();
         engine.poll_voice();
+        engine.poll_voili();
         engine.poll_tx_test();
         engine.poll_skimmer();
         engine.poll_ism();
@@ -15258,6 +15269,37 @@ impl Engine {
     /// Drain the picture worker: a normalised upload lands in a slot, a listing
     /// or a fetched file goes straight out, a rejection becomes an operator
     /// notice.
+    /// A Voice NR that stopped (no GPU, a failed download, a GPU too slow for
+    /// realtime) leaves its receiver on RNNoise at the same strength, which is
+    /// what has been running in its place, and says why: the NR picker shows
+    /// the engine that is really running.
+    fn poll_voili(&mut self) {
+        let failed = [
+            (RxId::Main, self.main.as_mut().and_then(|c| c.voili.take_failure())),
+            (RxId::Sub, self.sub.as_mut().and_then(|c| c.voili.take_failure())),
+            (RxId::Main, self.audio_voili.take_failure()),
+        ];
+        let mut changed = false;
+        for (rx, why) in failed {
+            let Some(why) = why else { continue };
+            let level = self.state.rx[rx.index()].noise_reduction;
+            if level.engine() != Some(NrEngine::Voice) {
+                continue;
+            }
+            let fallback = level.with_engine(NrEngine::Rnn);
+            self.state.rx[rx.index()].noise_reduction = fallback;
+            self.remember_mode_setting(rx, |p| p.noise_reduction = Some(fallback));
+            let _ = self.event_tx.send(RadioEvent::Notice(Some(format!(
+                "Voice NR stopped: {why} — using NR {} instead",
+                fallback.label()
+            ))));
+            changed = true;
+        }
+        if changed {
+            let _ = self.event_tx.send(RadioEvent::State(self.state.clone()));
+        }
+    }
+
     fn poll_images(&mut self) {
         use crate::image_store::GalleryEvent;
         for ev in self.gallery.poll() {

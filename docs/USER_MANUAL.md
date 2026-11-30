@@ -770,8 +770,13 @@ menu. Ordinary dragging and keyboard adjustment still work.
     is not speech stays audible; High is the voice alone, with nothing above
     6 kHz. The first time it is selected it
     fetches Inworld's model once (233 MB, checked by SHA-256) into the cache
-    folder, and RNNoise stands in until it is loaded; on a machine without a
-    usable GPU it stays on RNNoise and says so. A build without the `voili`
+    folder, and RNNoise stands in until it is loaded. The download goes in
+    pieces: a connection that stalls for two minutes gives up, and selecting
+    VOICE again carries on where it stopped. When it cannot run — no usable
+    GPU, a download that failed, or a GPU too slow to keep up (a quarter of
+    its steps late over ten seconds) — the picker moves to **RNN** at the same
+    strength, which is what was running in its place, and a notice says why;
+    selecting VOICE again tries once more. A build without the `voili`
     feature (the web client, for one) offers it but always falls back.
   - **SPEC** — a Rust port of **libspecbleach**'s adaptive denoiser. Spectral,
     but with a psychoacoustic model deciding where suppression would be audible,
