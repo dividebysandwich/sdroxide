@@ -626,8 +626,11 @@ const DOPPEL_MATCH_DB: f32 = 6.0;
 /// Log-odds added when both looks see the peak in the same place.
 const DOPPEL_BOTH: f32 = 1.2;
 /// Log-odds taken when one look sees it and the other sees it moved with the
-/// centre (by the centres' distance, or twice it for a mirror image).
-const DOPPEL_MOVED: f32 = 2.0;
+/// centre (by the centres' distance, or twice it for a mirror image). Under
+/// the threshold's log-odds (ln 3 ≈ 1.1), so one pair cannot drop a peak: a
+/// station that keyed up for one look, with another one a stride away, looks
+/// exactly like this once, where the receiver's own does it every pair.
+const DOPPEL_MOVED: f32 = 0.9;
 /// The evidence of older pairs weighs this much less each pair, so a station
 /// that comes on is believed within a few sweeps.
 const DOPPEL_KEEP: f32 = 0.8;
@@ -821,7 +824,9 @@ mod tests {
     fn a_station_stays_and_the_receivers_own_moves_with_the_centre() {
         let (rows, centers) = looks();
         let mut odds = vec![0.0f32; 1000];
-        for _ in 0..3 {
+        doppelblick([&rows[0], &rows[1]], [&centers[0], &centers[1]], 0.0, 1000.0, &mut odds);
+        assert!(doppel_p(odds[500]) >= DOPPEL_ARTIFACT_P, "one pair is not enough to drop a peak");
+        for _ in 0..2 {
             doppelblick([&rows[0], &rows[1]], [&centers[0], &centers[1]], 0.0, 1000.0, &mut odds);
         }
         assert!(doppel_p(odds[300]) > 0.9, "the station: {}", doppel_p(odds[300]));
