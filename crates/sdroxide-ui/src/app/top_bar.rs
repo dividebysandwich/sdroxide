@@ -3344,31 +3344,18 @@ impl SdroxideApp {
                 // AGC off seeds it from where the AGC had settled, so this
                 // starts in the right place and only needs trimming.
                 if agc == AgcMode::Off {
-                    let mut db = self.state.rx[0].manual_gain_db;
-                    ui.label(tr!("topbar-man"));
-                    let resp = ui
-                        .scope(|ui| {
-                            if !narrow {
-                                ui.spacing_mut().slider_width = STRIP_RAIL_W;
-                            }
-                            crate::chrome::slider_wheel(
-                                crate::chrome::slider_readout(
-                                    ui,
-                                    value_field_w(ui, RAIL_READOUT),
-                                    Slider::new(&mut db, 0.0..=sdroxide_types::MAX_MANUAL_GAIN_DB)
-                                        .step_by(1.0)
-                                        .fixed_decimals(0),
-                                ),
-                                &mut db,
-                                0.0..=sdroxide_types::MAX_MANUAL_GAIN_DB,
-                                1.0,
-                            )
-                        })
-                        .inner
-                        .on_hover_text(tr!("topbar-manual-audio-gain-used-while"));
-                    if resp.changed() {
-                        self.state.rx[0].manual_gain_db = db; // optimistic echo
-                        cmds.push(Command::SetManualGain { rx: RxId::Main, db });
+                    if narrow {
+                        ui.label(tr!("topbar-man"));
+                        self.manual_gain_slider(ui, cmds, false);
+                    } else {
+                        // Keep the manual control one click away without letting
+                        // its rail force the desktop strip onto another row.
+                        let button = crate::chrome::chip(ui, false, tr!("topbar-man"))
+                            .on_hover_text(tr!("topbar-manual-audio-gain-used-while"));
+                        crate::chrome::menu_popup(ui, &button, |ui| {
+                            crate::chrome::menu_caption(ui, &tr!("topbar-manual-gain"));
+                            self.manual_gain_slider(ui, cmds, true);
+                        });
                     }
                 }
             }
@@ -3466,6 +3453,34 @@ impl SdroxideApp {
             self.filter_controls(ui, cmds);
             self.nr_controls(ui, cmds);
             self.rec_controls(ui, cmds);
+        }
+    }
+
+    fn manual_gain_slider(&mut self, ui: &mut egui::Ui, cmds: &mut Vec<Command>, strip: bool) {
+        let mut db = self.state.rx[0].manual_gain_db;
+        let resp = ui
+            .scope(|ui| {
+                if strip {
+                    ui.spacing_mut().slider_width = STRIP_RAIL_W;
+                }
+                crate::chrome::slider_wheel(
+                    crate::chrome::slider_readout(
+                        ui,
+                        value_field_w(ui, RAIL_READOUT),
+                        Slider::new(&mut db, 0.0..=sdroxide_types::MAX_MANUAL_GAIN_DB)
+                            .step_by(1.0)
+                            .fixed_decimals(0),
+                    ),
+                    &mut db,
+                    0.0..=sdroxide_types::MAX_MANUAL_GAIN_DB,
+                    1.0,
+                )
+            })
+            .inner
+            .on_hover_text(tr!("topbar-manual-audio-gain-used-while"));
+        if resp.changed() {
+            self.state.rx[0].manual_gain_db = db; // optimistic echo
+            cmds.push(Command::SetManualGain { rx: RxId::Main, db });
         }
     }
 
@@ -8629,7 +8644,7 @@ fn rx_rows(
         receive +=
             g + AgcMode::ALL.iter().map(|a| chip(&format!("AGC {}", a.tr()))).fold(0.0, f32::max);
         if agc_off {
-            receive += g + label(&tr!("topbar-man")) + g + readout_rail_w(ui);
+            receive += g + chip(&tr!("topbar-man"));
         }
     }
 
@@ -11277,6 +11292,24 @@ mod tests {
         ]
     }
 
+    #[test]
+    fn manual_gain_popup_keeps_the_cw_receive_box_compact() {
+        let (ctx, input) = desktop_ctx();
+        ctx.run_ui(input, |ui| {
+            let rails = vec!["Gain".to_string()];
+            let cw_agc_on = rx_rows(ui, &rails, &[], true, false, Mode::Cw, false);
+            let cw_agc_off = rx_rows(ui, &rails, &[], true, true, Mode::Cw, false);
+            let manual_chip =
+                MODULE_ROW_SPACING + crate::chrome::chip_width(ui, &tr!("topbar-man"), None);
+            assert!(
+                cw_agc_off.receive - cw_agc_on.receive <= manual_chip + 0.5,
+                "AGC off reserves {} pt for MAN, exceeding its {manual_chip} pt chip",
+                cw_agc_off.receive - cw_agc_on.receive
+            );
+        })
+        .drop_without_applying_deltas();
+    }
+
     /// A typed width has to leave the signal where it was.
     ///
     /// Issue #371 asked for 2700 exactly; a field that reached it by walking
@@ -12268,21 +12301,7 @@ mod tests {
                                     if mode.audio_agc() {
                                         crate::chrome::chip(ui, true, "AGC Slow");
                                         if agc_off {
-                                            let mut man = sdroxide_types::MAX_MANUAL_GAIN_DB;
-                                            ui.label("Man");
-                                            ui.scope(|ui| {
-                                                ui.spacing_mut().slider_width = STRIP_RAIL_W;
-                                                crate::chrome::slider_readout(
-                                                    ui,
-                                                    value_field_w(ui, RAIL_READOUT),
-                                                    Slider::new(
-                                                        &mut man,
-                                                        0.0..=sdroxide_types::MAX_MANUAL_GAIN_DB,
-                                                    )
-                                                    .step_by(1.0)
-                                                    .fixed_decimals(0),
-                                                );
-                                            });
+                                            crate::chrome::chip(ui, false, tr!("topbar-man"));
                                         }
                                     }
                                     draw(ui, &chips[..rows.lifted]);
