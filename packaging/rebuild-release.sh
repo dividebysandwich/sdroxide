@@ -88,7 +88,7 @@ else
     || die "--no-web, but crates/sdroxide-web/dist holds no web client"
 fi
 
-cargo build --release --locked -p sdroxide --no-default-features --features embed-web,rtl433
+cargo build --release --locked -p sdroxide --no-default-features --features embed-web,rtl433,voili
 strip_bin "$bin"
 mkdir -p target/rebuild
 cp "$bin" target/rebuild/

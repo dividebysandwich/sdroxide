@@ -341,14 +341,15 @@ jobs:
           # `cat` drops the default `soapy` feature. `rtl433` is a default too,
           # but this build asks for it back: the embedded rtl_433 is statically
           # linked C, so it costs the SoapySDR-free artifact nothing at run time
-          # and the release notes' "everything above" stays true. Both embed the
-          # web client.
+          # and the release notes' "everything above" stays true. `voili` (the
+          # Voice NR engine) is a default too and is asked back for the same
+          # reason. Both embed the web client.
           #
           # packaging/rebuild-release.sh is this, for the `cat` build, outside
           # CI: keep the two in step. (reproducible.yml rebuilds every release
           # with it, so a drift shows up as a release that does not verify.)
           if [[ "${{ matrix.variant }}" == "cat" ]]; then
-            cargo build --release --locked -p sdroxide --no-default-features --features embed-web,rtl433
+            cargo build --release --locked -p sdroxide --no-default-features --features embed-web,rtl433,voili
           else
             cargo build --release --locked -p sdroxide --features embed-web
           fi
