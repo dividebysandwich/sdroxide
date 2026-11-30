@@ -21026,7 +21026,7 @@ impl Engine {
         let vfo = dial + self.rig_cw_offset_hz();
         // Asking for a centre the front end is already on costs a skimmer
         // restart and a CAT write for nothing.
-        if (self.state.center_hz - (vfo + self.lo_offset_hz())).abs() >= 0.5 {
+        if (self.state.center_hz - self.lo_centre_for(vfo)).abs() >= 0.5 {
             if self.retune_for_vfo(vfo) {
                 // What a refused tune goes back to is a dial, not a VFO.
                 self.good_vfo_hz = dial;
@@ -21241,18 +21241,30 @@ impl Engine {
     /// the VFO last: a DC spike inside the passband is a poorer receiver, but a
     /// receiver, which "outside the tuning range" is not.
     fn retune_for_vfo(&mut self, vfo_hz: f64) -> bool {
-        let offset = self.lo_offset_hz();
-        let center = [vfo_hz + offset, vfo_hz - offset, vfo_hz]
-            .into_iter()
-            .find(|&c| self.can_tune(c))
-            // Nothing is reachable: ask for the natural place anyway, so the
-            // refusal below reports the range rather than inventing a reason.
-            .unwrap_or(vfo_hz + offset);
+        let center = self.lo_centre_for(vfo_hz);
         if !self.retune_named(center, vfo_hz) {
             return false;
         }
         self.good_vfo_hz = vfo_hz;
         true
+    }
+
+    /// Where the LO goes for `vfo_hz`: the first of
+    /// [`crate::source::lo_centres`] the front end can tune — which keeps the
+    /// LO behind the VFO's preselector filter — or, with none reachable, the
+    /// natural place anyway, so the refusal reports the range rather than
+    /// inventing a reason.
+    fn lo_centre_for(&self, vfo_hz: f64) -> f64 {
+        let offset = self.lo_offset_hz();
+        crate::source::lo_centres(
+            vfo_hz,
+            offset,
+            self.lo_guard_hz(),
+            self.source.preselector_edges(),
+        )
+        .into_iter()
+        .find(|&c| self.can_tune(c))
+        .unwrap_or(vfo_hz + offset)
     }
 
     /// Whether the front end says it can put its LO here. A front end that
