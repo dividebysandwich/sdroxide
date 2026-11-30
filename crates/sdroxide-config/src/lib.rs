@@ -1825,7 +1825,8 @@ pub fn save_session(session: &Session) -> Result<(), ConfigError> {
     Store::station().save_session(session)
 }
 
-/// Band-stack registers: up to 3 remembered (freq, mode, filter) per band.
+/// Band-stack registers: up to 3 remembered (freq, mode, filter) per band in
+/// the plain modes, plus the last one in each mode with its own panel.
 pub type BandStacks =
     std::collections::HashMap<sdroxide_types::Band, Vec<sdroxide_types::BandStackEntry>>;
 

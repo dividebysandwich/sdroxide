@@ -107,12 +107,19 @@ fn pressing_the_band_in_use_stores_its_dial_and_mode_before_cycling() {
     send(Command::SetMode { rx: RxId::Main, mode: Mode::Cw });
     wait_for(&h.event_rx, "14.250 CW", |s| near(s, 14_250_000.0) && s.rx[0].mode == Mode::Cw);
 
-    // Round the stack: the next entry, then the one just left, as it was left.
+    // Round the stack: the next entry; then 14.180 as it was recalled, kept
+    // as a third place since the stack had room for one; then the one just
+    // left, as it was left.
     send(Command::SetBand(Band::M20));
     wait_for(&h.event_rx, "cycle to 14.100", |s| near(s, 14_100_000.0));
     send(Command::SetBand(Band::M20));
-    let s = wait_for(&h.event_rx, "cycle back", |s| {
+    let s = wait_for(&h.event_rx, "cycle on", |s| {
         s.band == Band::M20 && (s.vfo_a_hz - 14_100_000.0).abs() > 1.0
+    });
+    assert!(near(&s, 14_180_000.0), "the third place is {} Hz, not 14.180 MHz", s.vfo_a_hz);
+    send(Command::SetBand(Band::M20));
+    let s = wait_for(&h.event_rx, "cycle back", |s| {
+        s.band == Band::M20 && (s.vfo_a_hz - 14_180_000.0).abs() > 1.0
     });
     assert!(
         near(&s, 14_250_000.0) && s.rx[0].mode == Mode::Cw,

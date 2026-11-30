@@ -183,6 +183,63 @@ fn span_fraction(
     (lo, lo + span_hz / full_span_hz)
 }
 
+/// How many places a band's stack cycles through in the plain modes.
+const BAND_STACK_DEPTH: usize = 3;
+
+/// Trim a band's stack, newest first, to [`BAND_STACK_DEPTH`] entries in the
+/// plain modes (SSB, CW, AM, FM …), which a band press cycles through in any
+/// mode, and beside them the newest entry of each mode with its own panel,
+/// which is recalled only in that mode. A digital entry used to take one of the
+/// three places, and cycling in SSB or CW then had two (#954).
+fn trim_band_stack(stack: &mut Vec<BandStackEntry>) {
+    let mut plain = 0;
+    let mut panels: Vec<Mode> = Vec::new();
+    stack.retain(|e| {
+        if !e.mode.has_bottom_panel() {
+            plain += 1;
+            plain <= BAND_STACK_DEPTH
+        } else if panels.contains(&e.mode) {
+            false
+        } else {
+            panels.push(e.mode);
+            true
+        }
+    });
+}
+
+/// Store `cur`, where the operator is, into the entry of `stack` in use (the
+/// first one `recallable` picks), and return where it now is.
+///
+/// While the stack has room, the entry as it was recalled stays as well, at the
+/// far end: tuning about a band and pressing its button builds up its three
+/// places, rather than only ever rewriting the one in use, which left a stack
+/// as deep as the number of times the band had been left from somewhere new
+/// (#954). A dial moved onto another entry's leaves one place, not two.
+fn store_in_use(
+    stack: &mut Vec<BandStackEntry>,
+    cur: BandStackEntry,
+    recallable: impl Fn(&BandStackEntry) -> bool,
+) -> usize {
+    let same = |e: &BandStackEntry| (e.freq_hz - cur.freq_hz).abs() < 1.0;
+    match stack.iter().position(&recallable) {
+        Some(i) => {
+            let left = std::mem::replace(&mut stack[i], cur);
+            if !same(&left) {
+                stack.push(left);
+            }
+            let mut k = 0;
+            stack.retain(|e| {
+                let keep = k == i || !same(e);
+                k += 1;
+                keep
+            });
+        }
+        None => stack.insert(0, cur),
+    }
+    trim_band_stack(stack);
+    stack.iter().position(same).unwrap_or(0)
+}
+
 /// The receive panadapter keeps its noise at the brightness a transform of
 /// this many points over the whole front end would give it — the FFT size the
 /// display starts with — however finely it is really resolving. See
@@ -16115,7 +16172,7 @@ impl Engine {
             Some(i) => stack[i] = entry,
             None => {
                 stack.insert(0, entry);
-                stack.truncate(3);
+                trim_band_stack(stack);
             }
         }
     }
@@ -16157,26 +16214,23 @@ impl Engine {
         let recallable = |e: &BandStackEntry| !e.mode.has_bottom_panel() || e.mode == cur_mode;
 
         if band == cur_band {
+            let stack = self.stacks.entry(band).or_default();
             // Pressing the band you are on stores where you are into the entry
             // in use before moving on, as PowerSDR does. Without it, the dial
             // and mode changed since the last press were dropped, and a cycle
             // round the stack came back to the entry as it was recalled (#954).
-            if Band::containing(cur_entry.freq_hz) == band {
-                let stack = self.stacks.entry(band).or_default();
-                match stack.iter().position(&recallable) {
-                    Some(i) => stack[i] = cur_entry,
-                    None => {
-                        stack.insert(0, cur_entry);
-                        stack.truncate(3);
-                    }
-                }
-            }
-            if let Some(stack) = self.stacks.get_mut(&band) {
-                for _ in 1..stack.len() {
-                    stack.rotate_left(1);
-                    if recallable(&stack[0]) {
-                        break;
-                    }
+            let at = if Band::containing(cur_entry.freq_hz) == band {
+                Some(store_in_use(stack, cur_entry, recallable))
+            } else {
+                stack.iter().position(&recallable)
+            };
+            // On to the next entry this mode recalls, counted from the one in
+            // use. Not from the top: an entry left there in a digital mode put
+            // the one in use second, and the press came straight back to it.
+            if let Some(at) = at {
+                let n = stack.len();
+                if let Some(step) = (1..n).find(|s| recallable(&stack[(at + s) % n])) {
+                    stack.rotate_left((at + step) % n);
                 }
             }
         } else {
