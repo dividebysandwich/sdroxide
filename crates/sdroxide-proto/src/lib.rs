@@ -1809,7 +1809,11 @@ use sdroxide_types::{
 /// remote transmit indicators follow it. `TxState` rides `RadioState` whole and
 /// the radio configuration rides whole in a command and an event, so a v229
 /// peer reads the extra bytes out of step.
-pub const PROTO_VERSION: u16 = 230;
+///
+/// v231: Voice, a sixth NR engine (Inworld Voice Isolator, `sdroxide-voili`). `NrLevel` gains `VoiceLow`, `VoiceMed` and
+/// `VoiceHigh` (discriminants 16..18); every state frame carries a level, so a
+/// v230 peer fails to decode one that has Voice selected.
+pub const PROTO_VERSION: u16 = 231;
 const VERSION_BYTE: u8 = 0x13;
 
 #[derive(Debug, thiserror::Error)]

@@ -738,6 +738,103 @@ fn ensure_dfnr(slot: &mut Option<Box<DeepFilterNr>>, failed: &mut bool) {
     }
 }
 
+/// Voili (Inworld Voice Isolator) in one NR site: built on first use, which
+/// starts fetching (once) and loading the model on a thread of its own, so
+/// the engine thread never waits for it. A build without the `voili` feature
+/// carries nothing here, and every call reports Voili unavailable.
+#[derive(Default)]
+struct VoiliSlot {
+    #[cfg(feature = "voili")]
+    nr: Option<Box<sdroxide_dsp::VoiliNr>>,
+    /// Said once that it cannot run, so the log is not filled block by block.
+    #[cfg(feature = "voili")]
+    warned: bool,
+}
+
+impl VoiliSlot {
+    /// Point Voili at `level` (building it if needed), clearing its stream
+    /// when the engine was switched to it.
+    #[allow(unused_variables)]
+    fn select(&mut self, level: NrLevel, switched: bool) {
+        #[cfg(feature = "voili")]
+        {
+            let nr = self
+                .nr
+                .get_or_insert_with(|| Box::new(sdroxide_dsp::VoiliNr::new(voili_model_dir())));
+            if switched {
+                nr.reset();
+            }
+            nr.set_original(level.voice_original());
+        }
+    }
+
+    /// Filter `audio` if Voili is ready; `false` while it is fetched or loaded
+    /// and where it cannot run, so the caller runs its stand-in.
+    #[allow(unused_variables)]
+    fn process(&mut self, rate: f64, audio: &mut [f32]) -> bool {
+        #[cfg(feature = "voili")]
+        if let Some(nr) = self.nr.as_mut() {
+            match nr.state() {
+                sdroxide_dsp::VoiliState::Bereit => {}
+                sdroxide_dsp::VoiliState::Fehler(e) => {
+                    if !self.warned {
+                        self.warned = true;
+                        warn!("Voice noise reduction (Voili) is unavailable: {e}");
+                    }
+                    return false;
+                }
+                // Fetching or loading: the stand-in runs meanwhile, without
+                // Voili's delay.
+                _ => return false,
+            }
+            nr.set_rate(rate);
+            nr.process(audio);
+            return true;
+        }
+        false
+    }
+
+    /// Why Voili cannot run on this host, if it cannot; `None` while it is
+    /// fetching or loading, which is not a failure.
+    fn unavailable(&self) -> Option<String> {
+        #[cfg(feature = "voili")]
+        {
+            match self.nr.as_ref().map(|nr| nr.state()) {
+                Some(sdroxide_dsp::VoiliState::Fehler(e)) => Some(e),
+                _ => None,
+            }
+        }
+        #[cfg(not(feature = "voili"))]
+        {
+            Some("this build has no Voice engine (built without the voili feature)".into())
+        }
+    }
+}
+
+/// Where Voili keeps the model it fetched: the cache directory, beside but not
+/// inside the configuration (233 MB the operator need not back up).
+#[cfg(feature = "voili")]
+fn voili_model_dir() -> std::path::PathBuf {
+    sdroxide_config::model_dir().unwrap_or_else(|_| std::env::temp_dir().join("sdroxide-models"))
+}
+
+/// Whether Voili's model still has to be fetched, for the notice on selecting it.
+fn voili_needs_download() -> bool {
+    #[cfg(feature = "voili")]
+    {
+        !voili_model_dir().join(sdroxide_voili_model_file()).exists()
+    }
+    #[cfg(not(feature = "voili"))]
+    {
+        false
+    }
+}
+
+#[cfg(feature = "voili")]
+fn sdroxide_voili_model_file() -> &'static str {
+    "denoiser_realtime.safetensors"
+}
+
 /// Whether this host can run DeepFilterNet at all, building the model to find
 /// out. Used to answer a selection before it reaches the audio thread, so the
 /// level the UI is shown is the level that will actually run.
@@ -867,6 +964,8 @@ struct RxChain {
     /// once a load has failed, so a broken model is not retried every block.
     dfnr: Option<Box<DeepFilterNr>>,
     dfnr_failed: bool,
+    /// Voili, built on first selection.
+    voili: VoiliSlot,
     nr_level: NrLevel,
     channel_buf: Vec<Complex32>,
     audio_buf: Vec<f32>,
@@ -945,6 +1044,7 @@ impl RxChain {
             nnr: NeuralNr::new(),
             dfnr: None,
             dfnr_failed: false,
+            voili: VoiliSlot::default(),
             nr_level: NrLevel::Off,
             channel_buf: Vec::new(),
             audio_buf: Vec::new(),
@@ -1200,6 +1300,7 @@ impl RxChain {
                     let (over, floor) = now.params();
                     self.nr.set_params(over, floor);
                 }
+                Some(NrEngine::Voice) => self.voili.select(now, switched),
                 None => {}
             }
         }
@@ -1236,6 +1337,14 @@ impl RxChain {
                     self.nr2.process(&mut self.audio_buf);
                 }
                 Some(NrEngine::Spectral) => self.nr.process(&mut self.audio_buf),
+                // Until it runs (or where it cannot) RNNoise stands in, as it
+                // does for a DeepFilterNet model that would not load.
+                Some(NrEngine::Voice) => {
+                    if !self.voili.process(fs, &mut self.audio_buf) {
+                        self.nnr.set_rate(fs);
+                        self.nnr.process(&mut self.audio_buf);
+                    }
+                }
                 None => {}
             }
             // Suppression lowers the level; boost it back up per NR strength.
@@ -3094,6 +3203,7 @@ struct Engine {
     audio_nnr: NeuralNr,
     audio_dfnr: Option<Box<DeepFilterNr>>,
     audio_dfnr_failed: bool,
+    audio_voili: VoiliSlot,
     audio_nr_level: NrLevel,
     /// Digital-mode engine (slotted FT8/FT4 or continuous PSK/RTTY), present
     /// only while a digital mode is active.
@@ -4850,6 +4960,7 @@ fn engine_thread(
         audio_nnr: NeuralNr::new(),
         audio_dfnr: None,
         audio_dfnr_failed: false,
+        audio_voili: VoiliSlot::default(),
         audio_nr_level: NrLevel::Off,
         digi: None,
         digi_config,
@@ -6690,6 +6801,7 @@ impl Engine {
                     let (over, floor) = nr_level.params();
                     self.audio_nr.set_params(over, floor);
                 }
+                Some(NrEngine::Voice) => self.audio_voili.select(nr_level, switched),
                 None => {}
             }
         }
@@ -6722,6 +6834,12 @@ impl Engine {
                     self.audio_nr2.process(&mut self.audio_re);
                 }
                 Some(NrEngine::Spectral) => self.audio_nr.process(&mut self.audio_re),
+                Some(NrEngine::Voice) => {
+                    if !self.audio_voili.process(fs, &mut self.audio_re) {
+                        self.audio_nnr.set_rate(fs);
+                        self.audio_nnr.process(&mut self.audio_re);
+                    }
+                }
                 None => {}
             }
             // Suppression lowers the level; boost it back up per NR strength.
@@ -9487,7 +9605,23 @@ impl Engine {
                         fallback.label()
                     ))));
                     fallback
+                } else if level.engine() == Some(NrEngine::Voice)
+                    && let Some(why) = self.audio_voili.unavailable()
+                {
+                    let fallback = level.with_engine(NrEngine::Rnn);
+                    let _ = self.event_tx.send(RadioEvent::Notice(Some(format!(
+                        "Voice cannot run here ({why}) — using NR {} instead",
+                        fallback.label()
+                    ))));
+                    fallback
                 } else {
+                    if level.engine() == Some(NrEngine::Voice) && voili_needs_download() {
+                        let _ = self.event_tx.send(RadioEvent::Notice(Some(
+                            "Voice: fetching the model once (233 MB, Inworld Voice Isolator, \
+                             huggingface.co/inworld/voice-isolator); RNNoise stands in until it is ready"
+                                .into(),
+                        )));
+                    }
                     level
                 };
                 self.state.rx[rx.index()].noise_reduction = level;

@@ -53,6 +53,8 @@ mod rtty;
 mod sam_mrc;
 mod sbnr;
 mod sk;
+#[cfg(feature = "voili")]
+mod voili;
 #[macro_use]
 mod simd;
 mod spectrum;
@@ -101,6 +103,8 @@ pub use navtex::{
     CharSource as NavtexCharSource, NAVTEX_BAUD, NAVTEX_CENTER_HZ, NAVTEX_SHIFT_HZ, NavtexRx,
 };
 pub use txvoice::{VOICE_CHAIN_RATE, VoiceChain};
+#[cfg(feature = "voili")]
+pub use voili::{VoiliNr, VoiliState};
 
 /// The NAVTEX transmit side, for tests and for anyone checking a receiver.
 ///

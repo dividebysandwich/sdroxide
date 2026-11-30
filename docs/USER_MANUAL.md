@@ -735,7 +735,7 @@ menu. Ordinary dragging and keyboard adjustment still work.
   **SAM**, **WFM** or **DRM**: on broadcast audio the sustained notes of the
   programme are exactly what it cancels, so it took the station away with the
   whistle (issue #434).
-- **NR** — noise reduction on the audio, with five selectable engines. The button
+- **NR** — noise reduction on the audio, with six selectable engines. The button
   always reads just `NR` and lights when anything in its picker works on the
   audio — an engine, **HUM** or **SK**, **DECRACKLE** in NFM, **MRC** in SAM — that
   is all it tells you, and it never changes width under the buttons beside it.
@@ -752,12 +752,27 @@ menu. Ordinary dragging and keyboard adjustment still work.
     spectral NR can't — babble, wind, keyboard/shack noise, fluttering hiss —
     with little of the underwater warble. Cheap, and the safe default. The three
     strengths are a wet/dry depth: High is the full effect, Low a lighter touch.
-  - **DFNR** — **DeepFilterNet3**, the strongest of the five. It adds a learned
+  - **DFNR** — **DeepFilterNet3**, the strongest of the CPU engines. It adds a learned
     complex filter over the low bins on top of a band gain, so it recovers speech
     the others have already given up on. It also costs the most CPU by a wide
     margin, and the model is loaded the first time you select it — expect a
     short break in the audio at that moment. The strengths are the most
     attenuation it may apply: 6, 12 and 24 dB.
+  - **VOICE** — the realtime model of **Inworld Voice Isolator v1**
+    (Apache-2.0, Inworld AI; code https://github.com/inworld-ai/voice-isolator ,
+    weights https://huggingface.co/inworld/voice-isolator ), re-implemented in
+    Rust on Burn. A speech-extraction network rather than a noise estimator:
+    trained to keep the voice and drop everything else. It runs on the **GPU** (Metal on a Mac, Vulkan or
+    DirectX 12 elsewhere) over the band up to 6 kHz, and delays the audio by
+    about a quarter of a second. The strengths are how much of the voice is
+    kept against the original mixed back in: 80 % voice at Low, 95 % at Med,
+    100 % at High. Low and Med keep a little of the original, so a signal that
+    is not speech stays audible; High is the voice alone, with nothing above
+    6 kHz. The first time it is selected it
+    fetches Inworld's model once (233 MB, checked by SHA-256) into the cache
+    folder, and RNNoise stands in until it is loaded; on a machine without a
+    usable GPU it stays on RNNoise and says so. A build without the `voili`
+    feature (the web client, for one) offers it but always falls back.
   - **SPEC** — a Rust port of **libspecbleach**'s adaptive denoiser. Spectral,
     but with a psychoacoustic model deciding where suppression would be audible,
     and a *whitened* noise floor: rather than carving the residue into birdies it

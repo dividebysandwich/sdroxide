@@ -778,6 +778,9 @@ impl Tr for NrLevel {
             NrLevel::DfLow => tr!("nr-level-df-low"),
             NrLevel::DfMed => tr!("nr-level-df-med"),
             NrLevel::DfHigh => tr!("nr-level-df-high"),
+            NrLevel::VoiceLow => tr!("nr-level-voice-low"),
+            NrLevel::VoiceMed => tr!("nr-level-voice-med"),
+            NrLevel::VoiceHigh => tr!("nr-level-voice-high"),
         }
     }
 }

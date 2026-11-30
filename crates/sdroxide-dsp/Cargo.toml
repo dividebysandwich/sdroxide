@@ -3,7 +3,14 @@ name = "sdroxide-dsp"
 version.workspace = true
 edition.workspace = true
 
+[features]
+# Voili (Inworld Voice Isolator) as an NR engine: Burn on the GPU. Off for the
+# web client (wasm) and builds without a GPU; the desktop app turns it on
+# through sdroxide-radio's feature of the same name.
+voili = ["dep:sdroxide-voili"]
+
 [dependencies]
+sdroxide-voili = { path = "../sdroxide-voili", optional = true }
 sdroxide-types.workspace = true
 num-complex.workspace = true
 rustfft.workspace = true
