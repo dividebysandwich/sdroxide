@@ -3402,19 +3402,8 @@ impl SdroxideApp {
                 // AGC off seeds it from where the AGC had settled, so this
                 // starts in the right place and only needs trimming.
                 if agc == AgcMode::Off {
-                    if narrow {
-                        ui.label(tr!("topbar-man"));
-                        self.manual_gain_slider(ui, cmds, false);
-                    } else {
-                        // Keep the manual control one click away without letting
-                        // its rail force the desktop strip onto another row.
-                        let button = crate::chrome::chip(ui, false, tr!("topbar-man"))
-                            .on_hover_text(tr!("topbar-manual-audio-gain-used-while"));
-                        crate::chrome::menu_popup(ui, &button, |ui| {
-                            crate::chrome::menu_caption(ui, &tr!("topbar-manual-gain"));
-                            self.manual_gain_slider(ui, cmds, true);
-                        });
-                    }
+                    ui.label(tr!("topbar-man"));
+                    self.manual_gain_slider(ui, cmds, !narrow);
                 }
             }
             for &c in &chips[..lifted] {
@@ -8723,7 +8712,7 @@ fn rx_rows(
         receive +=
             g + AgcMode::ALL.iter().map(|a| chip(&format!("AGC {}", a.tr()))).fold(0.0, f32::max);
         if agc_off {
-            receive += g + chip(&tr!("topbar-man"));
+            receive += g + label(&tr!("topbar-man")) + g + readout_rail_w(ui);
         }
     }
 
@@ -10018,6 +10007,46 @@ fn fit_shift_readout(ui: &mut egui::Ui, fit_on: bool, shift_db: f32) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[ignore = "constructs an app, which changes process-wide settings; run alone"]
+    fn manual_gain_slider_is_inline_when_agc_is_off() {
+        struct NullCtrl;
+        impl sdroxide_types::RadioController for NullCtrl {
+            fn send(&mut self, _: Command) {}
+            fn poll_event(&mut self) -> Option<sdroxide_types::RadioEvent> {
+                None
+            }
+        }
+        let (ctx, input) = desktop_ctx();
+        let mut app = SdroxideApp::new_tab(&ctx, None, None, Box::new(NullCtrl), 0, false);
+        crate::theme::apply_metrics(&ctx, crate::layout::Tier::Desktop);
+        app.state.rx[0].mode = Mode::Cw;
+        app.state.rx[0].manual_gain_db = 37.0;
+        for agc in [AgcMode::Med, AgcMode::Off] {
+            app.state.rx[0].agc = agc;
+            let mut out = ctx.run_ui(input.clone(), |ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(MODULE_ROW_SPACING, MODULE_ROW_SPACING);
+                app.rx_controls(ui, &mut Vec::new(), false);
+            });
+            let position = |label: &str| {
+                out.shapes.iter().find_map(|s| match &s.shape {
+                    egui::Shape::Text(text) if text.galley.text() == label => Some(text.pos),
+                    _ => None,
+                })
+            };
+            let label = position(&tr!("topbar-man"));
+            let value = position("37");
+            out.textures_delta.clear();
+            if agc == AgcMode::Off {
+                let label = label.expect("manual gain label");
+                let value = value.expect("inline manual gain slider value");
+                assert!(value.x > label.x && (value.y - label.y).abs() < 5.0);
+            } else {
+                assert!(label.is_none(), "manual gain is hidden while AGC is on");
+            }
+        }
+    }
+
     #[test]
     #[ignore = "constructs an app, which changes process-wide settings; run alone"]
     fn hl2_rig_placement_stays_consistent_between_modes() {
@@ -11558,24 +11587,6 @@ mod tests {
         ]
     }
 
-    #[test]
-    fn manual_gain_popup_keeps_the_cw_receive_box_compact() {
-        let (ctx, input) = desktop_ctx();
-        ctx.run_ui(input, |ui| {
-            let rails = vec!["Gain".to_string()];
-            let cw_agc_on = rx_rows(ui, &rails, &[], true, false, Mode::Cw, false);
-            let cw_agc_off = rx_rows(ui, &rails, &[], true, true, Mode::Cw, false);
-            let manual_chip =
-                MODULE_ROW_SPACING + crate::chrome::chip_width(ui, &tr!("topbar-man"), None);
-            assert!(
-                cw_agc_off.receive - cw_agc_on.receive <= manual_chip + 0.5,
-                "AGC off reserves {} pt for MAN, exceeding its {manual_chip} pt chip",
-                cw_agc_off.receive - cw_agc_on.receive
-            );
-        })
-        .drop_without_applying_deltas();
-    }
-
     /// A typed width has to leave the signal where it was.
     ///
     /// Issue #371 asked for 2700 exactly; a field that reached it by walking
@@ -12567,7 +12578,21 @@ mod tests {
                                     if mode.audio_agc() {
                                         crate::chrome::chip(ui, true, "AGC Slow");
                                         if agc_off {
-                                            crate::chrome::chip(ui, false, tr!("topbar-man"));
+                                            let mut man = sdroxide_types::MAX_MANUAL_GAIN_DB;
+                                            ui.label(tr!("topbar-man"));
+                                            ui.scope(|ui| {
+                                                ui.spacing_mut().slider_width = STRIP_RAIL_W;
+                                                crate::chrome::slider_readout(
+                                                    ui,
+                                                    value_field_w(ui, RAIL_READOUT),
+                                                    Slider::new(
+                                                        &mut man,
+                                                        0.0..=sdroxide_types::MAX_MANUAL_GAIN_DB,
+                                                    )
+                                                    .step_by(1.0)
+                                                    .fixed_decimals(0),
+                                                );
+                                            });
                                         }
                                     }
                                     draw(ui, &chips[..rows.lifted]);
