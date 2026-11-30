@@ -1564,6 +1564,12 @@ struct Pano {
     /// The receiver's passband shape, learned from this panorama's slices
     /// ([`crate::scanner::PassbandShape`]).
     shape: crate::scanner::PassbandShape,
+    /// Doppelblick ([`crate::scanner::doppelblick`]): the centre each bin of
+    /// the sweep under way was seen from; the last plain and shifted sweeps
+    /// with theirs; each bin's log-odds of being real.
+    centers: Vec<f64>,
+    looks: [Option<(Vec<f32>, Vec<f64>)>; 2],
+    odds: Vec<f32>,
 }
 
 struct Scan {
@@ -1575,6 +1581,8 @@ struct Scan {
     /// Hardware centres a range sweep works through, and which one is up.
     slices: Vec<f64>,
     slice: usize,
+    /// A panorama's sweep under way is the shifted twin (Doppelblick).
+    shifted: bool,
     /// Channels a stepped range scan walks, and how far along it is.
     stepped: Vec<f64>,
     step_at: usize,
@@ -16329,6 +16337,7 @@ impl Engine {
             queue: std::collections::VecDeque::new(),
             slices: Vec::new(),
             slice: usize::MAX, // rolls over to 0 on the first refill
+            shifted: false,
             stepped: Vec::new(),
             step_at: usize::MAX, // as `slice` above: the first step lands on 0
             mem_slices: Vec::new(),
@@ -16562,6 +16571,9 @@ impl Engine {
                 sweep_at: now,
                 rows: 0,
                 shape: crate::scanner::PassbandShape::default(),
+                centers: vec![f64::NAN; n],
+                looks: [None, None],
+                odds: vec![0.0; n],
             });
         }
         let (uh, _) = crate::scanner::panorama_geometry(self.scan_cfg.pano_usable);
@@ -16571,6 +16583,7 @@ impl Engine {
         // passband; one slice also has no seams to scallop.
         let flatten =
             self.scan_cfg.pano_flatten && self.scan.as_ref().is_some_and(|sc| sc.slices.len() >= 2);
+        let shifted = self.scan.as_ref().is_some_and(|sc| sc.shifted);
         // The slice before this one in the sweep, whose overlap levels this one.
         let prev = self.scan.as_ref().and_then(|sc| {
             let i = sc.slice.checked_sub(1)?;
@@ -16619,9 +16632,21 @@ impl Engine {
                 uh,
                 offset,
             );
+            crate::scanner::mark_centers(&mut p.centers, lo, hi, center, span, uh);
             if last {
                 let mut row = p.bins.clone();
                 crate::scanner::fill_panorama_gaps(&mut row);
+                // Doppelblick: this sweep is one look; with the other one in,
+                // weigh the pair, then lower what reads as the receiver's own
+                // before the strip and its S/N line see the row.
+                p.looks[usize::from(shifted)] = Some((row.clone(), p.centers.clone()));
+                if let [Some((a, ca)), Some((b, cb))] = &p.looks {
+                    crate::scanner::doppelblick([a, b], [ca, cb], lo, hi, &mut p.odds);
+                    let dropped = crate::scanner::drop_artifacts(&mut row, &p.odds);
+                    if dropped > 0 {
+                        tracing::debug!("panorama doppelblick: {dropped} artifact bins lowered");
+                    }
+                }
                 // Row to row, the pause included: what paces the strip's scale.
                 let took = now.duration_since(p.sweep_at);
                 p.sweep_at = now;
@@ -16762,6 +16787,15 @@ impl Engine {
         // Round again at either end: a scanner runs until it is stopped.
         let before = sc.slice;
         sc.slice = crate::scanner::step_index(sc.slice, sc.slices.len(), sc.back);
+        // A panorama takes every other sweep from half a stride further on.
+        if pano && before != usize::MAX && sc.slice == 0 {
+            sc.shifted = !sc.shifted;
+            let (uh, stride) = crate::scanner::panorama_geometry(pano_usable);
+            let next = crate::scanner::slice_centers_shifted(lo, hi, span, uh, stride, sc.shifted);
+            if !next.is_empty() {
+                sc.slices = next;
+            }
+        }
         let center = sc.slices[sc.slice];
         // A panorama that has just finished a sweep waits out its pause on the
         // first slice of the next one; the very first sweep starts at once.
