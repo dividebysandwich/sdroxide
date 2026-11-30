@@ -611,7 +611,7 @@ fn popup_body<R>(
     // 24 = the frame's 11 pt inner margin either side, plus a couple of points
     // so the cut-corner border is not flush against the screen edge.
     let max_w = (screen.width() - 24.0).clamp(160.0, 430.0);
-    let max_h = screen.height() * 0.6;
+    let max_h = popup_max_height(screen, btn.rect.bottom(), crate::layout::tier(ui.ctx()).touch());
     let resp = egui::Popup::from_toggle_button_response(btn)
         .frame(window_frame_alpha(alpha))
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
@@ -638,6 +638,25 @@ fn popup_body<R>(
         }
     }
     resp.map(|r| r.inner)
+}
+
+/// How tall a menu popup may grow before it scrolls: 60 % of the screen,
+/// except on a touch screen held upright, where it may take the room below the
+/// button that opened it.
+///
+/// A phone is the screen this matters on and the one with the least to give:
+/// a fingertip-sized chip row is twice a mouse one, and 60 % of a portrait
+/// phone holds the band/mode menu's bands and tabs with barely a row of modes
+/// below them. The rest of an upright screen under the top bar is otherwise
+/// empty while the menu is open, and a menu that fits it needs no scrolling
+/// with a thumb that is also trying to tap it.
+pub fn popup_max_height(screen: Rect, below: f32, touch: bool) -> f32 {
+    let base = screen.height() * 0.6;
+    if touch && screen.height() > screen.width() {
+        (screen.bottom() - below - 16.0).clamp(base, screen.height() * 0.9)
+    } else {
+        base
+    }
 }
 
 /// A section caption inside a menu popup — the same small cyan label the
@@ -1878,6 +1897,9 @@ pub fn chip_accent_enabled(
 /// bottom-right corner so it follows the chip's own outline. On a selected
 /// chip it vanishes into the accent fill, which reads correctly: selection
 /// already says the chip has been taken up on the offer.
+///
+/// `size` stretches the chip to an exact size (the band menu's grid); `None`
+/// hugs the label.
 pub fn chip_enabled_tinted(
     ui: &mut Ui,
     enabled: bool,
@@ -1885,8 +1907,10 @@ pub fn chip_enabled_tinted(
     label: &str,
     tint: Option<Color32>,
     underline: bool,
+    size: Option<egui::Vec2>,
 ) -> Response {
-    let size = vec2(chip_width(ui, label, None), chip_height(ui, None));
+    let exact = size;
+    let size = size.unwrap_or_else(|| vec2(chip_width(ui, label, None), chip_height(ui, None)));
     let text = match tint.filter(|_| !selected) {
         Some(c) => RichText::new(label).color(c),
         None => RichText::new(label),
@@ -1894,7 +1918,7 @@ pub fn chip_enabled_tinted(
     let resp = ui
         .allocate_ui(size, |ui| {
             ui.add_enabled_ui(enabled, |ui| {
-                chip_impl(ui, selected, text, None, Sense::click(), None)
+                chip_impl(ui, selected, text, None, Sense::click(), exact)
             })
             .inner
         })
@@ -1914,6 +1938,95 @@ pub fn chip_enabled_tinted(
         );
     }
     resp
+}
+
+/// A mode chip at an exact `size`, with a bar down its left edge that says
+/// whether the mode can transmit: solid PTT red for one that can, three grey
+/// dots for one that only receives. The dots against the solid line are the
+/// difference for a reader who cannot tell the two colours apart. `None`
+/// leaves the edge bare — a station that cannot transmit marks nothing.
+///
+/// Drawn after the chip, so it shows on a selected chip's fill too, and inset
+/// below the cut top-left corner of the Angled style so it follows the outline.
+pub fn chip_mode(
+    ui: &mut Ui,
+    enabled: bool,
+    selected: bool,
+    label: &str,
+    size: egui::Vec2,
+    tx: Option<bool>,
+) -> Response {
+    let resp = ui
+        .allocate_ui(size, |ui| {
+            ui.add_enabled_ui(enabled, |ui| {
+                chip_impl(ui, selected, RichText::new(label), None, Sense::click(), Some(size))
+            })
+            .inner
+        })
+        .inner;
+    if let Some(tx) = tx {
+        paint_tx_edge(ui.painter(), resp.rect, tx, enabled);
+    }
+    resp
+}
+
+/// The edge bar of [`chip_mode`], also drawn by the band menu's legend so the
+/// key and the chips cannot come to look different.
+pub fn paint_tx_edge(p: &Painter, r: Rect, tx: bool, enabled: bool) {
+    let cut = match theme::button_style() {
+        ChromeStyle::Angled => CHIP_CUT.min(r.height() * 0.35),
+        _ => 0.0,
+    };
+    let x = r.left() + 2.5;
+    let (top, bottom) = (r.top() + cut + 1.5, r.bottom() - 2.5);
+    let fade = |c: Color32| if enabled { c } else { c.gamma_multiply(0.4) };
+    if tx {
+        p.line_segment([pos2(x, top), pos2(x, bottom)], Stroke::new(2.5, fade(theme::ALERT())));
+    } else {
+        let step = (bottom - top) / 2.0;
+        for i in 0..3 {
+            p.circle_filled(pos2(x, top + step * i as f32), 1.2, fade(theme::LINE_LIT()));
+        }
+    }
+}
+
+/// The narrowest a chip in a [`chip_grid`] may be and still hold `label`:
+/// its label with a few points of air either side, instead of the full button
+/// padding a free-standing chip wears. A grid stretches every column to fill
+/// its row, so the chips come out wide anyway — the padding a touch layout
+/// adds would only cost the grid a column, and on a phone a row of chips.
+pub fn chip_grid_min_width(ui: &Ui, label: &str) -> f32 {
+    chip_width(ui, label, None) - 2.0 * ui.spacing().button_padding.x + 2.0 * 4.0
+}
+
+/// Lay `n` cells out as a grid of equal-width chips: as many columns of at
+/// least `min_w` as fit the width on offer, every column stretched so the
+/// rows end flush with it. `cell` draws cell `i` at the size it is handed.
+///
+/// Equal widths are the point. A wrapped row of chips that hug their labels
+/// is ragged, and a ragged block of forty is read one chip at a time; columns
+/// let the eye run down them.
+pub fn chip_grid(
+    ui: &mut Ui,
+    n: usize,
+    min_w: f32,
+    mut cell: impl FnMut(&mut Ui, usize, egui::Vec2),
+) {
+    if n == 0 {
+        return;
+    }
+    let gap = ui.spacing().item_spacing.x;
+    let avail = ui.available_width();
+    let cols = (((avail + gap) / (min_w + gap)).floor() as usize).max(1);
+    let w = ((avail - gap * (cols as f32 - 1.0)) / cols as f32).floor().max(min_w.min(avail));
+    let size = vec2(w, chip_height(ui, None));
+    for row in 0..n.div_ceil(cols) {
+        ui.horizontal(|ui| {
+            for i in row * cols..((row + 1) * cols).min(n) {
+                cell(ui, i, size);
+            }
+        });
+    }
 }
 
 /// Chip with an explicit accent fill when selected (e.g. PTT red).

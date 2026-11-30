@@ -2304,6 +2304,20 @@ topbar-recent = RECENTI
 topbar-recent-empty =
     Si riempie dopo 3 s su una postazione
 topbar-mode = MODO
+topbar-recent-more = ALTRI { $n }
+topbar-recent-less = MENO
+topbar-mode-tab-voice = Fonia
+topbar-mode-tab-broadcast = Radiodiffusione
+topbar-mode-tab-keyboard = Tastiera
+topbar-mode-tab-weak = Segnali deboli
+topbar-mode-tab-utility = Servizi
+topbar-mode-legend-tx = trasmette
+topbar-mode-legend-rx = solo ricezione
+topbar-digi-image = Immagine
+topbar-digi-data = Dati
+topbar-digi-aviation = Aviazione
+topbar-digi-sea = Mare
+topbar-digi-probes = Sonde
 
 ## Top bar: the System box's window chips.
 

@@ -2271,6 +2271,20 @@ topbar-recent = 最近
 topbar-recent-empty =
     在一处停留 3 秒后记录
 topbar-mode = 模式
+topbar-recent-more = 另外 { $n } 个
+topbar-recent-less = 收起
+topbar-mode-tab-voice = 语音
+topbar-mode-tab-broadcast = 广播
+topbar-mode-tab-keyboard = 键盘
+topbar-mode-tab-weak = 弱信号
+topbar-mode-tab-utility = 业务
+topbar-mode-legend-tx = 可发射
+topbar-mode-legend-rx = 仅接收
+topbar-digi-image = 图像
+topbar-digi-data = 数据
+topbar-digi-aviation = 航空
+topbar-digi-sea = 海事
+topbar-digi-probes = 探空
 
 ## 顶部栏：系统框中的窗口标签。
 

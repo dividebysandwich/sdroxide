@@ -2274,6 +2274,20 @@ topbar-recent = 最近
 topbar-recent-empty =
     同じ場所に3秒いると記録されます
 topbar-mode = モード
+topbar-recent-more = 他 { $n } 件
+topbar-recent-less = 閉じる
+topbar-mode-tab-voice = 音声
+topbar-mode-tab-broadcast = 放送
+topbar-mode-tab-keyboard = キーボード
+topbar-mode-tab-weak = 微弱信号
+topbar-mode-tab-utility = ユーティリティ
+topbar-mode-legend-tx = 送信可
+topbar-mode-legend-rx = 受信のみ
+topbar-digi-image = 画像
+topbar-digi-data = データ
+topbar-digi-aviation = 航空
+topbar-digi-sea = 海上
+topbar-digi-probes = プローブ
 
 ## 上部バー：システムボックスのウィンドウチップ。
 

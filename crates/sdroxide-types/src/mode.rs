@@ -995,6 +995,18 @@ impl Mode {
         )
     }
 
+    /// True for the modes that put themselves on the air when keyed — what the
+    /// band/mode menu marks with its red edge bar.
+    ///
+    /// Narrower than `!is_rx_only()`: WFM, SPEC, DRM and HFDL are not refused a
+    /// PTT (a key-up there sends a bare carrier, which has its uses for tuning
+    /// an amplifier), but none of them has a modulator, so nothing of the mode
+    /// itself goes out. CW counts: its keyer transmits it without a modulator.
+    /// Pinned against the real transmit path by a test in `sdroxide-dsp`.
+    pub fn transmits(self) -> bool {
+        !self.is_rx_only() && !matches!(self, Mode::Wfm | Mode::Spec | Mode::Drm | Mode::Hfdl)
+    }
+
     /// True for Hellschreiber. Forks the digi panel to the scrolling raster UI:
     /// unlike the keyboard modems there is nothing to decode into text, so it
     /// gets its own controller and panel rather than joining `is_text_modem`.

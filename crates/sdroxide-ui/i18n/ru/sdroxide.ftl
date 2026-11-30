@@ -2299,6 +2299,20 @@ topbar-recent = НЕДАВНИЕ
 topbar-recent-empty =
     Заполняется после 3 с на месте
 topbar-mode = РЕЖИМ
+topbar-recent-more = ЕЩЁ { $n }
+topbar-recent-less = МЕНЬШЕ
+topbar-mode-tab-voice = Голос
+topbar-mode-tab-broadcast = Вещание
+topbar-mode-tab-keyboard = Клавиатура
+topbar-mode-tab-weak = Слабый сигнал
+topbar-mode-tab-utility = Службы
+topbar-mode-legend-tx = передаёт
+topbar-mode-legend-rx = только приём
+topbar-digi-image = Изображение
+topbar-digi-data = Данные
+topbar-digi-aviation = Авиация
+topbar-digi-sea = Море
+topbar-digi-probes = Зонды
 
 ## Верхняя панель: чипы окон блока «Система».
 

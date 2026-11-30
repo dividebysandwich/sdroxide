@@ -2445,13 +2445,16 @@ topbar-recent = RECENT
 topbar-recent-empty =
     Fills after 3 s on a place
 topbar-mode = MODE
-# The two halves of DIGITAL in the band/mode menu: modes for working other
-# stations, and services one listens to.
-topbar-ham = HAM
-topbar-monitor = MONITOR
-# Small headings over the groups inside HAM and MONITOR.
-topbar-digi-talk = Talk
-topbar-digi-modes = Digi modes
+topbar-recent-more = { $n } MORE
+topbar-recent-less = LESS
+topbar-mode-tab-voice = Voice
+topbar-mode-tab-broadcast = Broadcast
+topbar-mode-tab-keyboard = Keyboard
+topbar-mode-tab-weak = Weak signal
+topbar-mode-tab-utility = Utility
+topbar-mode-legend-tx = transmits
+topbar-mode-legend-rx = receive only
+# Small headings in the band/mode menu: MODE tabs and the groups inside them.
 topbar-digi-image = Image
 topbar-digi-data = Data
 topbar-digi-aviation = Aviation

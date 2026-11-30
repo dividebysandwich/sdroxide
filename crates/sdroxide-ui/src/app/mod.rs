@@ -2691,6 +2691,15 @@ impl SdroxideApp {
         self.caps.as_ref().is_some_and(|c| c.is_transmit_capable())
     }
 
+    /// Whether the band/mode menu marks which modes transmit. Not transmitter
+    /// chrome, so the radio-only question is the right one here: the menu is
+    /// where a mode is *chosen*, each chip carries its own mode's answer, and
+    /// the mode in use has no say in what the others can do. On a radio that
+    /// cannot transmit at all, nothing is marked.
+    pub(in crate::app) fn marks_tx_modes(&self) -> bool {
+        self.tx_capable()
+    }
+
     /// Whether the **station chrome** may offer a transmitter on this screen.
     ///
     /// Two separate questions, and both have to be asked. A radio that cannot

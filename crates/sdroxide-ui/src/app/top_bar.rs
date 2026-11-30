@@ -2499,6 +2499,7 @@ impl SdroxideApp {
         let (state, caps) = (&self.state, &self.caps);
         let stated = self.radio_cfg.as_ref().is_some_and(|c| !c.freq_ranges_rx.is_empty());
         let (conditions, daylight) = (self.band_conditions.as_ref(), self.daylight);
+        let station_tx = self.marks_tx_modes();
         let recent = &self.workplaces;
         let here = (Band::containing(state.active_freq_hz()), mode);
         let popup_id = egui::Popup::default_response_id(&btn);
@@ -2522,6 +2523,7 @@ impl SdroxideApp {
                 stated,
                 conditions,
                 daylight,
+                station_tx,
                 &mut probes,
                 cmds,
             );
@@ -2561,6 +2563,7 @@ impl SdroxideApp {
             stated,
             self.band_conditions.as_ref(),
             self.daylight,
+            self.marks_tx_modes(),
             &mut probes,
             cmds,
         );
@@ -9158,7 +9161,7 @@ fn stepped_hz(cur: f64, step: f64, snap: bool) -> f64 {
     hz.max(0.0)
 }
 
-/// The band + mode + digital chip rows: the body of the band/mode popup.
+/// The band grid and the tabbed mode grid: the body of the band/mode popup.
 ///
 /// A free function taking the state it draws from, rather than a method, so a
 /// test can lay the whole menu out on a phone-sized viewport without an app
@@ -9177,165 +9180,227 @@ fn band_mode_menu(
     // solar window has been opened once, and colours nothing.
     conditions: Option<&sdroxide_solar::BandConditions>,
     daylight: bool,
+    // Whether this station can transmit at all. Without it the mode chips
+    // carry no TX/RX edge and the legend is left out: on a receiver nothing
+    // transmits, and a menu of grey edges would only be noise.
+    station_tx: bool,
     // The PROBES row: lit chips in, the clicked one out.
     probes: &mut ProbeRow,
     cmds: &mut Vec<Command>,
 ) {
     crate::chrome::menu_caption(ui, &tr!("topbar-band"));
     let digital = mode.is_digital();
-    ui.horizontal_wrapped(|ui| {
-        for b in Band::ALL {
-            // A band the station's own band plan does not give this region gets
-            // no button: 4 m is Region 1's alone and 1.25 m and 33 cm are the
-            // Americas', and offering an operator a button that tunes outside
-            // their own allocation — out of band, and with `tx_ham_only` set,
-            // straight into a transmit lockout — would be offering them
-            // something their licence has not got. GEN is the one bandless entry
-            // that stays: it is the absence of a band.
-            if b != Band::Gen && b.edges().is_none() {
-                continue;
-            }
-            let std_hz = if digital { digi_freq_for_band(mode, b) } else { None };
-            let digi_hz = band_chip_dial(mode, b, std_hz);
-            // A radio that publishes no tuning range keeps every band button:
-            // `may_rx_span` reads an empty range list as "the driver didn't
-            // say", and greying out the whole bar would be a worse guess than
-            // offering a band the radio turns out not to reach. Any *overlap*
-            // is enough — a receiver that reaches into the band without
-            // reaching either end of it still has the band (issue #272).
-            let enabled =
-                caps.is_none_or(|c| b.edges().is_none_or(|(lo, hi)| c.may_rx_span(lo, hi)));
-            let active = match std_hz {
-                Some(hz) => (state.active_freq_hz() - hz).abs() < 500.0,
-                None => state.band == b,
-            };
-            // The published forecast, where there is one. Colour only: the
-            // chip still says what band it is, and a band nothing is published
-            // about — 160 m, 60 m, and everything above 10 m — looks exactly
-            // as it did before rather than being given a verdict it has not
-            // got. The words, the source and the age are in the tooltip.
-            let verdict = conditions.and_then(|c| c.for_band(b, daylight));
-            let tint = verdict
-                .map(sdroxide_solar::BandRating::of)
-                .and_then(crate::app::bands::rating_color);
-            let resp = crate::chrome::chip_enabled_tinted(
-                ui,
-                enabled,
-                active,
-                b.label(),
-                tint,
-                std_hz.is_some(),
-            );
-            let resp = match verdict {
-                Some(v) => resp.on_hover_text(tr!(
-                    "topbar-band-forecast",
-                    band = b.label(),
-                    verdict = v.to_string(),
-                    time = if daylight { "day" } else { "night" }
-                )),
-                None => resp,
-            };
-            // A chip that cannot be pressed has to say why. A band greyed out
-            // with no explanation is what issue #272 was: an HF-plus-6 m
-            // transceiver whose receive range said HF, and one dead button with
-            // nothing on screen naming the range or where it came from.
-            let resp = if enabled {
-                resp
-            } else {
-                resp.on_disabled_hover_text(disabled_band_reason(b, caps, ranges_stated))
-            };
-            if resp.clicked() {
-                match digi_hz {
-                    Some(hz) => cmds.push(Command::SetVfo { vfo: state.active_vfo, hz }),
-                    None => cmds.push(Command::SetBand(b)),
-                }
+    // A band the station's own band plan does not give this region gets no
+    // button: 4 m is Region 1's alone and 1.25 m and 33 cm are the Americas',
+    // and offering an operator a button that tunes outside their own
+    // allocation — out of band, and with `tx_ham_only` set, straight into a
+    // transmit lockout — would be offering them something their licence has
+    // not got. GEN is the one bandless entry that stays: it is the absence of
+    // a band.
+    let shown: Vec<Band> =
+        Band::ALL.into_iter().filter(|&b| b == Band::Gen || b.edges().is_some()).collect();
+    // HF and VHF-and-up on rows of their own, every chip one width, so the
+    // bands read as two tidy blocks rather than one ragged run. GEN has no
+    // edges and lands at the end of the second.
+    let (hf, vhf): (Vec<Band>, Vec<Band>) =
+        shown.iter().partition(|b| b.edges().is_some_and(|(lo, _)| lo < 30e6));
+    let band_w =
+        shown.iter().map(|b| crate::chrome::chip_grid_min_width(ui, b.label())).fold(0.0, f32::max);
+    let mut band_chip = |ui: &mut egui::Ui, b: Band, size: egui::Vec2| {
+        let std_hz = if digital { digi_freq_for_band(mode, b) } else { None };
+        let digi_hz = band_chip_dial(mode, b, std_hz);
+        // A radio that publishes no tuning range keeps every band button:
+        // `may_rx_span` reads an empty range list as "the driver didn't
+        // say", and greying out the whole bar would be a worse guess than
+        // offering a band the radio turns out not to reach. Any *overlap*
+        // is enough — a receiver that reaches into the band without
+        // reaching either end of it still has the band (issue #272).
+        let enabled = caps.is_none_or(|c| b.edges().is_none_or(|(lo, hi)| c.may_rx_span(lo, hi)));
+        let active = match std_hz {
+            Some(hz) => (state.active_freq_hz() - hz).abs() < 500.0,
+            None => state.band == b,
+        };
+        // The published forecast, where there is one. Colour only: the
+        // chip still says what band it is, and a band nothing is published
+        // about — 160 m, 60 m, and everything above 10 m — looks exactly
+        // as it did before rather than being given a verdict it has not
+        // got. The words, the source and the age are in the tooltip.
+        let verdict = conditions.and_then(|c| c.for_band(b, daylight));
+        let tint =
+            verdict.map(sdroxide_solar::BandRating::of).and_then(crate::app::bands::rating_color);
+        let resp = crate::chrome::chip_enabled_tinted(
+            ui,
+            enabled,
+            active,
+            b.label(),
+            tint,
+            std_hz.is_some(),
+            Some(size),
+        );
+        let resp = match verdict {
+            Some(v) => resp.on_hover_text(tr!(
+                "topbar-band-forecast",
+                band = b.label(),
+                verdict = v.to_string(),
+                time = if daylight { "day" } else { "night" }
+            )),
+            None => resp,
+        };
+        // A chip that cannot be pressed has to say why. A band greyed out
+        // with no explanation is what issue #272 was: an HF-plus-6 m
+        // transceiver whose receive range said HF, and one dead button with
+        // nothing on screen naming the range or where it came from.
+        let resp = if enabled {
+            resp
+        } else {
+            resp.on_disabled_hover_text(disabled_band_reason(b, caps, ranges_stated))
+        };
+        if resp.clicked() {
+            match digi_hz {
+                Some(hz) => cmds.push(Command::SetVfo { vfo: state.active_vfo, hz }),
+                None => cmds.push(Command::SetBand(b)),
             }
         }
-    });
+    };
+    for block in [&hf, &vhf] {
+        crate::chrome::chip_grid(ui, block.len(), band_w, |ui, i, size| {
+            band_chip(ui, block[i], size)
+        });
+    }
     ui.add_space(6.0);
+
+    // MODE: one category at a time behind a row of tabs, rather than sixty
+    // chips in one scrolled column (the menu was "very crowded" and picking
+    // from it hard). The tab follows the mode in use, so the menu opens where
+    // the operator is; a tab picked by hand stays until the mode changes.
     crate::chrome::menu_caption(ui, &tr!("topbar-mode"));
-    ui.horizontal_wrapped(|ui| {
-        for m in [
-            Mode::Lsb,
-            Mode::Usb,
-            Mode::Cw,
-            Mode::Am,
-            Mode::Sam,
-            Mode::Nfm,
-            Mode::Wfm,
-            // DRM belongs with the analog modes rather than under "Digital"
-            // below: that heading is the modes the digi engine decodes and
-            // transmits, and DRM is a broadcast to listen to — a demodulator,
-            // like WFM beside it.
-            Mode::Drm,
-            // HD Radio is the same kind of thing — the digital sidecar of an FM
-            // broadcast, a demodulator and not a digi-engine mode — so it sits
-            // here too.
-            Mode::HdRadio,
-            Mode::Digu,
-            Mode::Digl,
-            Mode::Dsb,
-            Mode::Isb,
-            Mode::Spec,
-        ] {
-            // Offered even where it cannot run, greyed out with the reason, so
-            // the operator learns the mode exists and what it would take —
-            // HD Radio without an nrsc5 on the station's machine (issue #488).
-            let why = state.mode_unavailable(m);
-            let resp = crate::chrome::chip_enabled(ui, why.is_none(), mode == m, m.label());
-            let resp = match why {
-                Some(why) => resp.on_disabled_hover_text(why),
-                None => late_mode_tip(resp, m),
-            };
-            if resp.clicked() {
-                cmds.push(Command::SetMode { rx: RxId::Main, mode: m });
+    let tab_id = mode_tab_id(ui.ctx());
+    let mut tab = mode_tab_for(ui.ctx(), mode);
+    crate::chrome::tab_bar(ui, |ui, bar| {
+        for t in ModeTab::ALL {
+            if bar.tab(ui, tab == t, t.caption()).clicked() {
+                tab = t;
             }
         }
     });
-    ui.add_space(6.0);
-    // DIGITAL, sorted by what the operator is after rather than in one row of
-    // forty: HAM for the modes one works other stations in, MONITOR for the
-    // services one listens to (HDZ 17.11.: „mich nervt das Bedienchaos“). The
-    // groups are a table here, not an order in [`Mode::DIGITAL`] — that list
-    // is serialised, and its order is the wire's, not the menu's.
-    for (family, groups) in [(DigiFamily::Ham, HAM_GROUPS), (DigiFamily::Monitor, MONITOR_GROUPS)] {
-        crate::chrome::menu_caption(ui, &family.caption());
-        for &(group, modes) in groups {
-            digi_group_caption(ui, &group.caption());
-            ui.horizontal_wrapped(|ui| {
-                for &m in modes {
-                    if late_mode_tip(crate::chrome::chip(ui, mode == m, m.label()), m).clicked() {
-                        if mode == m {
-                            // Clicked again: leave it. The curtain falls and the
-                            // mode before it comes back (see
-                            // `frame::curtain_drop_id`).
-                            ui.ctx().data_mut(|d| {
-                                d.insert_temp(crate::app::frame::curtain_drop_id(), true)
-                            });
-                        } else {
-                            cmds.push(Command::SetMode { rx: RxId::Main, mode: m });
-                        }
-                    }
-                }
-            });
+    ui.ctx().data_mut(|d| d.insert_temp(tab_id, (tab, mode)));
+    ui.add_space(4.0);
+    // One width for every chip in the tab, its widest label's, so the tab is
+    // a block of equal columns. Per tab rather than over all of them: VOICE's
+    // short labels then stand several more to a row than DOMINOEX would let
+    // them, which on a phone is the difference between scrolling and not.
+    // The edge bar takes a few points of it.
+    let mode_w = tab
+        .groups()
+        .iter()
+        .flat_map(|(_, modes)| modes.iter())
+        .map(|m| crate::chrome::chip_grid_min_width(ui, m.label()))
+        .fold(0.0, f32::max)
+        + 6.0;
+    for &(sub, modes) in tab.groups() {
+        if let Some(sub) = sub {
+            digi_group_caption(ui, &sub.caption());
         }
-        if family == DigiFamily::Monitor {
-            // Probes are windows, not modes: each decoder there sets its own
-            // receiver up, so the chip opens the window and the window does
-            // the rest. Here so that radiosondes are no longer only behind
-            // the ISM window's header and weather satellites only behind the
-            // SAT window's (HDZ: „Satelliten sind Sonden“).
-            digi_group_caption(ui, &tr!("topbar-digi-probes"));
-            ui.horizontal_wrapped(|ui| {
-                for p in Probe::ALL {
-                    let lit = probes.lit.contains(&p);
-                    if crate::chrome::chip(ui, lit, p.label()).on_hover_text(p.hint()).clicked() {
-                        probes.picked = Some(p);
-                    }
+        crate::chrome::chip_grid(ui, modes.len(), mode_w, |ui, i, size| {
+            mode_chip(ui, modes[i], mode, state, size, station_tx, cmds);
+        });
+    }
+    if tab == ModeTab::Utility {
+        // Probes are windows, not modes: each decoder there sets its own
+        // receiver up, so the chip opens the window and the window does
+        // the rest. Here so that radiosondes are no longer only behind
+        // the ISM window's header and weather satellites only behind the
+        // SAT window's (HDZ: „Satelliten sind Sonden“).
+        //
+        // A wrapped row of chips that hug their labels rather than a grid:
+        // WEATHER SATELLITES would set every column's width, and the five
+        // would stand two to a row. Not being a grid also sets them apart
+        // from the modes above, which is what they are.
+        digi_group_caption(ui, &tr!("topbar-digi-probes"));
+        ui.horizontal_wrapped(|ui| {
+            for p in Probe::ALL {
+                let lit = probes.lit.contains(&p);
+                if crate::chrome::chip(ui, lit, p.label()).on_hover_text(p.hint()).clicked() {
+                    probes.picked = Some(p);
                 }
-            });
+            }
+        });
+    }
+    if station_tx {
+        tx_legend(ui);
+    }
+}
+
+/// One mode chip of the MODE grid, with its TX/RX edge when the station
+/// transmits at all.
+///
+/// Offered even where the mode cannot run, greyed out with the reason, so the
+/// operator learns the mode exists and what it would take — HD Radio without
+/// an nrsc5 on the station's machine (issue #488).
+fn mode_chip(
+    ui: &mut egui::Ui,
+    m: Mode,
+    cur: Mode,
+    state: &RadioState,
+    size: egui::Vec2,
+    station_tx: bool,
+    cmds: &mut Vec<Command>,
+) {
+    let why = state.mode_unavailable(m);
+    let tx = station_tx.then(|| m.transmits());
+    let resp = crate::chrome::chip_mode(ui, why.is_none(), cur == m, m.label(), size, tx);
+    let resp = match why {
+        Some(why) => resp.on_disabled_hover_text(why),
+        None => late_mode_tip(resp, m),
+    };
+    if !resp.clicked() {
+        return;
+    }
+    if cur == m && has_curtain(m) {
+        // Clicked again: leave it. The curtain falls and the mode before it
+        // comes back (see `frame::curtain_drop_id`).
+        ui.ctx().data_mut(|d| d.insert_temp(crate::app::frame::curtain_drop_id(), true));
+    } else {
+        cmds.push(Command::SetMode { rx: RxId::Main, mode: m });
+    }
+}
+
+/// The modes that bring their own panel down over the waterfall — the digi
+/// engine's and the four wideband lanes — and so leave it again when their lit
+/// chip is clicked a second time.
+fn has_curtain(m: Mode) -> bool {
+    m.is_digital() || matches!(m, Mode::Adsb | Mode::Vdl2 | Mode::Ais | Mode::Hfdl)
+}
+
+/// The key under the mode grid: the two edges and what they mean, drawn by the
+/// same painter as the chips' own.
+fn tx_legend(ui: &mut egui::Ui) {
+    ui.add_space(2.0);
+    ui.horizontal(|ui| {
+        for (tx, text) in
+            [(true, tr!("topbar-mode-legend-tx")), (false, tr!("topbar-mode-legend-rx"))]
+        {
+            let (r, _) = ui.allocate_exact_size(egui::vec2(6.0, 14.0), egui::Sense::hover());
+            crate::chrome::paint_tx_edge(ui.painter(), r, tx, true);
+            ui.label(RichText::new(text).size(9.0).color(crate::theme::TEXT()));
+            ui.add_space(6.0);
         }
-        ui.add_space(4.0);
+    });
+}
+
+/// Where the MODE tab picked last is kept: with the mode it was picked under,
+/// so a change of mode can take the tab back to where the mode is.
+fn mode_tab_id(ctx: &egui::Context) -> egui::Id {
+    crate::layout::salted_id(ctx, "band-menu-tab")
+}
+
+/// The MODE tab to show: the one picked last, while the mode it was picked
+/// under is still the one in use, and otherwise the tab `mode` lives in.
+fn mode_tab_for(ctx: &egui::Context, mode: Mode) -> ModeTab {
+    let id = mode_tab_id(ctx);
+    match ctx.data(|d| d.get_temp::<(ModeTab, Mode)>(id)) {
+        Some((t, m)) if m == mode => t,
+        _ => ModeTab::of(mode),
     }
 }
 
@@ -9425,111 +9490,185 @@ fn mode_tip(m: Mode) -> String {
     }
 }
 
-/// The two halves of DIGITAL in the band/mode menu.
+/// The MODE section's tabs: every mode the menu offers, sorted by what the
+/// operator is after (HDZ 17.11.: „mich nervt das Bedienchaos“). The groups
+/// are a table here, not an order in [`Mode::ALL`] — that list is serialised,
+/// and its order is the wire's, not the menu's.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum DigiFamily {
-    /// Modes for working other stations: conversation, weak-signal, pictures, data.
-    Ham,
-    /// Services one listens to: aircraft, ships, probes.
-    Monitor,
+enum ModeTab {
+    /// Speech and Morse, analog and digital: the modes worked by ear.
+    Voice,
+    /// Broadcasts to listen to, and the spectrum-only view.
+    Broadcast,
+    /// Keyboard conversation: text in, text out, a QSO at typing speed.
+    Keyboard,
+    /// Structured weak-signal modes: fixed messages in timed slots.
+    WeakSignal,
+    Image,
+    /// Packet, the TNC modems, and the raw data sidebands they ride on.
+    Data,
+    /// Services one listens to — aircraft, ships — and the PROBES windows.
+    Utility,
 }
 
-impl DigiFamily {
+impl ModeTab {
+    const ALL: [ModeTab; 7] = [
+        ModeTab::Voice,
+        ModeTab::Broadcast,
+        ModeTab::Keyboard,
+        ModeTab::WeakSignal,
+        ModeTab::Image,
+        ModeTab::Data,
+        ModeTab::Utility,
+    ];
+
     fn caption(self) -> String {
         match self {
-            DigiFamily::Ham => tr!("topbar-ham"),
-            DigiFamily::Monitor => tr!("topbar-monitor"),
+            ModeTab::Voice => tr!("topbar-mode-tab-voice"),
+            ModeTab::Broadcast => tr!("topbar-mode-tab-broadcast"),
+            ModeTab::Keyboard => tr!("topbar-mode-tab-keyboard"),
+            ModeTab::WeakSignal => tr!("topbar-mode-tab-weak"),
+            ModeTab::Image => tr!("topbar-digi-image"),
+            ModeTab::Data => tr!("topbar-digi-data"),
+            ModeTab::Utility => tr!("topbar-mode-tab-utility"),
         }
+    }
+
+    fn groups(self) -> ModeGroups {
+        MODE_TABS.iter().find(|(t, _)| *t == self).map_or(&[], |(_, g)| *g)
+    }
+
+    /// The tab `m` is on. Every mode is on exactly one — see
+    /// `every_mode_is_in_exactly_one_tab`.
+    fn of(m: Mode) -> ModeTab {
+        MODE_TABS
+            .iter()
+            .find(|(_, groups)| groups.iter().any(|(_, modes)| modes.contains(&m)))
+            .map_or(ModeTab::Voice, |(t, _)| *t)
     }
 }
 
-/// A small heading over one group of chips in DIGITAL.
+/// A small heading over part of a tab's chips.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum DigiGroup {
-    Talk,
-    DigiModes,
-    Image,
-    Data,
+enum SubGroup {
     Aviation,
     Sea,
 }
 
-impl DigiGroup {
+impl SubGroup {
     fn caption(self) -> String {
         match self {
-            DigiGroup::Talk => tr!("topbar-digi-talk"),
-            DigiGroup::DigiModes => tr!("topbar-digi-modes"),
-            DigiGroup::Image => tr!("topbar-digi-image"),
-            DigiGroup::Data => tr!("topbar-digi-data"),
-            DigiGroup::Aviation => tr!("topbar-digi-aviation"),
-            DigiGroup::Sea => tr!("topbar-digi-sea"),
+            SubGroup::Aviation => tr!("topbar-digi-aviation"),
+            SubGroup::Sea => tr!("topbar-digi-sea"),
         }
     }
 }
 
-/// HAM: the digital modes for working other stations. Every mode of
-/// [`Mode::DIGITAL`] and the four lanes of their own (ADS-B, VDL2, AIS, HFDL)
-/// is in exactly one group of HAM or MONITOR — see
-/// `every_digital_mode_is_in_exactly_one_group`.
-const HAM_GROUPS: &[(DigiGroup, &[Mode])] = &[
-    // Keyboard conversation: text in, text out, a QSO at typing speed.
+/// One tab's chips, in runs under an optional heading.
+type ModeGroups = &'static [(Option<SubGroup>, &'static [Mode])];
+
+/// Every mode of [`Mode::ALL`] is in exactly one tab — see
+/// `every_mode_is_in_exactly_one_tab`.
+const MODE_TABS: &[(ModeTab, ModeGroups)] = &[
     (
-        DigiGroup::Talk,
+        ModeTab::Voice,
+        &[(
+            None,
+            &[
+                Mode::Lsb,
+                Mode::Usb,
+                Mode::Cw,
+                Mode::Am,
+                Mode::Sam,
+                Mode::Nfm,
+                Mode::Dsb,
+                Mode::Isb,
+                // FreeDV's digital voice: spoken into a microphone and heard
+                // from a speaker, whatever it is on the air.
+                Mode::Rade,
+            ],
+        )],
+    ),
+    // DRM and HD Radio are here rather than with the digital modes: they are
+    // broadcasts to listen to, demodulators like WFM beside them, not modes
+    // the digi engine works.
+    (ModeTab::Broadcast, &[(None, &[Mode::Wfm, Mode::Drm, Mode::HdRadio, Mode::Spec])]),
+    (
+        ModeTab::Keyboard,
+        &[(
+            None,
+            &[
+                Mode::Psk,
+                Mode::Rtty,
+                Mode::RttyFm,
+                Mode::Olivia,
+                Mode::Contestia,
+                Mode::Thor,
+                Mode::DominoEx,
+                Mode::Mfsk,
+                Mode::Mt63,
+                Mode::Fsq,
+                Mode::Jtty,
+                Mode::Hell,
+                Mode::AtChat,
+            ],
+        )],
+    ),
+    (
+        ModeTab::WeakSignal,
+        &[(
+            None,
+            &[
+                Mode::Ft8,
+                Mode::Ft4,
+                Mode::Ft2,
+                Mode::Js8,
+                Mode::Wspr,
+                Mode::Pi4,
+                Mode::Fst4,
+                Mode::Q65,
+                Mode::Jt65,
+                Mode::Jt9,
+                Mode::Msk144,
+                Mode::Fsk441,
+            ],
+        )],
+    ),
+    (ModeTab::Image, &[(None, &[Mode::Sstv, Mode::SstvFm, Mode::Rifp, Mode::RfPaint])]),
+    (
+        ModeTab::Data,
+        &[(
+            None,
+            &[
+                Mode::Digu,
+                Mode::Digl,
+                Mode::Packet,
+                Mode::PacketHf,
+                Mode::Aprs,
+                Mode::Mercury,
+                Mode::Data2g,
+            ],
+        )],
+    ),
+    // WEFAX and NAVTEX are here rather than with the amateur modes because
+    // what they carry is the maritime weather and safety service (DWD
+    // Pinneberg, the coast stations), not other amateurs.
+    (
+        ModeTab::Utility,
         &[
-            Mode::Psk,
-            Mode::Rtty,
-            Mode::RttyFm,
-            Mode::Olivia,
-            Mode::Contestia,
-            Mode::Thor,
-            Mode::DominoEx,
-            Mode::Mfsk,
-            Mode::Mt63,
-            Mode::Fsq,
-            Mode::Jtty,
-            Mode::Hell,
-            Mode::AtChat,
-            Mode::Rade,
+            (Some(SubGroup::Aviation), &[Mode::Adsb, Mode::Vdl2, Mode::Acars, Mode::Hfdl]),
+            (Some(SubGroup::Sea), &[Mode::Ais, Mode::Navtex, Mode::Wefax]),
         ],
     ),
-    // Structured weak-signal modes: fixed messages in timed slots.
-    (
-        DigiGroup::DigiModes,
-        &[
-            Mode::Ft8,
-            Mode::Ft4,
-            Mode::Ft2,
-            Mode::Js8,
-            Mode::Wspr,
-            Mode::Pi4,
-            Mode::Fst4,
-            Mode::Q65,
-            Mode::Jt65,
-            Mode::Jt9,
-            Mode::Msk144,
-            Mode::Fsk441,
-        ],
-    ),
-    (DigiGroup::Image, &[Mode::Sstv, Mode::SstvFm, Mode::Rifp, Mode::RfPaint]),
-    (DigiGroup::Data, &[Mode::Packet, Mode::PacketHf, Mode::Aprs, Mode::Mercury, Mode::Data2g]),
 ];
 
-/// MONITOR: services one listens to. WEFAX and NAVTEX are here rather than
-/// under HAM because what they carry is the maritime weather and safety
-/// service (DWD Pinneberg, the coast stations), not other amateurs.
-const MONITOR_GROUPS: &[(DigiGroup, &[Mode])] = &[
-    (DigiGroup::Aviation, &[Mode::Adsb, Mode::Vdl2, Mode::Acars, Mode::Hfdl]),
-    (DigiGroup::Sea, &[Mode::Ais, Mode::Navtex, Mode::Wefax]),
-];
-
-/// A group heading inside DIGITAL: smaller and dimmer than the section
-/// captions, so HAM and MONITOR still read as the two sections.
+/// A heading inside a MODE tab: smaller and dimmer than the section captions.
 fn digi_group_caption(ui: &mut egui::Ui, text: &str) {
     ui.add_space(1.0);
     ui.label(RichText::new(text).color(crate::theme::TEXT()).size(8.5));
 }
 
-/// The PROBES row of MONITOR: windows rather than modes. The menu only says
+/// The PROBES row of the Utility tab: windows rather than modes. The menu only says
 /// which was picked; opening it is the caller's, who owns the windows.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::app) enum Probe {
@@ -11536,6 +11675,12 @@ mod tests {
         label: &str,
     ) -> (Vec<Command>, egui::Context) {
         let (ctx, input) = desktop_ctx();
+        // A mode chip is only drawn while its tab is open: open the one the
+        // label is on, as the operator would before clicking it.
+        if let Some(m) = Mode::ALL.into_iter().find(|m| m.label() == label) {
+            let id = mode_tab_id(&ctx);
+            ctx.data_mut(|d| d.insert_temp(id, (ModeTab::of(m), state.rx[0].mode)));
+        }
         let draw = |input: egui::RawInput, cmds: &mut Vec<Command>| {
             ctx.run_ui(input, |ui| {
                 band_mode_menu(
@@ -11545,6 +11690,7 @@ mod tests {
                     None,
                     false,
                     None,
+                    true,
                     true,
                     &mut ProbeRow::default(),
                     cmds,
@@ -11646,6 +11792,7 @@ mod tests {
                     None,
                     false,
                     None,
+                    true,
                     true,
                     &mut ProbeRow::default(),
                     &mut Vec::new(),
@@ -11758,54 +11905,44 @@ mod tests {
         assert_eq!(band_chip_dial(Mode::Lsb, Band::M20, None), None);
     }
 
-    /// DIGITAL is sorted into groups by a table in the UI, apart from the
-    /// serialised [`Mode::DIGITAL`]. A mode added there and forgotten here
-    /// would vanish from the menu, and one listed twice would light two
-    /// chips — so every digital mode, and the four lanes of their own, is in
-    /// exactly one group.
+    /// MODE is sorted into tabs by a table in the UI, apart from the
+    /// serialised [`Mode::ALL`]. A mode added there and forgotten here would
+    /// vanish from the menu, and one listed twice would light two chips — so
+    /// every mode is in exactly one tab.
     #[test]
-    fn every_digital_mode_is_in_exactly_one_group() {
-        let grouped: Vec<Mode> = HAM_GROUPS
+    fn every_mode_is_in_exactly_one_tab() {
+        let tabbed: Vec<Mode> = MODE_TABS
             .iter()
-            .chain(MONITOR_GROUPS)
-            .flat_map(|(_, modes)| modes.iter().copied())
+            .flat_map(|(_, groups)| groups.iter().flat_map(|(_, modes)| modes.iter().copied()))
             .collect();
-        let wanted: Vec<Mode> = Mode::DIGITAL
-            .into_iter()
-            .chain([Mode::Adsb, Mode::Vdl2, Mode::Ais, Mode::Hfdl])
-            .collect();
-        for m in &wanted {
-            let n = grouped.iter().filter(|g| *g == m).count();
-            assert_eq!(n, 1, "{} is in {n} groups", m.label());
+        for m in Mode::ALL {
+            let n = tabbed.iter().filter(|t| **t == m).count();
+            assert_eq!(n, 1, "{} is in {n} tabs", m.label());
         }
-        assert_eq!(grouped.len(), wanted.len(), "a group holds a mode DIGITAL does not");
+        assert_eq!(tabbed.len(), Mode::ALL.len(), "a tab holds a mode Mode::ALL does not");
+        for t in ModeTab::ALL {
+            assert!(!t.groups().is_empty(), "{t:?} has no chips");
+        }
+    }
+
+    /// The menu opens on the tab of the mode in use; a tab picked by hand
+    /// stays while that mode does, and gives way when the mode changes.
+    #[test]
+    fn mode_tab_follows_the_current_mode() {
+        let ctx = egui::Context::default();
+        assert_eq!(mode_tab_for(&ctx, Mode::Ft8), ModeTab::WeakSignal);
+        assert_eq!(mode_tab_for(&ctx, Mode::Navtex), ModeTab::Utility);
+        let id = mode_tab_id(&ctx);
+        ctx.data_mut(|d| d.insert_temp(id, (ModeTab::Image, Mode::Usb)));
+        assert_eq!(mode_tab_for(&ctx, Mode::Usb), ModeTab::Image, "the picked tab was dropped");
+        assert_eq!(mode_tab_for(&ctx, Mode::Psk), ModeTab::Keyboard, "a new mode kept the tab");
     }
 
     /// Every chip in the menu has its line, and the line stays a line: one
     /// row of a tooltip, not a paragraph (the manual has the paragraphs).
     #[test]
     fn every_mode_chip_has_a_one_line_tip() {
-        let menu = Mode::DIGITAL.into_iter().chain([
-            Mode::Adsb,
-            Mode::Vdl2,
-            Mode::Ais,
-            Mode::Hfdl,
-            Mode::Lsb,
-            Mode::Usb,
-            Mode::Cw,
-            Mode::Am,
-            Mode::Sam,
-            Mode::Nfm,
-            Mode::Wfm,
-            Mode::Drm,
-            Mode::HdRadio,
-            Mode::Digu,
-            Mode::Digl,
-            Mode::Dsb,
-            Mode::Isb,
-            Mode::Spec,
-        ]);
-        for m in menu {
+        for m in Mode::ALL {
             let tip = mode_tip(m);
             assert!(!tip.is_empty() && !tip.starts_with("mode-tip-"), "{}: no tip", m.label());
             assert!(tip.chars().count() <= 72 && !tip.contains('\n'), "{}: {tip}", m.label());
@@ -11829,6 +11966,8 @@ mod tests {
         );
 
         let (ctx, input) = desktop_ctx();
+        let id = mode_tab_id(&ctx);
+        ctx.data_mut(|d| d.insert_temp(id, (ModeTab::Utility, Mode::Usb)));
         let mut picked = None;
         let draw = |input: egui::RawInput, picked: &mut Option<Probe>| {
             ctx.run_ui(input, |ui| {
@@ -11841,6 +11980,7 @@ mod tests {
                     None,
                     false,
                     None,
+                    true,
                     true,
                     &mut probes,
                     &mut cmds,
@@ -11909,6 +12049,78 @@ mod tests {
                 "{screen:?}: the band menu spans {r:?}"
             );
         }
+    }
+
+    /// How tall the band/mode menu's body comes out on a `screen`-sized
+    /// phone with `tab` open, RECENT row included, at the width the popup
+    /// gives it.
+    fn band_menu_body_h(screen: egui::Vec2, tab: ModeTab) -> f32 {
+        let ctx = egui::Context::default();
+        let tier = crate::layout::tier_for(screen, sdroxide_types::LayoutMode::Auto);
+        crate::layout::set_tier(&ctx, tier);
+        crate::theme::apply_metrics(&ctx, tier);
+        let state = RadioState::default();
+        let id = mode_tab_id(&ctx);
+        ctx.data_mut(|d| d.insert_temp(id, (tab, state.rx[0].mode)));
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
+            ..Default::default()
+        };
+        let mut h = 0.0;
+        ctx.run_ui(input, |ui| {
+            // The popup's own body: its width cap and its item spacing.
+            let w = (screen.x - 24.0).clamp(160.0, 430.0);
+            ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+            let body = egui::Rect::from_min_size(ui.max_rect().min, egui::vec2(w, f32::INFINITY));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
+                crate::app::workplaces::workplace_rows(
+                    ui,
+                    &[],
+                    (Band::M20, Mode::Usb),
+                    Vfo::A,
+                    &mut Vec::new(),
+                );
+                band_mode_menu(
+                    ui,
+                    state.rx[0].mode,
+                    &state,
+                    None,
+                    false,
+                    None,
+                    true,
+                    true,
+                    &mut ProbeRow::default(),
+                    &mut Vec::new(),
+                );
+                h = ui.min_rect().height();
+            });
+        })
+        .drop_without_applying_deltas();
+        h
+    }
+
+    /// On a phone held upright every MODE tab fits the popup without
+    /// scrolling — the point of putting the modes behind tabs. The popup may
+    /// grow to the bottom of an upright touch screen
+    /// (`chrome::popup_max_height`); 120 pt is a generous phone top bar for
+    /// the band chip to sit in.
+    #[test]
+    fn every_mode_tab_fits_a_portrait_phone_without_scrolling() {
+        let mut over = Vec::new();
+        for screen in [egui::vec2(360.0, 800.0), egui::vec2(393.0, 852.0)] {
+            let room = crate::chrome::popup_max_height(
+                egui::Rect::from_min_size(egui::Pos2::ZERO, screen),
+                120.0,
+                true,
+            );
+            for tab in ModeTab::ALL {
+                let h = band_menu_body_h(screen, tab);
+                if h > room {
+                    over.push(format!("{screen:?} {tab:?}: {h} > {room}"));
+                }
+            }
+        }
+        assert!(over.is_empty(), "taller than the popup: {over:#?}");
     }
 
     /// The band selector docks as a column beside the waterfall on desktop and

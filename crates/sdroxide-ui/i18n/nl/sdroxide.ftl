@@ -2294,6 +2294,20 @@ topbar-recent = RECENT
 topbar-recent-empty =
     Vult na 3 s op een plek
 topbar-mode = MODUS
+topbar-recent-more = { $n } MEER
+topbar-recent-less = MINDER
+topbar-mode-tab-voice = Spraak
+topbar-mode-tab-broadcast = Omroep
+topbar-mode-tab-keyboard = Toetsenbord
+topbar-mode-tab-weak = Zwakke signalen
+topbar-mode-tab-utility = Diensten
+topbar-mode-legend-tx = zendt
+topbar-mode-legend-rx = alleen ontvangst
+topbar-digi-image = Beeld
+topbar-digi-data = Data
+topbar-digi-aviation = Luchtvaart
+topbar-digi-sea = Zee
+topbar-digi-probes = Sondes
 
 ## Top bar: the System box's window chips.
 

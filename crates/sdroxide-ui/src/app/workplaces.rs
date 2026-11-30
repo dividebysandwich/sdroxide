@@ -136,7 +136,6 @@ pub(in crate::app) fn workplace_rows(
     cmds: &mut Vec<Command>,
 ) {
     const SIZE: f32 = 11.0;
-    crate::chrome::menu_caption(ui, &tr!("topbar-recent"));
     let label = |e: &BandStackEntry| {
         let (b, m) = place_of(e);
         format!("{} {}", b.label(), m.label())
@@ -157,6 +156,34 @@ pub(in crate::app) fn workplace_rows(
     let cols = (1..=SLOTS).rev().find(|c| SLOTS.is_multiple_of(*c) && *c <= fit).unwrap_or(1);
     let w = ((avail - gap * (cols as f32 - 1.0)) / cols as f32).floor();
     let size = egui::vec2(w, crate::chrome::chip_height(ui, Some(SIZE)));
+    // One row of places unless asked for more: twelve slots on a phone are
+    // four rows of the band menu before a single band, and the last few
+    // places are the ones worth going back to. The choice is shared by the
+    // popup, the docked column and the window, which draw this same body.
+    let open_id = crate::layout::salted_id(ui.ctx(), "recent-places-open");
+    let mut open = ui.ctx().data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
+    let hidden = list.len().saturating_sub(cols);
+    ui.horizontal(|ui| {
+        crate::chrome::menu_caption(ui, &tr!("topbar-recent"));
+        if cols < SLOTS && (open || hidden > 0) {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let text = if open {
+                    tr!("topbar-recent-less")
+                } else {
+                    tr!("topbar-recent-more", n = hidden.to_string())
+                };
+                // A link, not a chip: a chip would make the caption line a
+                // fingertip tall on a phone, a row of the menu spent on a word.
+                let link = RichText::new(text).size(9.5).strong().color(crate::theme::CYAN());
+                let resp = ui.add(egui::Label::new(link).sense(egui::Sense::click()));
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    open = !open;
+                    ui.ctx().data_mut(|d| d.insert_temp(open_id, open));
+                }
+            });
+        }
+    });
+    let rows = if open { SLOTS.div_ceil(cols) } else { 1 };
     // The newborn's blink, started the first time it is drawn here.
     let now = ui.input(|i| i.time);
     let mut blink: Option<((Band, Mode), bool)> = None;
@@ -175,7 +202,7 @@ pub(in crate::app) fn workplace_rows(
             None => ui.ctx().data_mut(|d| d.remove::<(Band, Mode, Option<f64>)>(born_id())),
         }
     }
-    for row in 0..SLOTS.div_ceil(cols) {
+    for row in 0..rows {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             for i in row * cols..((row + 1) * cols).min(SLOTS) {
@@ -307,6 +334,9 @@ mod tests {
     #[test]
     fn twelve_slots_fill_whole_rows() {
         let ctx = egui::Context::default();
+        // Opened: the rows past the first are folded away by default.
+        let open = crate::layout::salted_id(&ctx, "recent-places-open");
+        ctx.data_mut(|d| d.insert_temp(open, true));
         let list = vec![at(24_915_000.0, Mode::Ft8), at(7_155_000.0, Mode::Lsb)];
         let mut rects = Vec::new();
         let width = 795.0;
@@ -366,5 +396,44 @@ mod tests {
         assert!(SLOTS % rows.len() == 0 && rows.len() <= 3, "full rows, at most three: {rows:?}");
         assert!(texts.iter().all(|r| r.right() <= width + 1.0), "{texts:?}");
         let _ = rects;
+    }
+
+    /// Folded, as it opens: one row of places, and a chip saying how many
+    /// more there are.
+    #[test]
+    fn recent_places_show_one_row_until_opened() {
+        let ctx = egui::Context::default();
+        let list: Vec<_> = (0..7).map(|i| at(7_000_000.0 + i as f64 * 1e6, Mode::Usb)).collect();
+        let width = 400.0;
+        let input = || egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1200.0, 900.0),
+            )),
+            ..Default::default()
+        };
+        let draw = || {
+            ctx.run_ui(input(), |ui| {
+                ui.allocate_ui(egui::vec2(width, 600.0), |ui| {
+                    ui.set_max_width(width);
+                    workplace_rows(ui, &list, (Band::M20, Mode::Usb), Vfo::A, &mut Vec::new());
+                });
+            })
+        };
+        draw().drop_without_applying_deltas();
+        let out = draw();
+        let texts: Vec<String> = out
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::epaint::Shape::Text(t) => Some(t.galley.text().to_string()),
+                _ => None,
+            })
+            .collect();
+        out.drop_without_applying_deltas();
+        let places = texts.iter().filter(|t| t.ends_with(" USB")).count();
+        assert!(places > 0 && places < list.len(), "{places} places shown: {texts:?}");
+        let more = tr!("topbar-recent-more", n = (list.len() - places).to_string());
+        assert!(texts.contains(&more), "no {more:?} chip in {texts:?}");
     }
 }

@@ -2293,6 +2293,20 @@ topbar-recent = SON
 topbar-recent-empty =
     Bir yerde 3 sn sonra dolar
 topbar-mode = MOD
+topbar-recent-more = { $n } DAHA
+topbar-recent-less = DAHA AZ
+topbar-mode-tab-voice = Ses
+topbar-mode-tab-broadcast = Yayın
+topbar-mode-tab-keyboard = Klavye
+topbar-mode-tab-weak = Zayıf sinyal
+topbar-mode-tab-utility = Hizmetler
+topbar-mode-legend-tx = gönderir
+topbar-mode-legend-rx = yalnızca alım
+topbar-digi-image = Görüntü
+topbar-digi-data = Veri
+topbar-digi-aviation = Havacılık
+topbar-digi-sea = Deniz
+topbar-digi-probes = Sondalar
 
 ## Üst çubuk: Sistem kutusunun pencere çipleri.
 
