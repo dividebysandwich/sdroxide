@@ -561,20 +561,20 @@ impl SpectrumAnalyzer {
             return;
         }
         let (nh, mh) = (n / 2, m / 2);
-        // A bin holds the noise in its own width, so a picture resampled onto
-        // narrower bins has to be scaled to them or its floor arrives at the
-        // wider lane's level. `(hi - lo) · m / n` is exactly that ratio — a
-        // half-span window through the same transform is half the width a bin,
-        // a same-span rebuild at twice the points likewise — and it is what
-        // keeps the seeded rows at the level the real transforms are about to
-        // settle on instead of a band of saturated white across the waterfall.
+        // A bin holds the noise in the width it resolves, so a picture
+        // resampled onto narrower bins has to be scaled to them or its floor
+        // arrives at the wider lane's level. That width is the rate over the
+        // *window*, not over the transform, which may be zero-padded; this
+        // lane's rate is `hi - lo` of the source's. So the ratio is
+        // `(hi - lo) · src.window_len / window_len`, and it is what keeps the
+        // seeded rows at the level the real transforms are about to settle on.
         //
         // Right for the noise the eye reads the floor off, and wrong by the
         // same factor for a carrier, which arrives that much too quiet for the
         // one transform interval the seed lasts. That is the better of the two
         // errors by a long way: a carrier a shade dim for a tenth of a second
         // against every column of the picture pinned to the ceiling.
-        let scale = ((hi - lo) * m as f64 / n as f64) as f32;
+        let scale = ((hi - lo) * src.window_len as f64 / self.window_len as f64) as f32;
         // Both sides read and written in *display* order — frequency-ascending
         // — because natural FFT order puts the two edges of the band next to
         // each other and an interpolation across that seam is a blend of
@@ -951,6 +951,46 @@ impl SpectrumAnalyzer {
 mod tests {
     use super::*;
     use std::f32::consts::TAU;
+
+    /// Noise of even strength from `-0.5..0.5` on both axes.
+    fn noise(n: usize) -> Vec<Complex32> {
+        let mut s = 0x9e37_79b9_7f4a_7c15u64;
+        let mut uni = move || {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            (s >> 40) as f32 / (1u32 << 24) as f32 - 0.5
+        };
+        (0..n).map(|_| Complex32::new(uni(), uni())).collect()
+    }
+
+    /// The mean level of a frame drawn with a column for every point.
+    fn mean_level(an: &mut SpectrumAnalyzer, rate: f64) -> f32 {
+        let f = an.make_frame(0.0, rate, -120.0, 0.0, an.fft_size(), None);
+        let sum: f32 = f.bins.iter().map(|&b| -120.0 + f32::from(b) * 120.0 / 255.0).sum();
+        sum / f.bins.len() as f32
+    }
+
+    /// A rebuilt analyser starts at the level it is about to settle on, also
+    /// when only the window changed under the same transform.
+    #[test]
+    fn a_seeded_floor_follows_the_window_not_the_padding() {
+        let rate = 48_000.0;
+        let sig = noise(400_000);
+        let build = |window: usize| {
+            let mut an = SpectrumAnalyzer::with_window(16_384, window, rate, 1.0, 2);
+            an.set_dc_suppress(false);
+            an
+        };
+        let (mut short, mut long) = (build(4096), build(16_384));
+        short.process(&sig);
+        long.process(&sig);
+        let want = mean_level(&mut long, rate);
+        let mut seeded = build(16_384);
+        seeded.seed_from(&short, (0.0, 1.0));
+        let got = mean_level(&mut seeded, rate);
+        assert!((got - want).abs() < 1.5, "seeded at {got:.2} dB, settles at {want:.2} dB");
+    }
 
     /// A zero-padded transform must put the tone where the tone is and read the
     /// level the tone has — the padding interpolates between true bins, it does
