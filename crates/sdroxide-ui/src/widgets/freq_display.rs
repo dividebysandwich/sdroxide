@@ -23,12 +23,13 @@ pub const DIGITS: u32 = 10;
 /// conditional rather than paid by every radio: the extra column costs the
 /// top strip a full digit's width, and the packer already runs tight.
 pub const DIGITS_EXT: u32 = 11;
-/// The lit digits' amber, shared by both readouts and the type-in field.
+/// The lit digits' amber, shared by both readouts, the type-in field and the
+/// S-meter's LED face.
 ///
 /// The readout is the one number an operator reads from across the shack, so
 /// it does not get to be low-contrast: on a light theme the same amber is
 /// taken down to 6.3:1 rather than glowing at 1.7:1 on a white module face.
-fn digit_ink() -> Color32 {
+pub(crate) fn digit_ink() -> Color32 {
     if crate::theme::is_light() {
         Color32::from_rgb(0x8f, 0x50, 0x00)
     } else {

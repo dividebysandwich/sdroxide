@@ -451,6 +451,14 @@ impl ChromeStyle {
 pub enum SmeterStyle {
     /// Horizontal gradient bar with a graduated scale beneath it.
     Bar,
+    /// The bar's scale as a row of equal blocks, green below S9 and red above:
+    /// the reading is counted in lit blocks rather than judged by where a fill
+    /// ends.
+    ///
+    /// Inserted before `Needle` because that one has to stay last (below), so
+    /// an older build reading a config written by a newer one sees an unknown
+    /// name and comes up on the needle rather than dropping `[ui]`.
+    Leds,
     /// Scrolling trace of the last quarter-minute — reads fading and QSB (and,
     /// on transmit, how SWR behaved across the over) the way neither of the
     /// instantaneous faces can.
@@ -476,7 +484,8 @@ impl SmeterStyle {
     pub fn next(self) -> Self {
         match self {
             SmeterStyle::Needle => SmeterStyle::Bar,
-            SmeterStyle::Bar => SmeterStyle::Trace,
+            SmeterStyle::Bar => SmeterStyle::Leds,
+            SmeterStyle::Leds => SmeterStyle::Trace,
             SmeterStyle::Trace => SmeterStyle::Snr,
             SmeterStyle::Snr => SmeterStyle::Needle,
         }
