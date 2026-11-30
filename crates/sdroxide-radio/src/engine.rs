@@ -1640,7 +1640,9 @@ impl RxChain {
 struct Pano {
     lo: f64,
     hi: f64,
-    bins: Vec<f32>,
+    /// One spectrum per look of the Doppelblick (plain, shifted), stitched
+    /// from the places of the sweep under way that belong to it.
+    bins: [Vec<f32>; 2],
     /// When the sweep under way began.
     sweep_at: Instant,
     /// Sweeps finished into this panorama: the first had no pause before it.
@@ -1648,11 +1650,9 @@ struct Pano {
     /// The receiver's passband shape, learned from this panorama's slices
     /// ([`crate::scanner::PassbandShape`]).
     shape: crate::scanner::PassbandShape,
-    /// Doppelblick ([`crate::scanner::doppelblick`]): the centre each bin of
-    /// the sweep under way was seen from; the last plain and shifted sweeps
-    /// with theirs; each bin's log-odds of being real.
-    centers: Vec<f64>,
-    looks: [Option<(Vec<f32>, Vec<f64>)>; 2],
+    /// Doppelblick ([`crate::scanner::doppelblick`]): per look, the centre
+    /// each bin was seen from; each bin's log-odds of being real.
+    centers: [Vec<f64>; 2],
     odds: Vec<f32>,
 }
 
@@ -1665,8 +1665,9 @@ struct Scan {
     /// Hardware centres a range sweep works through, and which one is up.
     slices: Vec<f64>,
     slice: usize,
-    /// A panorama's sweep under way is the shifted twin (Doppelblick).
-    shifted: bool,
+    /// A panorama's looks per slice (bit 0 plain, bit 1 shifted; see
+    /// [`crate::scanner::slice_centers_doppel`]); empty on a range scan.
+    slice_looks: Vec<u8>,
     /// Channels a stepped range scan walks, and how far along it is.
     stepped: Vec<f64>,
     step_at: usize,
@@ -1688,6 +1689,11 @@ enum ScanPhase {
     /// The front end has just moved; neither the FFT nor the meter means
     /// anything yet.
     Settling(Instant),
+    /// A panorama place has settled and its frames are being summed until
+    /// [`sdroxide_types::ScannerConfig::pano_frames`] are in, or until the
+    /// instant given (a stream that has stopped delivering), whichever comes
+    /// first.
+    Collecting(Instant),
     /// Parked on a candidate, listening long enough to be sure.
     Probing(Instant),
     /// Stopped on something. `last_busy` is the last moment the signal was
@@ -16468,7 +16474,7 @@ impl Engine {
             queue: std::collections::VecDeque::new(),
             slices: Vec::new(),
             slice: usize::MAX, // rolls over to 0 on the first refill
-            shifted: false,
+            slice_looks: Vec::new(),
             stepped: Vec::new(),
             step_at: usize::MAX, // as `slice` above: the first step lands on 0
             mem_slices: Vec::new(),
@@ -16633,6 +16639,20 @@ impl Engine {
         match phase {
             ScanPhase::Settling(until) => {
                 if now >= until {
+                    if self.scan_cfg.kind == ScanKind::Panorama {
+                        // Settled: from here every frame counts, each the same.
+                        self.analyzer.start_sum();
+                        if let Some(sc) = self.scan.as_mut() {
+                            sc.phase = ScanPhase::Collecting(now + PANO_COLLECT_LIMIT);
+                        }
+                    } else {
+                        self.scan_read_slice(now);
+                    }
+                }
+            }
+            ScanPhase::Collecting(limit) => {
+                let want = self.scan_cfg.pano_frames.max(1);
+                if self.analyzer.summed() >= want || now >= limit {
                     self.scan_read_slice(now);
                 }
             }
@@ -16648,7 +16668,11 @@ impl Engine {
     /// The front end has settled on a sweep slice: read the whole span at once
     /// and queue everything busy in it.
     fn scan_read_slice(&mut self, now: Instant) {
-        self.analyzer.spectrum_db(&mut self.scan_db);
+        if self.scan_cfg.kind == ScanKind::Panorama {
+            self.analyzer.sum_db(&mut self.scan_db);
+        } else {
+            self.analyzer.spectrum_db(&mut self.scan_db);
+        }
         if self.scan_cfg.kind == ScanKind::Memories {
             return self.scan_read_mem_slice(now);
         }
@@ -16681,9 +16705,10 @@ impl Engine {
         self.scan_advance(now);
     }
 
-    /// The front end has settled on a panorama slice: write what it sees into
-    /// the panorama, and hand the full-band strip a row once the last slice of
-    /// a sweep is in. Never stops anywhere — on to the next slice.
+    /// The front end has settled on a panorama slice and its frames are in:
+    /// write what it sees into the look (or looks) the slice belongs to, and
+    /// hand the full-band strip a row once the last slice of a sweep is in.
+    /// Never stops anywhere — on to the next slice.
     fn scan_read_pano_slice(&mut self, now: Instant) {
         let (lo, hi) = self.scan_cfg.range();
         let pano_pause = self.scan_pano_pause();
@@ -16698,12 +16723,11 @@ impl Engine {
             self.pano = Some(Pano {
                 lo,
                 hi,
-                bins: vec![f32::NAN; n],
+                bins: [vec![f32::NAN; n], vec![f32::NAN; n]],
                 sweep_at: now,
                 rows: 0,
                 shape: crate::scanner::PassbandShape::default(),
-                centers: vec![f64::NAN; n],
-                looks: [None, None],
+                centers: [vec![f64::NAN; n], vec![f64::NAN; n]],
                 odds: vec![0.0; n],
             });
         }
@@ -16714,11 +16738,17 @@ impl Engine {
         // passband; one slice also has no seams to scallop.
         let flatten =
             self.scan_cfg.pano_flatten && self.scan.as_ref().is_some_and(|sc| sc.slices.len() >= 2);
-        let shifted = self.scan.as_ref().is_some_and(|sc| sc.shifted);
-        // The slice before this one in the sweep, whose overlap levels this one.
-        let prev = self.scan.as_ref().and_then(|sc| {
-            let i = sc.slice.checked_sub(1)?;
-            sc.slices.get(i).copied()
+        // The looks this slice belongs to, and for each the slice before it in
+        // the sweep that belongs to the same look, whose overlap levels it.
+        let (mask, prevs) = self.scan.as_ref().map_or((1u8, [None, None]), |sc| {
+            let mask = sc.slice_looks.get(sc.slice).copied().unwrap_or(1);
+            let prev = |bit: u8| {
+                (0..sc.slice)
+                    .rev()
+                    .find(|&i| sc.slice_looks.get(i).copied().unwrap_or(1) & bit != 0)
+                    .and_then(|i| sc.slices.get(i).copied())
+            };
+            (mask, [prev(1), prev(2)])
         });
         if last {
             self.emit_state();
@@ -16733,50 +16763,63 @@ impl Engine {
             if flatten {
                 p.shape.flatten(&mut self.scan_db);
             }
-            // A gain step of a decibel or more between neighbours is the front
-            // end's, not the band's: match this slice to the one before it.
-            // Smaller differences are left alone, so a front end on a fixed
-            // gain does not wander from slice to slice.
-            let offset = prev
-                .and_then(|pc| {
-                    let win = (center - span * uh, pc + span * uh);
-                    crate::scanner::level_offset_db(
-                        &p.bins,
-                        lo,
-                        hi,
-                        &self.scan_db,
-                        center,
-                        span,
-                        uh,
-                        win,
-                    )
-                })
-                .filter(|o| o.abs() >= 1.0)
-                .unwrap_or(0.0);
-            crate::scanner::stitch_slice(
-                &mut p.bins,
-                lo,
-                hi,
-                &self.scan_db,
-                center,
-                span,
-                uh,
-                offset,
-            );
-            crate::scanner::mark_centers(&mut p.centers, lo, hi, center, span, uh);
+            for look in 0..2 {
+                if mask & (1 << look) == 0 {
+                    continue;
+                }
+                // A gain step of a decibel or more between neighbours is the
+                // front end's, not the band's: match this slice to the one
+                // before it in the same look. Smaller differences are left
+                // alone, so a front end on a fixed gain does not wander.
+                let offset = prevs[look]
+                    .and_then(|pc| {
+                        let win = (center - span * uh, pc + span * uh);
+                        crate::scanner::level_offset_db(
+                            &p.bins[look],
+                            lo,
+                            hi,
+                            &self.scan_db,
+                            center,
+                            span,
+                            uh,
+                            win,
+                        )
+                    })
+                    .filter(|o| o.abs() >= 1.0)
+                    .unwrap_or(0.0);
+                crate::scanner::stitch_slice(
+                    &mut p.bins[look],
+                    lo,
+                    hi,
+                    &self.scan_db,
+                    center,
+                    span,
+                    uh,
+                    offset,
+                );
+                crate::scanner::mark_centers(&mut p.centers[look], lo, hi, center, span, uh);
+            }
             if last {
-                let mut row = p.bins.clone();
-                crate::scanner::fill_panorama_gaps(&mut row);
-                // Doppelblick: this sweep is one look; with the other one in,
-                // weigh the pair, then lower what reads as the receiver's own
-                // before the strip and its S/N line see the row.
-                p.looks[usize::from(shifted)] = Some((row.clone(), p.centers.clone()));
-                if let [Some((a, ca)), Some((b, cb))] = &p.looks {
-                    crate::scanner::doppelblick([a, b], [ca, cb], lo, hi, &mut p.odds);
-                    let dropped = crate::scanner::drop_artifacts(&mut row, &p.odds);
-                    if dropped > 0 {
-                        tracing::debug!("panorama doppelblick: {dropped} artifact bins lowered");
-                    }
+                // Doppelblick: both looks were taken in this sweep, a place or
+                // two apart. Weigh the pair, show the mean of the two (each
+                // bin seen twice, its spread down by √2), then lower what
+                // reads as the receiver's own before the strip and its S/N
+                // line see the row.
+                let mut a = p.bins[0].clone();
+                let mut b = p.bins[1].clone();
+                crate::scanner::fill_panorama_gaps(&mut a);
+                crate::scanner::fill_panorama_gaps(&mut b);
+                crate::scanner::doppelblick(
+                    [&a, &b],
+                    [&p.centers[0], &p.centers[1]],
+                    lo,
+                    hi,
+                    &mut p.odds,
+                );
+                let mut row = crate::scanner::mean_of_looks(&a, &b);
+                let dropped = crate::scanner::drop_artifacts(&mut row, &p.odds);
+                if dropped > 0 {
+                    tracing::debug!("panorama doppelblick: {dropped} artifact bins lowered");
                 }
                 // Row to row, the pause included: what paces the strip's scale.
                 let took = now.duration_since(p.sweep_at);
@@ -16904,12 +16947,16 @@ impl Engine {
         let settle = self.scan_settle();
         let Some(sc) = self.scan.as_mut() else { return Refill::Stopped };
         if sc.slices.is_empty() {
-            sc.slices = if pano {
+            if pano {
+                // Both looks of the Doppelblick in one walk, alternating.
                 let (uh, stride) = crate::scanner::panorama_geometry(pano_usable);
-                crate::scanner::slice_centers_with(lo, hi, span, uh, stride)
+                let walk = crate::scanner::slice_centers_doppel(lo, hi, span, uh, stride);
+                sc.slices = walk.iter().map(|&(c, _)| c).collect();
+                sc.slice_looks = walk.iter().map(|&(_, m)| m).collect();
             } else {
-                crate::scanner::slice_centers(lo, hi, span)
-            };
+                sc.slices = crate::scanner::slice_centers(lo, hi, span);
+                sc.slice_looks.clear();
+            }
             if sc.slices.is_empty() {
                 self.stop_scan(Some("scan stopped: the range is not a usable one"));
                 return Refill::Stopped;
@@ -16918,15 +16965,6 @@ impl Engine {
         // Round again at either end: a scanner runs until it is stopped.
         let before = sc.slice;
         sc.slice = crate::scanner::step_index(sc.slice, sc.slices.len(), sc.back);
-        // A panorama takes every other sweep from half a stride further on.
-        if pano && before != usize::MAX && sc.slice == 0 {
-            sc.shifted = !sc.shifted;
-            let (uh, stride) = crate::scanner::panorama_geometry(pano_usable);
-            let next = crate::scanner::slice_centers_shifted(lo, hi, span, uh, stride, sc.shifted);
-            if !next.is_empty() {
-                sc.slices = next;
-            }
-        }
         let center = sc.slices[sc.slice];
         // A panorama that has just finished a sweep waits out its pause on the
         // first slice of the next one; the very first sweep starts at once.
@@ -23527,6 +23565,10 @@ mod wide_frame_tests {
 /// makes the display flicker every time a signal keys up.
 /// How far above the median a panorama's ceiling sits at the least.
 const PANO_HEADROOM_DB: f32 = 30.0;
+
+/// The longest a panorama place waits for its frames once settled: a stream
+/// that has stopped delivering must not stop the sweep with it.
+const PANO_COLLECT_LIMIT: Duration = Duration::from_secs(5);
 
 fn auto_levels(db: &[f32], prev: Option<(f32, f32)>) -> (f32, f32) {
     auto_levels_paced(db, prev, 1.0, false)

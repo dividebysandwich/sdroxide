@@ -295,7 +295,10 @@ pub use satcfg::{
 pub use satlock::{
     C_KM_S, SatLockConfig, SatPass, SatTrackStatus, SatUplink, doppler_rx_hz, doppler_tx_hz,
 };
-pub use scanner::{SCAN_STEPS_HZ, ScanKind, ScanResume, ScanState, ScannerConfig};
+pub use scanner::{
+    PANO_FRAMES_DEFAULT, PANO_FRAMES_RANGE, SCAN_STEPS_HZ, ScanKind, ScanResume, ScanState,
+    ScannerConfig, pano_floor_spread_db,
+};
 pub use skimmer::{
     CW_SLOT_CHOICES, CW_SLOTS_DEFAULT, CwEngine, SMALL_MACHINE_CORES, SkimmerKind, SkimmerSettings,
     SkimmerSpot,

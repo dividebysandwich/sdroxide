@@ -353,6 +353,23 @@ impl SdroxideApp {
             .on_hover_text(tr!("scanner-settles-hint"));
             ui.end_row();
 
+            // After the settle time, this many frames summed at each place,
+            // each the same weight: the floor's spread follows from it.
+            // Why: HDZ 2026-11-30: "einschwingen und dann nach der wartezeit
+            //      die anzahl der rahmen, die es zu sammeln gilt".
+            ui.label(tr!("scanner-pano-frames"));
+            ui.horizontal(|ui| {
+                let (lo, hi) = sdroxide_types::PANO_FRAMES_RANGE;
+                ui.add(egui::DragValue::new(&mut cfg.pano_frames).speed(1.0).range(lo..=hi))
+                    .on_hover_text(tr!("scanner-pano-frames-hint"));
+                let db = sdroxide_types::pano_floor_spread_db(cfg.pano_frames);
+                ui.label(
+                    RichText::new(tr!("scanner-pano-frames-spread", db = format!("{db:.2}")))
+                        .weak(),
+                );
+            });
+            ui.end_row();
+
             ui.label(tr!("scanner-pano-pause"));
             ui.add(
                 egui::DragValue::new(&mut cfg.pano_pause_s)

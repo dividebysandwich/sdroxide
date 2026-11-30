@@ -71,6 +71,19 @@ impl ScanResume {
 /// broadcast and PMR, 6.25 kHz the narrowest in common use.
 pub const SCAN_STEPS_HZ: [f64; 6] = [5_000.0, 6_250.0, 8_333.0, 10_000.0, 12_500.0, 25_000.0];
 
+/// Frames a panorama sums at each place: the default, and the range offered.
+pub const PANO_FRAMES_DEFAULT: u32 = 64;
+pub const PANO_FRAMES_RANGE: (u32, u32) = (1, 1024);
+
+/// The spread (one standard deviation, dB) of a noise floor read as the mean
+/// of `n` independent frames: 10·log10(e)·√ψ₁(n), the trigamma function by
+/// its series — 5.6 dB for one frame, 0.54 dB for 64.
+pub fn pano_floor_spread_db(n: u32) -> f32 {
+    let n = f64::from(n.max(1));
+    let trigamma = 1.0 / n + 1.0 / (2.0 * n * n) + 1.0 / (6.0 * n * n * n);
+    (10.0 * std::f64::consts::LOG10_E * trigamma.sqrt()) as f32
+}
+
 /// Persisted scanner settings (`scanner.json`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -128,7 +141,20 @@ pub struct ScannerConfig {
     /// panorama otherwise comes out scalloped, one hollow per slice.
     // Why: HDZ 2026-11-26: „ich sehe sprünge und hängematten“.
     pub pano_flatten: bool,
+    /// Frames a panorama sums at each place, after the settle time
+    /// ([`Self::dwell_ms`]) has passed: each weighs the same, so the floor's
+    /// spread is known (about 4.3 dB / √n) and does not depend on the
+    /// spectrum speed. The time at a place is the settle time plus these
+    /// frames.
+    // Why: HDZ 2026-11-30: "wenn du eine frequenz mit doppelscan anfährst, wie
+    //      lange akkumulierst du dann dort daten … einen frame nur oder mehrere?
+    //      wenn letzteres, dann würde ich denken, dass man die anzahl der frames
+    //      die es aufzusummieren gilt definieren sollte"; "also einschwingen und
+    //      dann nach der wartezeit die anzahl der rahmen, die es zu sammeln gilt".
+    pub pano_frames: u32,
     /// How long to listen on a candidate before deciding it is really busy.
+    /// A panorama waits this long at each place for the front end to settle
+    /// before it sums [`Self::pano_frames`].
     pub dwell_ms: u32,
     pub resume: ScanResume,
     /// [`ScanResume::Timed`]: how long to stay. [`ScanResume::Carrier`]: how
@@ -206,6 +232,7 @@ impl Default for ScannerConfig {
             pano_pause_s: 0.0,
             pano_hold_gain: true,
             pano_flatten: true,
+            pano_frames: PANO_FRAMES_DEFAULT,
             dwell_ms: 150,
             resume: ScanResume::Carrier,
             resume_ms: 2_000,
@@ -443,7 +470,15 @@ mod folder_tests {
         let old = r#"{"kind":"Panorama","pano_usable":0.8,"pano_pause_s":0.0}"#;
         let c: ScannerConfig = serde_json::from_str(old).unwrap();
         assert!(c.pano_hold_gain && c.pano_flatten);
+        assert_eq!(c.pano_frames, PANO_FRAMES_DEFAULT);
         let d = ScannerConfig::default();
         assert!(d.pano_hold_gain && d.pano_flatten);
+    }
+
+    #[test]
+    fn the_floor_spread_falls_with_the_root_of_the_frames() {
+        assert!((pano_floor_spread_db(1) - 5.6).abs() < 0.1);
+        assert!((pano_floor_spread_db(64) - 0.54).abs() < 0.01);
+        assert!((pano_floor_spread_db(256) - 0.27).abs() < 0.01);
     }
 }

@@ -1820,7 +1820,11 @@ use sdroxide_types::{
 /// by the resolution shift. A v231 client draws its dB axis from its own
 /// levels and fits against the moved floor, so it mislabels the axis and
 /// compounds the shift.
-pub const PROTO_VERSION: u16 = 232;
+///
+/// v233: a panorama sums a set number of frames at each place. `ScannerConfig`
+/// gains `pano_frames` after `pano_flatten`, which changes
+/// `Command::SetScannerConfig` and `ServerMsg::Scanner`.
+pub const PROTO_VERSION: u16 = 233;
 const VERSION_BYTE: u8 = 0x13;
 
 #[derive(Debug, thiserror::Error)]
