@@ -61,6 +61,11 @@ pub(crate) struct UiSink<'a> {
     /// lane, which this module has no other reason to know about, and off the
     /// same `self` this sink has already taken apart.
     pub zoom_out: (f64, f64),
+    /// How far the engine has moved the floor on screen from the one asked for
+    /// (`SdroxideApp::floor_shift_db`). An absolute fader position is a floor
+    /// as drawn, the one the rail shows, so this comes off it before it is
+    /// stored; a relative step moves both alike and needs nothing.
+    pub floor_shift: f32,
 }
 
 /// Which binding table an in-flight momentary press came from. Held state is
@@ -313,7 +318,7 @@ pub(crate) fn apply_action(
                 ui.view.clamp_to(ui.zoom_out.0, ui.zoom_out.1);
             }
             SpectrumFloorDb => {
-                let v = target.unwrap_or(ui.view.db_floor + delta);
+                let v = target.map_or(ui.view.db_floor + delta, |t| t - ui.floor_shift);
                 ui.view.set_levels_by_hand(v, ui.view.db_ceil);
             }
             SpectrumCeilDb => {
@@ -1640,6 +1645,7 @@ mod tests {
             // used to read straight off it. A test about the clamp itself sets
             // this after building the sink.
             zoom_out: (0.0, 0.0),
+            floor_shift: 0.0,
         }
     }
 
@@ -2079,6 +2085,31 @@ mod tests {
         );
         assert_eq!(cmds, vec![Command::SetVolume { rx: RxId::Main, v: 0.25 }]);
         assert_eq!(state.rx[0].volume, 0.25);
+    }
+
+    /// A floor fader sets the floor as drawn, the one the rail shows: with the
+    /// engine holding it 20 dB under the one asked for, the fader's -80 dB is
+    /// stored as -60 dB.
+    #[test]
+    fn absolute_floor_is_the_floor_as_drawn() {
+        let mut state = RadioState::default();
+        let mut view = ViewState::default();
+        view.db_ceil = 0.0;
+        let mut flags = [false; 6];
+        let mut speech_acts = Vec::new();
+        let mut ui = sink(&mut view, &mut flags, &mut speech_acts);
+        ui.floor_shift = -20.0;
+        let mut cmds = Vec::new();
+        apply_action(
+            Action::SpectrumFloorDb,
+            ActionInput::Absolute(0.5),
+            ButtonMode::Momentary,
+            &mut state,
+            &mut ui,
+            &mut cmds,
+        );
+        drop(ui);
+        assert_eq!(view.db_floor, -60.0);
     }
 
     /// Tuning has no meaningful absolute position; a fader bound to it must be
