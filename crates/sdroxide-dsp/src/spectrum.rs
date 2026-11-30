@@ -469,8 +469,10 @@ impl SpectrumAnalyzer {
     /// moves 3 dB every time the resolution doubles or halves — which on a
     /// panadapter is every other zoom step, as the transforms and lanes behind
     /// it change — while a carrier keeps its level. The floor following the
-    /// noise keeps the noise at the same colour; the ceiling stays, and with it
-    /// the colour of a carrier. It is what an operator would do with the floor
+    /// noise keeps the noise at the same colour. The ceiling stays, so only a
+    /// carrier at the top keeps its colour; one below it brightens as the
+    /// floor drops on a finer resolution, as it really does stand further out
+    /// of the noise there. It is what an operator would do with the floor
     /// rail after every zoom step, done for them. The bins stay what they
     /// measure: the frame names the floor it was really drawn over, so whatever
     /// reads a dB value back from it (the axis, a recording, a fit) gets true
