@@ -400,6 +400,16 @@ enum Job {
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 type Done = (Job, Result<Option<String>, String>);
 
+/// What a [`RouteBook`] holds: the map's airports once in, the files in,
+/// the ones that failed (asked again after a while), the ones on their way.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Summary {
+    pub map_airports: Option<usize>,
+    pub files: usize,
+    pub failed: usize,
+    pub pending: usize,
+}
+
 /// Routes and airports fetched so far, and the fetches under way.
 pub struct RouteBook {
     routes: HashMap<String, Slot<HashMap<String, Vec<String>>>>,
@@ -419,6 +429,12 @@ pub struct RouteBook {
     /// Whether the operator has allowed the online lookups; until then the
     /// queue waits and nothing is fetched.
     pub online: bool,
+    /// Files on disk older than this unix second are fetched again: set by
+    /// [`RouteBook::reload`], 0 until then.
+    fresh_after: u64,
+    /// `online` as the last poll saw it: switched on, what failed offline is
+    /// asked again at once.
+    was_online: bool,
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     tx: std::sync::mpsc::Sender<Done>,
     rx: std::sync::mpsc::Receiver<Done>,
@@ -438,6 +454,8 @@ impl Default for RouteBook {
             queue: Default::default(),
             in_flight: 0,
             online: false,
+            fresh_after: 0,
+            was_online: false,
             tx,
             rx,
         }
@@ -551,21 +569,96 @@ impl RouteBook {
         }
     }
 
+    /// Forget everything fetched and ask again, past the copies on disk:
+    /// what is shown fills in anew as the map and the table ask for it.
+    // Why: HDZ 2026-11-29: "sind die flughäfen gerade nicht ladbar, dann
+    //      hinein in die präferenzen zum nachladen, wenn was fehlt".
+    pub fn reload(&mut self) {
+        self.routes.clear();
+        self.airports.clear();
+        self.airlines = None;
+        self.blocks = None;
+        self.aircraft.clear();
+        self.map_airports = None;
+        self.split.clear();
+        self.queue.clear();
+        self.fresh_after = now_s();
+    }
+
+    /// Drop the failures, so the next ask fetches again.
+    fn forget_failed(&mut self) {
+        self.routes.retain(|_, v| !matches!(v, Slot::Failed(_)));
+        self.airports.retain(|_, v| !matches!(v, Slot::Failed(_)));
+        self.aircraft.retain(|_, v| !matches!(v, Slot::Failed(_)));
+        if self.airlines.as_ref().is_some_and(|v| matches!(v, Slot::Failed(_))) {
+            self.airlines = None;
+        }
+        if self.blocks.as_ref().is_some_and(|v| matches!(v, Slot::Failed(_))) {
+            self.blocks = None;
+        }
+        if self.map_airports.as_ref().is_some_and(|v| matches!(v, Slot::Failed(_))) {
+            self.map_airports = None;
+        }
+    }
+
+    /// What the book holds, for the setup window.
+    pub fn summary(&self) -> Summary {
+        let mut s = Summary {
+            map_airports: match &self.map_airports {
+                Some(Slot::Ready(v)) => Some(v.len()),
+                _ => None,
+            },
+            pending: self.queue.len() + self.in_flight,
+            ..Default::default()
+        };
+        let mut count = |ready: bool, failed: bool| {
+            s.files += usize::from(ready);
+            s.failed += usize::from(failed);
+        };
+        fn state<T>(slot: &Slot<T>) -> (bool, bool) {
+            (matches!(slot, Slot::Ready(_)), matches!(slot, Slot::Failed(_)))
+        }
+        for (r, f) in self
+            .routes
+            .values()
+            .map(state)
+            .chain(self.airports.values().map(state))
+            .chain(self.aircraft.values().map(state))
+            .chain(self.airlines.iter().map(state))
+            .chain(self.blocks.iter().map(state))
+            .chain(self.map_airports.iter().map(state))
+        {
+            count(r, f);
+        }
+        s
+    }
+
     /// Take in what has arrived and start what is queued. Once a frame.
     pub fn poll(&mut self, ctx: &eframe::egui::Context) {
         while let Ok((job, res)) = self.rx.try_recv() {
             self.in_flight = self.in_flight.saturating_sub(1);
             self.take(job, res);
         }
+        if self.online && !self.was_online {
+            self.forget_failed();
+        }
+        self.was_online = self.online;
+        // Offline, the queue still runs, from the disk only: what was fetched
+        // before is shown, and nothing goes out.
+        // Why: HDZ 2026-11-29: "warum waren die flughäfen nicht da?" — Online
+        //      lookups was off for the radio, and 5 027 airports fetched the
+        //      same morning sat unread on disk.
         #[cfg(not(target_arch = "wasm32"))]
-        while self.online && self.in_flight < MAX_IN_FLIGHT {
+        while self.in_flight < MAX_IN_FLIGHT {
             let Some(job) = self.queue.pop_front() else { break };
             self.in_flight += 1;
             let tx = self.tx.clone();
             let ctx = ctx.clone();
+            let fresh_after = self.fresh_after;
+            let disk_only = !self.online;
             let spawned =
                 std::thread::Builder::new().name("sdroxide-adsb-route".into()).spawn(move || {
-                    let res = fetch(&job);
+                    let res = fetch(&job, fresh_after, disk_only);
                     let _ = tx.send((job, res));
                     ctx.request_repaint();
                 });
@@ -678,15 +771,23 @@ fn cache_file(job: &Job) -> Option<std::path::PathBuf> {
     })
 }
 
-/// The file from the disk if fresh enough, else from the network (and then
-/// onto the disk). An empty file on disk stands for "the data has none".
+/// The file from the disk if fresh enough (younger than [`MAX_AGE_S`] and
+/// written after `fresh_after`), else from the network (and then onto the
+/// disk). An empty file on disk stands for "the data has none". `disk_only`
+/// (the online lookups off): the disk copy whatever its age, or an error.
 #[cfg(not(target_arch = "wasm32"))]
-fn fetch(job: &Job) -> Result<Option<String>, String> {
+fn fetch(job: &Job, fresh_after: u64, disk_only: bool) -> Result<Option<String>, String> {
     let cached = cache_file(job);
+    if disk_only {
+        let p = cached.as_ref().ok_or("no configuration folder")?;
+        let body = std::fs::read_to_string(p).map_err(|_| "offline, not on disk".to_string())?;
+        return Ok((!body.is_empty()).then_some(body));
+    }
     if let Some(p) = &cached
         && let Ok(meta) = std::fs::metadata(p)
-        && meta.modified().ok().and_then(|m| m.elapsed().ok()).map(|a| a.as_secs())
-            < Some(MAX_AGE_S)
+        && let Ok(modified) = meta.modified()
+        && modified.elapsed().ok().map(|a| a.as_secs()) < Some(MAX_AGE_S)
+        && modified.duration_since(std::time::UNIX_EPOCH).is_ok_and(|d| d.as_secs() >= fresh_after)
     {
         let body = std::fs::read_to_string(p).map_err(|e| e.to_string())?;
         return Ok((!body.is_empty()).then_some(body));
@@ -929,6 +1030,24 @@ mod tests {
             )),
         );
         assert_eq!(b.route("RYR123"), Some(vec!["EDDW".to_string(), "LEMG".to_string()]));
+    }
+
+    #[test]
+    fn a_reload_forgets_what_was_fetched_and_asks_again() {
+        let mut b = RouteBook::default();
+        assert!(b.map_airports().is_none());
+        assert_eq!(b.queue.pop_front(), Some(Job::MapAirports));
+        b.take(Job::MapAirports, Ok(Some("EDDL,DUS,0,51.28,6.76,Düsseldorf,Düsseldorf\n".into())));
+        b.airline("DLH123");
+        b.take(Job::Airlines, Err("down".into()));
+        b.queue.clear();
+        let s = b.summary();
+        assert_eq!((s.map_airports, s.files, s.failed, s.pending), (Some(1), 1, 1, 0));
+        b.reload();
+        assert_eq!(b.summary(), Summary::default());
+        assert!(b.fresh_after > 0);
+        assert!(b.map_airports().is_none(), "asked anew");
+        assert_eq!(b.queue.pop_front(), Some(Job::MapAirports));
     }
 
     #[test]

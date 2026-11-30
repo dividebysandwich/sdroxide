@@ -6825,8 +6825,10 @@ charter, a diversion or a callsign reused for another flight will show the
 wrong airports or none. An aircraft far off its dashed line is the sign.
 
 Nothing is fetched until **Online lookups** is ticked in ADS-B SETUP; it is off
-by default, and the ROUTE, TYPE and country columns, the card's extra lines and
-the map's AIRPORTS layer stay empty without it. Once on, the data is fetched as
+by default, and without it the ROUTE, TYPE and country columns, the card's extra
+lines and the map's AIRPORTS layer show only what an earlier session fetched
+and left on disk (nothing goes out). The switch belongs to the radio, as the
+rest of the view does: an ADS-B receiver set up anew starts with it off. Once on, the data is fetched as
 aircraft are heard: one small file per airline and one
 per group of airports, from `raw.githubusercontent.com`, and kept for a week in
 the `adsb-routes` folder of the configuration directory. Only the file name is
@@ -6834,6 +6836,15 @@ asked for — nothing about your station or the aircraft is sent. A callsign tha
 is a registration (private flights) has no route. Without a network connection
 the column stays empty and the rest of the panel works as before. The browser
 version shows no routes.
+
+The **Standing data** line under it says what is in: the airports of the
+AIRPORTS layer, the files fetched, the ones waiting and the ones that failed
+(yellow; each is asked again after two minutes). **RELOAD** beside it forgets
+all of it and fetches anew from the internet, past the copies on disk, as the
+map and the table ask: for when airports or routes are missing, or the data
+has been updated within the week.
+The AIRPORTS chip's tooltip says the same in short: how many airports are in,
+or, with none, whether Online lookups is off or the file is still coming.
 
 **A target with a stale position is not drawn at all.** Past the timeout it
 comes off the map — symbol, dots and block together — while staying on the list,
