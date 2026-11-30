@@ -1116,6 +1116,11 @@ socket, no receive aerial and no remote power never sees it.
   *changing your mind*, and the band memory is what saves you from having to.
   It appears only where there is a choice of sockets: an IC-7300MK2 has one,
   and shows **RX ANT** alone.
+  On a Hermes-Lite 2 with an HL2IOBoard, a fixed-width chip cycles through
+  **ANT** (the radio's own input), **AuxRF** (the IO board input), and **AuxRF+PS**
+  (J9 with PureSignal on transmit). Hover for the full input names.
+- **PA** — the Hermes-Lite 2's onboard power amplifier: click to toggle,
+  blue while enabled and unlit while disabled. The choice is remembered per band.
 - **RX ANT** — the radio's separate *receiving* antenna, switched into the
   receive path or out of it, lit while it is in. Not a choice of socket: it is
   an extra input — a loop, a beverage, a preamplifier — and the aerial on the
@@ -10503,8 +10508,8 @@ involved:
   throws, the PTT line closes and any accessory board follows — but the antenna
   jack makes no power at all, and the relay is deliberately held in receive so
   the antenna connector stays on the receiver. Ignored on boards other than a
-  Hermes Lite. This is the setting a band starts with: an **Onboard PA ON/OFF**
-  row in the top bar's RIG box switches the PA while running, and the choice is
+  Hermes Lite. This is the setting a band starts with: a **PA** toggle
+  in the top bar's RIG box switches the PA while running, and the choice is
   remembered per band and put back whenever the dial crosses into that band.
 - **Invert spectrum (Swap I/Q)** — mirrors the board's spectrum about the tuned
   frequency, on transmit as well as receive. **On by default**, because a
