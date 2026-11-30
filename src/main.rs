@@ -2758,7 +2758,7 @@ fn open_tci_source(
         radio.tci.stream_delay_ms,
     )
     .context("connecting to TCI server")?;
-    let caps = tci_caps(&radio.tci.address, src.sample_rate_hz(), radio.tci.rx);
+    let caps = tci_caps(&radio.tci.address, src.sample_rate_hz(), radio.tci.rx, src.audio_only());
     Ok((Box::new(src), caps))
 }
 
@@ -2766,6 +2766,11 @@ fn open_tci_source(
 /// audio (`tx_audio`) which the rig modulates. The rig enforces its own limits.
 /// A secondary receiver (`rx > 0`) has no transmitter: TCI rigs have one, and
 /// it belongs to the receiver-0 radio.
+///
+/// `audio_only` is a server that streams no IQ (OpenX6X00 on a Xiegu X6100):
+/// its receivers carry demodulated audio at `rate`, so it is a demod-audio rig
+/// (`audio_mode`) like a CAT radio with a sound card. Transmit is unchanged —
+/// it was always audio the rig modulates.
 ///
 /// The transmit envelope covers 2 m as well as HF and 6 m. Every Expert
 /// Electronics rig that speaks TCI and has a 2 m section — the SunSDR2 PRO and
@@ -2775,18 +2780,20 @@ fn open_tci_source(
 /// and 3 get their whole allocation; the amateur-band gate that runs straight
 /// after this one is region-aware and holds a Region 1 station to 146 MHz,
 /// and the rig declines anything it cannot do regardless.
-fn tci_caps(address: &str, iq_rate: f64, rx: u32) -> DeviceCaps {
+fn tci_caps(address: &str, rate: f64, rx: u32, audio_only: bool) -> DeviceCaps {
+    let stream =
+        if audio_only { "audio".to_string() } else { format!("{:.0} kHz IQ", rate / 1000.0) };
     let (label, tx_channels, tx_audio) = if rx == 0 {
-        (format!("TCI {address} ({:.0} kHz IQ)", iq_rate / 1000.0), 1, true)
+        (format!("TCI {address} ({stream})"), 1, true)
     } else {
-        (format!("TCI RX{} {address} ({:.0} kHz IQ)", rx + 1, iq_rate / 1000.0), 0, false)
+        (format!("TCI RX{} {address} ({stream})", rx + 1), 0, false)
     };
     DeviceCaps {
         driver: "tci".into(),
         label,
         rx_channels: 1,
         tx_channels,
-        audio_mode: false,
+        audio_mode: audio_only,
         tx_audio,
         freq_ranges_rx: vec![(0.0, 160_000_000.0)],
         freq_ranges_tx: if tx_channels > 0 {
@@ -2794,7 +2801,12 @@ fn tci_caps(address: &str, iq_rate: f64, rx: u32) -> DeviceCaps {
         } else {
             Vec::new()
         },
-        sample_rates: sdroxide_types::TciConfig::IQ_RATES.to_vec(),
+        // The audio rate is the server's, not a choice the IQ-rate list offers.
+        sample_rates: if audio_only {
+            vec![rate]
+        } else {
+            sdroxide_types::TciConfig::IQ_RATES.to_vec()
+        },
         // No RX gains: the SunSDR2DX ATT/Preamp is not reachable over TCI
         // (verified against ExpertSDR3 — no command spelling drives it, and
         // toggling it in the GUI emits nothing on the wire). TCI gain control
@@ -3058,7 +3070,7 @@ mod tests {
     /// every TCI rig has, and 2 m is what the VHF ones add.
     #[test]
     fn a_tci_rig_may_transmit_on_two_metres() {
-        let caps = tci_caps("127.0.0.1:40001", 312_000.0, 0);
+        let caps = tci_caps("127.0.0.1:40001", 312_000.0, 0, false);
         assert!(caps.may_tx_hz(14_200_000.0), "HF");
         assert!(caps.may_tx_hz(50_150_000.0), "6 m");
         assert!(caps.may_tx_hz(144_300_000.0), "2 m, Region 1");
@@ -3069,7 +3081,18 @@ mod tests {
         assert!(!caps.may_tx_hz(435_000_000.0), "70 cm — no TCI rig reaches it");
 
         // A second receiver still has no transmitter of its own.
-        assert!(tci_caps("127.0.0.1:40001", 312_000.0, 1).freq_ranges_tx.is_empty());
+        assert!(tci_caps("127.0.0.1:40001", 312_000.0, 1, false).freq_ranges_tx.is_empty());
+    }
+
+    /// A TCI server with no IQ (OpenX6X00 on an X6100) is a demod-audio rig
+    /// that still transmits the audio we send it.
+    #[test]
+    fn an_audio_only_tci_rig_is_a_demod_audio_transceiver() {
+        let caps = tci_caps("192.168.1.2:50001", 48_000.0, 0, true);
+        assert!(caps.audio_mode && caps.tx_audio);
+        assert_eq!(caps.sample_rates, vec![48_000.0]);
+        assert!(caps.label.contains("(audio)"), "{}", caps.label);
+        assert!(!tci_caps("192.168.1.2:50001", 192_000.0, 0, false).audio_mode);
     }
 
     /// A CAT rig is whatever the operator plugged in, and the envelope here is

@@ -10785,7 +10785,19 @@ HF, 6 m and 2 m, so a rig with a VHF section (a SunSDR2 PRO or DX, an MB1) keys
 up on 2 m without a stated TX range; the amateur-band gate keeps you inside your
 region's allocation, and the rig declines anything it cannot do.
 
-> **The SDR software has to be running.** TCI is served by ExpertSDR3 or Thetis,
+**Audio-only TCI servers.** Some radios speak TCI from their own firmware but
+stream no IQ — **OpenX6X00** on a Xiegu X6100 is one. sdroxide notices this
+while connecting (the server ignores the IQ request) and runs the radio on its
+**demodulated receive audio** instead, the way it runs a CAT rig with a sound
+card: the label reads `(audio)` instead of an IQ rate, the panadapter shows the
+audio passband rather than the band, sdroxide adopts whatever frequency the
+radio is on, and the width control, mode and RIT go to the radio's own
+receiver. The *IQ sample rate* setting has no effect on such a server.
+Transmit works as on any TCI rig. Nothing needs switching on — enable TCI in
+the radio's firmware and enter its `address:port` (OpenX6X00 listens on 50001).
+
+> **The SDR software has to be running.** On Expert Electronics rigs and
+> Thetis, TCI is served by ExpertSDR3 or Thetis,
 > not by the radio's own firmware, so sdroxide connects to that program rather
 > than to the transceiver. On a **standalone set — an MB1, a Colibri, any SunSDR
 > with a computer inside it — that program runs on the computer inside the

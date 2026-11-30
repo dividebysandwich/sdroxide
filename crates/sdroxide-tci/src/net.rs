@@ -11,6 +11,19 @@
 //! the connection closes when the last handle to it drops. The transmitter,
 //! the audio stream and the power levels belong to receiver 0 throughout —
 //! TCI has one transmitter however many receivers it has.
+//!
+//! # Audio-only servers
+//!
+//! Not every TCI server streams IQ. OpenX6X00 (alternative firmware for the
+//! Xiegu X6100) speaks TCI for control and audio but ignores `iq_samplerate`
+//! and `iq_start` without a word — no echo, no frames — while its RX audio
+//! stream works. [`TciDevice::connect`] tells the two apart (see
+//! [`probe_iq_support`]) and, for such a server, runs every stream on the
+//! receiver's demodulated audio instead: `audio_start` in place of
+//! `iq_start`, the rig's own VFO in place of `dds` + `if`, and the audio
+//! stream left running through an over rather than started and stopped
+//! around it. The engine sees a demod-audio rig, as with a CAT radio and a
+//! sound card.
 
 use std::collections::HashMap;
 use std::net::{TcpStream, ToSocketAddrs};
@@ -82,6 +95,12 @@ enum Ctrl {
         rx: u32,
         mode: Mode,
     },
+    /// The receive passband, for a rig that demodulates for us (audio-only).
+    SetFilter {
+        rx: u32,
+        lo_hz: f64,
+        hi_hz: f64,
+    },
     TxOn(f64),
     TxOff,
     /// TX drive / tune-drive as a 0..1 fraction.
@@ -105,7 +124,15 @@ struct DevInner {
     alive: Arc<AtomicBool>,
     join: Mutex<Option<JoinHandle<()>>>,
     device: String,
+    /// The IQ rate, or on an audio-only server the audio rate.
     sample_rate_hz: f64,
+    /// The server streams no IQ, so every receiver runs on its RX audio — see
+    /// the module docs.
+    audio_only: bool,
+    /// Each receiver's VFO A as the connect burst reported it. An audio-only
+    /// stream adopts the rig's dial rather than imposing one, the way every
+    /// other demod-audio backend does.
+    initial_vfo: HashMap<u32, f64>,
     /// Independent receivers the rig announced (`trx_count:`). 1 when the
     /// server never said — every server names what it has, and refusing a
     /// receiver it never offered beats streaming silence from it.
@@ -171,6 +198,8 @@ impl TciDevice {
         let mut trx_count = 1u32;
         let mut drive_pct = None;
         let mut tune_drive_pct = None;
+        let mut iq_announced = false;
+        let mut initial_vfo = HashMap::new();
         loop {
             if Instant::now() > deadline {
                 return Err(TciError::Msg("timed out waiting for 'ready;'".into()));
@@ -186,6 +215,12 @@ impl TciDevice {
                             }
                             "drive" => drive_pct = parse_pct(&args).or(drive_pct),
                             "tune_drive" => tune_drive_pct = parse_pct(&args).or(tune_drive_pct),
+                            "iq_samplerate" => iq_announced = true,
+                            "vfo" => {
+                                if let Some((rx, hz)) = parse_vfo_a(&args) {
+                                    initial_vfo.insert(rx, hz);
+                                }
+                            }
                             "ready" => ready = true,
                             _ => {}
                         }
@@ -217,6 +252,12 @@ impl TciDevice {
         send_text(&mut ws, p::audio_samplerate(TX_RATE_HZ));
         send_text(&mut ws, p::tx_sensors_enable(true));
         let _ = ws.flush();
+
+        let audio_only = !iq_announced && !probe_iq_support(&mut ws, &mut initial_vfo);
+        if audio_only {
+            tracing::info!(device = %device, "TCI server streams no IQ; receiving its audio instead");
+        }
+        let sample_rate_hz = if audio_only { f64::from(TX_RATE_HZ) } else { iq_rate_hz };
 
         let (tx_prod, tx_cons) = RingBuffer::<f32>::new(1 << 15);
         let (ctrl_tx, ctrl_rx) = crossbeam_channel::unbounded();
@@ -250,6 +291,8 @@ impl TciDevice {
             tx_on_at: None,
             chrono_seen: false,
             tx_primed: false,
+            audio_only,
+            initial_vfo: initial_vfo.clone(),
         };
         let alive = Arc::new(AtomicBool::new(true));
         let thread_alive = Arc::clone(&alive);
@@ -267,7 +310,9 @@ impl TciDevice {
                 alive,
                 join: Mutex::new(Some(join)),
                 device,
-                sample_rate_hz: iq_rate_hz,
+                sample_rate_hz,
+                audio_only,
+                initial_vfo,
                 trx_count,
                 tx_endpoint: Mutex::new(Some((tx_prod, telem_rx))),
                 attached: Mutex::new(std::collections::HashSet::new()),
@@ -290,6 +335,17 @@ impl TciDevice {
 
     pub fn sample_rate_hz(&self) -> f64 {
         self.inner.sample_rate_hz
+    }
+
+    /// Whether this server streams no IQ, so receivers carry demodulated
+    /// audio — see the module docs.
+    pub fn audio_only(&self) -> bool {
+        self.inner.audio_only
+    }
+
+    /// Receiver `rx`'s VFO A as the rig reported it at connect, if it did.
+    pub fn initial_vfo(&self, rx: u32) -> Option<f64> {
+        self.inner.initial_vfo.get(&rx).copied()
     }
 
     /// Independent receivers the rig announced.
@@ -392,7 +448,8 @@ impl TciRx {
         &self.dev.device
     }
 
-    /// Retune: set this receiver's DDC center (its IQ stream centers here).
+    /// Retune: set this receiver's DDC center (its IQ stream centers here) —
+    /// or, on an audio-only server, the rig's VFO itself.
     pub fn set_center(&self, hz: f64) {
         let _ = self.dev.ctrl.send(Ctrl::SetCenter { rx: self.rx, hz });
     }
@@ -402,6 +459,17 @@ impl TciRx {
     }
     pub fn set_mode(&self, mode: Mode) {
         let _ = self.dev.ctrl.send(Ctrl::SetMode { rx: self.rx, mode });
+    }
+    /// Set the rig's receive passband (edges in Hz from the carrier, signed).
+    /// Only meaningful on an audio-only server, where the rig is the one
+    /// demodulating; on an IQ stream the filter is ours.
+    pub fn set_filter(&self, lo_hz: f64, hi_hz: f64) {
+        let _ = self.dev.ctrl.send(Ctrl::SetFilter { rx: self.rx, lo_hz, hi_hz });
+    }
+
+    /// See [`TciDevice::audio_only`].
+    pub fn audio_only(&self) -> bool {
+        self.dev.audio_only
     }
 
     /// Begin transmitting at `tx_freq_hz`; returns the TX audio rate. The
@@ -461,6 +529,7 @@ impl TciRx {
     }
 
     /// Drain interleaved I,Q floats from the RX ring (always an even count).
+    /// On an audio-only server each pair is one audio sample and a zero.
     pub fn rx_read(&mut self, out: &mut [f32]) -> usize {
         let take = self.ring.slots().min(out.len()) & !1;
         let mut n = 0;
@@ -521,6 +590,10 @@ impl TciHandle {
 
     pub fn is_alive(&self) -> bool {
         self.rx0.is_alive()
+    }
+    /// See [`TciDevice::audio_only`].
+    pub fn audio_only(&self) -> bool {
+        self.rx0.audio_only()
     }
     pub fn set_center(&self, hz: f64) {
         self.rx0.set_center(hz);
@@ -638,6 +711,11 @@ struct NetThread {
     chrono_seen: bool,
     /// Whether the TX ring has filled enough to start feeding chronos from it.
     tx_primed: bool,
+    /// Receivers carry RX audio rather than IQ — see the module docs.
+    audio_only: bool,
+    /// The VFOs the connect burst reported, which an audio-only receiver
+    /// starts out on.
+    initial_vfo: HashMap<u32, f64>,
 }
 
 /// How long an attached receiver may go without IQ — on a connection that is
@@ -674,9 +752,17 @@ impl NetThread {
                                 let _ = updates.send(u);
                             }
                         }
-                        self.slots.insert(rx, RxSlot::new(ring, updates));
+                        let mut slot = RxSlot::new(ring, updates);
+                        if self.audio_only
+                            && let Some(&hz) = self.initial_vfo.get(&rx)
+                        {
+                            // The rig's dial is this stream's frequency; the
+                            // echo filter compares against it from here on.
+                            slot.center = hz;
+                        }
+                        self.slots.insert(rx, slot);
                         send_text(&mut self.ws, p::rx_enable(rx, true));
-                        send_text(&mut self.ws, p::iq_start(rx));
+                        self.start_stream(rx);
                         dirty = true;
                         tracing::debug!(rx, "TCI receiver attached");
                     }
@@ -687,12 +773,14 @@ impl NetThread {
                                 // going away mid-over: unkey rather than
                                 // leaving the rig on the air unattended.
                                 send_text(&mut self.ws, p::trx(TX_RX, false, false));
-                                send_text(&mut self.ws, p::audio_stop(TX_RX));
+                                if !self.audio_only {
+                                    send_text(&mut self.ws, p::audio_stop(TX_RX));
+                                }
                                 self.ptt = false;
                                 self.tx_on_at = None;
                                 while self.tx.pop().is_ok() {}
                             }
-                            send_text(&mut self.ws, p::iq_stop(rx));
+                            self.stop_stream(rx);
                             // Only the stream is stopped — `rx_enable` is
                             // deliberately left alone. Disabling the rig's
                             // second receiver here (as this once did) toggles
@@ -710,7 +798,10 @@ impl NetThread {
                         // Move this receiver's IQ centre. The IF offset (VFO
                         // within the band) is re-asserted separately by
                         // `SetIf`.
-                        if let Some(s) = self.slots.get_mut(&rx) {
+                        if self.audio_only {
+                            self.set_audio_vfo(rx, hz);
+                            dirty = true;
+                        } else if let Some(s) = self.slots.get_mut(&rx) {
                             s.center = hz;
                             let rx_if = s.rx_if;
                             s.if_hz = rx_if;
@@ -724,7 +815,11 @@ impl NetThread {
                         // Our software DDC tunes the VFO within the IQ band;
                         // mirror it onto the rig's own VFO so its display
                         // tracks the dial and returning from TX doesn't snap
-                        // back to the centre.
+                        // back to the centre. An audio-only stream has no
+                        // DDC: its centre already is the rig's VFO.
+                        if self.audio_only {
+                            continue;
+                        }
                         if let Some(s) = self.slots.get_mut(&rx) {
                             s.rx_if = hz;
                             let tx_holds_vfo = self.ptt && rx == TX_RX;
@@ -744,14 +839,26 @@ impl NetThread {
                             dirty = true;
                         }
                     }
+                    Ctrl::SetFilter { rx, lo_hz, hi_hz } => {
+                        if self.audio_only && self.slots.contains_key(&rx) && lo_hz < hi_hz {
+                            send_text(&mut self.ws, p::rx_filter_band(rx, lo_hz, hi_hz));
+                            dirty = true;
+                        }
+                    }
                     Ctrl::TxOn(tx_freq) => {
                         // Place the rig VFO at the TX frequency via the IF
                         // offset (keeps dds/IQ centered), then key with the
                         // TCI source. The transmitter is receiver 0's.
+                        // An audio-only rig has no IF to ride: split and XIT
+                        // borrow its dial for the over, the way a CAT rig's do.
                         let Some(s) = self.slots.get_mut(&TX_RX) else { continue };
                         let off = tx_freq - s.center;
                         if (off - s.if_hz).abs() > 0.5 {
-                            send_text(&mut self.ws, p::if_offset(TX_RX, CH, off));
+                            if self.audio_only {
+                                send_text(&mut self.ws, p::vfo(TX_RX, CH, tx_freq));
+                            } else {
+                                send_text(&mut self.ws, p::if_offset(TX_RX, CH, off));
+                            }
                         }
                         s.if_hz = off;
                         s.if_cmd_at = Some(Instant::now());
@@ -760,8 +867,12 @@ impl NetThread {
                             send_text(&mut self.ws, p::modulation(TX_RX, &m));
                         }
                         // Start the audio stream so the rig accepts our
-                        // TxAudio, then key with the TCI audio source.
-                        send_text(&mut self.ws, p::audio_start(TX_RX));
+                        // TxAudio, then key with the TCI audio source. On an
+                        // audio-only server it is already running — it is
+                        // the receive stream.
+                        if !self.audio_only {
+                            send_text(&mut self.ws, p::audio_start(TX_RX));
+                        }
                         send_text(&mut self.ws, p::trx(TX_RX, true, true));
                         self.ptt = true;
                         self.tx_on_at = Some(Instant::now());
@@ -775,11 +886,26 @@ impl NetThread {
                     }
                     Ctrl::TxOff => {
                         send_text(&mut self.ws, p::trx(TX_RX, false, false));
-                        send_text(&mut self.ws, p::audio_stop(TX_RX));
+                        // Audio-only: the audio stream keeps running (it is
+                        // the receiver), and a dial the over borrowed for
+                        // split or XIT goes back.
+                        if self.audio_only {
+                            if let Some(s) = self.slots.get_mut(&TX_RX) {
+                                if s.if_hz.abs() > 0.5 {
+                                    send_text(&mut self.ws, p::vfo(TX_RX, CH, s.center));
+                                }
+                                s.if_hz = 0.0;
+                                s.if_cmd_at = Some(Instant::now());
+                            }
+                        } else {
+                            send_text(&mut self.ws, p::audio_stop(TX_RX));
+                        }
                         // Restore the receive IF offset (the VFO within the
                         // IQ) — NOT zero — so the rig VFO stays on the
                         // operator's dial.
-                        if let Some(s) = self.slots.get_mut(&TX_RX) {
+                        if !self.audio_only
+                            && let Some(s) = self.slots.get_mut(&TX_RX)
+                        {
                             if (s.rx_if - s.if_hz).abs() > 0.5 {
                                 send_text(&mut self.ws, p::if_offset(TX_RX, CH, s.rx_if));
                             }
@@ -823,8 +949,9 @@ impl NetThread {
                         if self.ptt {
                             send_text(&mut self.ws, p::trx(TX_RX, false, false));
                         }
-                        for (&rx, _) in self.slots.iter() {
-                            send_text(&mut self.ws, p::iq_stop(rx));
+                        let rxs: Vec<u32> = self.slots.keys().copied().collect();
+                        for rx in rxs {
+                            self.stop_stream(rx);
                         }
                         let _ = self.ws.flush();
                         let _ = self.ws.close(None);
@@ -862,6 +989,26 @@ impl NetThread {
                                         }
                                         let _ = slot.ring.push(pair[0]);
                                         let _ = slot.ring.push(pair[1]);
+                                    }
+                                }
+                            }
+                            // An audio-only server's receiver: channel 0 (VFO
+                            // A, the one we drive) of each frame, as the real
+                            // half of a sample — the shape a demod-audio rig
+                            // hands the engine.
+                            p::DataType::RxAudio if self.audio_only => {
+                                if let Some(slot) = self.slots.get_mut(&h.receiver) {
+                                    slot.last_iq_at = Instant::now();
+                                    slot.kicked_at = None;
+                                    iq_scratch.clear();
+                                    p::decode_f32_payload(&b, &h, &mut iq_scratch);
+                                    let step = h.channels.max(1) as usize;
+                                    for frame in iq_scratch.chunks_exact(step) {
+                                        if slot.ring.slots() < 2 {
+                                            break;
+                                        }
+                                        let _ = slot.ring.push(frame[0]);
+                                        let _ = slot.ring.push(0.0);
                                     }
                                 }
                             }
@@ -934,6 +1081,7 @@ impl NetThread {
     /// toggled off needs both, and for one that is already enabled the extra
     /// command is an idempotent echo.
     fn kick_starved_streams(&mut self, dirty: &mut bool) {
+        let mut kick = Vec::new();
         for (&rx, slot) in self.slots.iter_mut() {
             if slot.last_iq_at.elapsed() < IQ_STARVE_AFTER {
                 continue;
@@ -945,10 +1093,43 @@ impl NetThread {
                 tracing::warn!(rx, "TCI receiver stopped streaming; asking the rig again");
             }
             slot.kicked_at = Some(Instant::now());
+            kick.push(rx);
+        }
+        for rx in kick {
             send_text(&mut self.ws, p::rx_enable(rx, true));
-            send_text(&mut self.ws, p::iq_start(rx));
+            self.start_stream(rx);
             *dirty = true;
         }
+    }
+
+    /// Ask the rig for receiver `rx`'s stream: its IQ, or on an audio-only
+    /// server its audio.
+    fn start_stream(&mut self, rx: u32) {
+        let cmd = if self.audio_only { p::audio_start(rx) } else { p::iq_start(rx) };
+        send_text(&mut self.ws, cmd);
+    }
+
+    fn stop_stream(&mut self, rx: u32) {
+        let cmd = if self.audio_only { p::audio_stop(rx) } else { p::iq_stop(rx) };
+        send_text(&mut self.ws, cmd);
+    }
+
+    /// Move an audio-only receiver's dial. Mid-over on the transmitting
+    /// receiver the rig's VFO is the transmit frequency and stays put: the
+    /// new dial is recorded, and `TxOff` puts the rig there.
+    fn set_audio_vfo(&mut self, rx: u32, hz: f64) {
+        let keyed = self.ptt && rx == TX_RX;
+        let Some(s) = self.slots.get_mut(&rx) else { return };
+        if keyed {
+            // Keep `center + if_hz` on the VFO the rig is transmitting on.
+            s.if_hz += s.center - hz;
+            s.center = hz;
+            return;
+        }
+        s.center = hz;
+        s.if_hz = 0.0;
+        s.if_cmd_at = Some(Instant::now());
+        send_text(&mut self.ws, p::vfo(rx, CH, hz));
     }
 
     /// Answer one `TxChrono`, which asks for `floats` stereo values (i.e.
@@ -1020,12 +1201,8 @@ impl NetThread {
                     // echoes matching it are our own and must be ignored, or a
                     // TX IF move would loop back as a dial change. Only a
                     // genuine operator dial move differs.
-                    let f: Vec<&str> = args.split(',').collect();
-                    if f.len() == 3
-                        && f[1].trim() == "0"
-                        && let Ok(rx) = f[0].trim().parse::<u32>()
+                    if let Some((rx, hz)) = parse_vfo_a(&args)
                         && let Some(slot) = self.slots.get_mut(&rx)
-                        && let Ok(hz) = f[2].trim().parse::<f64>()
                     {
                         // Ignore echoes right after our own dds/if commands —
                         // during a fast drag they arrive late and reflect
@@ -1125,6 +1302,69 @@ impl NetThread {
             rfl_w: None,
         });
     }
+}
+
+/// How long [`probe_iq_support`] waits for the rig to acknowledge the rates it
+/// was sent. OpenX6X00 answers over WiFi in ~50 ms.
+const IQ_PROBE: Duration = Duration::from_millis(1000);
+
+/// Whether a server that announced no IQ rate in its connect burst streams IQ
+/// anyway. Called right after `iq_samplerate` and then `audio_samplerate` went
+/// out, in that order.
+///
+/// The burst alone cannot settle it: sdroxide's own TCI server announces no
+/// rate until some client has asked for IQ. What does settle it is the echo. A
+/// server echoes every command it takes (WSJT-X depends on that), and it
+/// answers in the order it was asked — so an `audio_samplerate` echo with no
+/// `iq_samplerate` echo ahead of it is a server that dropped the IQ request on
+/// the floor, which is exactly what OpenX6X00 does.
+///
+/// A server that echoes neither is taken to stream IQ, as every TCI server
+/// was before audio-only ones turned up: guessing wrong there would demodulate
+/// a real IQ stream as audio. VFO reports that arrive meanwhile are kept — the
+/// thread that would otherwise read them does not exist yet.
+fn probe_iq_support(ws: &mut Ws, vfos: &mut HashMap<u32, f64>) -> bool {
+    let deadline = Instant::now() + IQ_PROBE;
+    while Instant::now() < deadline {
+        match ws.read() {
+            Ok(Message::Text(t)) => {
+                let mut verdict = None;
+                for (cmd, args) in p::parse_status(t.as_str()) {
+                    match cmd.as_str() {
+                        "iq_samplerate" => verdict = verdict.or(Some(true)),
+                        "audio_samplerate" => verdict = verdict.or(Some(false)),
+                        "vfo" => {
+                            if let Some((rx, hz)) = parse_vfo_a(&args) {
+                                vfos.insert(rx, hz);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if let Some(v) = verdict {
+                    return v;
+                }
+            }
+            Ok(_) => {}
+            Err(tungstenite::Error::Io(e))
+                if e.kind() == std::io::ErrorKind::WouldBlock
+                    || e.kind() == std::io::ErrorKind::TimedOut => {}
+            // A dead socket is the net thread's to report: it reads the same
+            // error and marks the connection down.
+            Err(_) => return true,
+        }
+    }
+    true
+}
+
+/// Parse a `vfo:<rx>,<channel>,<hz>` payload for channel 0 (VFO A, the one we
+/// drive) into the receiver and its frequency.
+fn parse_vfo_a(args: &str) -> Option<(u32, f64)> {
+    let f: Vec<&str> = args.split(',').collect();
+    if f.len() != 3 || f[1].trim() != "0" {
+        return None;
+    }
+    Some((f[0].trim().parse().ok()?, f[2].trim().parse().ok()?))
 }
 
 /// Parse a `drive:`/`tune_drive:` payload (`<trx>,<percent>` since TCI 1.5, or

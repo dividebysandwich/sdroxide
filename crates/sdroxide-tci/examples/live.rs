@@ -1,5 +1,9 @@
 //! Live check against a TCI server: test the connection, then stream ~2 s of IQ
 //! and report sample count + RMS. Usage: cargo run -p sdroxide-tci --example live
+//! [-- host:port]
+//!
+//! An audio-only server (OpenX6X00) streams its RX audio instead; the dial is
+//! left where the rig has it, so this never retunes somebody's transceiver.
 
 use std::time::{Duration, Instant};
 
@@ -20,7 +24,7 @@ fn main() {
         Err(e) => println!("  bad-port correctly errors: {e}"),
     }
 
-    println!("== IQ stream (192 kHz, centered 14.100 MHz) ==");
+    println!("== RX stream (asking for 192 kHz IQ) ==");
     let mut h = match sdroxide_tci::TciHandle::connect(&addr, 192_000.0) {
         Ok(h) => h,
         Err(e) => {
@@ -29,7 +33,12 @@ fn main() {
         }
     };
     println!("  device: {}", h.device);
-    h.set_center(14_100_000.0);
+    if h.audio_only() {
+        println!("  audio-only server: receiving its RX audio at {} Hz", h.sample_rate_hz);
+    } else {
+        println!("  IQ at {} Hz, centred on 14.100 MHz", h.sample_rate_hz);
+        h.set_center(14_100_000.0);
+    }
 
     let mut buf = vec![0f32; 32_768];
     let mut total = 0usize;
@@ -47,7 +56,7 @@ fn main() {
         }
     }
     let rms = if total > 0 { (sumsq / total as f64).sqrt() } else { 0.0 };
-    println!("  received {} IQ floats ({} pairs) in 2 s, RMS={rms:.5}", total, total / 2);
+    println!("  received {} floats ({} samples) in 2 s, RMS={rms:.5}", total, total / 2);
     for u in h.poll_updates() {
         println!("  update: {u:?}");
     }

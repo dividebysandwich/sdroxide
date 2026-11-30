@@ -129,6 +129,9 @@ fn two_receivers_share_one_connection_and_detach_independently() {
     let dev = TciDevice::connect("127.0.0.1:50091", IQ_RATE).expect("connect");
     assert_eq!(dev.device(), "TestDuo");
     assert_eq!(dev.trx_count(), 2);
+    // This rig echoes nothing, so nothing says it lacks IQ: it keeps the IQ
+    // path every TCI server had before audio-only ones (see audio_only.rs).
+    assert!(!dev.audio_only());
 
     // A receiver the rig never announced is refused with the rig's count.
     let err = dev.rx(2).expect_err("rx 2 of 2 must be refused").to_string();

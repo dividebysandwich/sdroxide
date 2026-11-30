@@ -9391,6 +9391,7 @@ dependencies = [
  "sdroxide-types",
  "thiserror 2.0.20",
  "tracing",
+ "tracing-subscriber",
  "tungstenite 0.30.0",
 ]
 

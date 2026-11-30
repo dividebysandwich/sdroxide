@@ -19,3 +19,5 @@ tungstenite = { version = "0.30", default-features = false, features = ["handsha
 # they can stall the upgrade the way a busy ExpertSDR3 does.
 [dev-dependencies]
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+# For the live examples' wire log (`RUST_LOG=sdroxide_tci=debug`).
+tracing-subscriber.workspace = true

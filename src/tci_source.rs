@@ -4,6 +4,12 @@
 //! (`tx_write_audio`) which the rig modulates (`caps.tx_audio`). Control
 //! (freq/mode/PTT) goes over the same WebSocket.
 //!
+//! A server that streams no IQ (OpenX6X00 on a Xiegu X6100) is run on its
+//! receiver's demodulated audio instead, as a demod-audio rig
+//! (`audio_mode = true`): the centre is the rig's own dial, and the passband
+//! goes to the rig. [`TciSource::audio_only`] says which; the connection
+//! decides it at connect.
+//!
 //! The connection is shared: a rig with two receivers (SunSDR2DX) serves two
 //! radio tabs from one WebSocket, each tab an independent `TciSource` on its
 //! own receiver index. The [`crate::device_registry`] is what pairs a second
@@ -14,9 +20,12 @@ use std::time::{Duration, Instant};
 
 use sdroxide_radio::{Complex32, ControlUpdate, IqSource, Result};
 use sdroxide_tci::{TciDevice, TciRx, TciUpdate};
-use sdroxide_types::TxTelemetry;
+use sdroxide_types::{Mode, TxTelemetry};
 
 use crate::device_registry::{DeviceKey, SharedDevice, registry};
+
+/// Panadapter width for an audio-only rig: `CatConfig::audio_bw_hz`'s default.
+const AUDIO_DISPLAY_BW_HZ: f64 = 4000.0;
 
 impl SharedDevice for TciDevice {
     fn is_alive(&self) -> bool {
@@ -39,6 +48,12 @@ pub struct TciSource {
     label: String,
     /// Last VFO-within-band offset pushed to the rig (dedup).
     if_offset: f64,
+    /// The server streams no IQ; this receiver is the rig's demodulated audio
+    /// and `center` is the operator's dial.
+    audio_only: bool,
+    /// Receive offset an audio-only rig carries on its dial (the rig is told
+    /// `center + rit`): there is no DDC here to apply it.
+    rit: f64,
     /// Latest SWR the rig reported while keyed, latched for the engine's meter
     /// poll. Cleared on unkey.
     last_telem: Option<TxTelemetry>,
@@ -68,16 +83,27 @@ impl TciSource {
             })
             .map_err(anyhow::Error::msg)?;
         let rx = dev.rx(rx_index).map_err(|e| anyhow::Error::msg(e.to_string()))?;
-        rx.set_center(center_hz);
-        let label = if rx_index == 0 {
-            format!("TCI {} @ {address} ({:.0} kHz IQ)", dev.device(), dev.sample_rate_hz() / 1e3)
+        let audio_only = dev.audio_only();
+        // An audio-only rig is a transceiver whose dial is already somewhere:
+        // adopt it, as the CAT and Icom LAN backends do, rather than retune
+        // somebody's radio to a frequency out of a config file. Only a rig
+        // that never reported one is sent ours.
+        let center_hz = match dev.initial_vfo(rx_index) {
+            Some(hz) if audio_only => hz,
+            _ => {
+                rx.set_center(center_hz);
+                center_hz
+            }
+        };
+        let stream = if audio_only {
+            "audio".to_string()
         } else {
-            format!(
-                "TCI RX{} {} @ {address} ({:.0} kHz IQ)",
-                rx_index + 1,
-                dev.device(),
-                dev.sample_rate_hz() / 1e3
-            )
+            format!("{:.0} kHz IQ", dev.sample_rate_hz() / 1e3)
+        };
+        let label = if rx_index == 0 {
+            format!("TCI {} @ {address} ({stream})", dev.device())
+        } else {
+            format!("TCI RX{} {} @ {address} ({stream})", rx_index + 1, dev.device())
         };
         Ok(TciSource {
             rate: dev.sample_rate_hz(),
@@ -87,11 +113,24 @@ impl TciSource {
             dev: Some(dev),
             rx: Some(rx),
             if_offset: 0.0,
+            audio_only,
+            rit: 0.0,
             last_telem: None,
             // Negative or absurd values are an edited config, not a request:
-            // clamp rather than let the panadapter's axis run backwards.
-            stream_delay_s: (stream_delay_ms / 1e3).clamp(0.0, 2.0),
+            // clamp rather than let the panadapter's axis run backwards. The
+            // delay is the IQ pipeline's — there is no IQ axis on audio.
+            stream_delay_s: if audio_only {
+                0.0
+            } else {
+                (stream_delay_ms / 1e3).clamp(0.0, 2.0)
+            },
         })
+    }
+
+    /// The server streams no IQ, so this source delivers the rig's
+    /// demodulated audio — see the module docs.
+    pub fn audio_only(&self) -> bool {
+        self.audio_only
     }
 
     /// The connection's negotiated IQ rate, remembered rather than asked for:
@@ -121,9 +160,44 @@ impl IqSource for TciSource {
     fn set_center_hz(&mut self, hz: f64) -> Result<()> {
         self.center = hz;
         if let Some(rx) = self.rx.as_ref() {
-            rx.set_center(hz);
+            rx.set_center(if self.audio_only { hz + self.rit } else { hz });
         }
         Ok(())
+    }
+
+    /// An audio-only rig's dial is its only frequency control, so RIT goes on
+    /// it — and comes off again what it reports back (`poll_control`). On IQ
+    /// the engine's DDC carries it and this is never called.
+    fn set_rit_hz(&mut self, hz: f64) {
+        if !self.audio_only || (hz - self.rit).abs() < 0.5 {
+            return;
+        }
+        self.rit = hz;
+        if let Some(rx) = self.rx.as_ref() {
+            rx.set_center(self.center + hz);
+        }
+    }
+
+    /// Audio-only: the samples are what the rig demodulated at its dial, so
+    /// the dial is the centre. On IQ the rig's VFO rides inside our span.
+    fn center_is_dial(&self) -> bool {
+        self.audio_only
+    }
+
+    /// The slice of audio band the panadapter shows on an audio-only rig —
+    /// the CAT backend's default, since TCI says nothing about it.
+    fn display_bandwidth(&self) -> Option<f64> {
+        self.audio_only.then_some(AUDIO_DISPLAY_BW_HZ)
+    }
+
+    /// The panel's width control, sent to the rig: on an audio-only server
+    /// the audio has already come through the rig's filter.
+    fn set_control_filter(&mut self, _mode: Mode, lo_hz: f64, hi_hz: f64) {
+        if self.audio_only
+            && let Some(rx) = self.rx.as_ref()
+        {
+            rx.set_filter(lo_hz, hi_hz);
+        }
     }
 
     fn read(&mut self, buf: &mut [Complex32]) -> Result<usize> {
@@ -153,7 +227,7 @@ impl IqSource for TciSource {
         self.label.clone()
     }
 
-    fn set_control_mode(&mut self, mode: sdroxide_types::Mode) -> Result<()> {
+    fn set_control_mode(&mut self, mode: Mode) -> Result<()> {
         if let Some(rx) = self.rx.as_ref() {
             rx.set_mode(mode);
         }
@@ -162,15 +236,30 @@ impl IqSource for TciSource {
 
     fn poll_control(&mut self) -> Vec<ControlUpdate> {
         let Some(rx) = self.rx.as_ref() else { return Vec::new() };
-        rx.poll_updates()
+        let audio_only = self.audio_only;
+        let rit = self.rit;
+        let mut dial = None;
+        let updates = rx
+            .poll_updates()
             .into_iter()
             .map(|u| match u {
+                // The operator turned the rig's own dial. On an audio-only rig
+                // that is the centre `center_hz` must now report, less the RIT
+                // we put on it.
+                TciUpdate::Freq(hz) if audio_only => {
+                    dial = Some(hz - rit);
+                    ControlUpdate::Freq(hz - rit)
+                }
                 TciUpdate::Freq(hz) => ControlUpdate::Freq(hz),
                 TciUpdate::Mode(m) => ControlUpdate::Mode(m),
                 TciUpdate::Drive(f) => ControlUpdate::TxDrive(f),
                 TciUpdate::TuneDrive(f) => ControlUpdate::TuneDrive(f),
             })
-            .collect()
+            .collect();
+        if let Some(hz) = dial {
+            self.center = hz;
+        }
+        updates
     }
 
     fn tx_begin(&mut self, center_hz: f64, _rate: f64) -> Result<f64> {
@@ -262,6 +351,9 @@ impl IqSource for TciSource {
     }
 
     fn set_if_offset(&mut self, hz: f64) {
+        if self.audio_only {
+            return;
+        }
         if (hz - self.if_offset).abs() > 0.5 {
             self.if_offset = hz;
             if let Some(rx) = self.rx.as_ref() {
