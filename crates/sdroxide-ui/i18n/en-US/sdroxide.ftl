@@ -2274,6 +2274,7 @@ topbar-fm-decrackle-sens-hint = Sensitivity: magnitude dip below this share of i
 topbar-sam-sideband = SAM
 topbar-sam-mrc-hint = MRC: sidebands combined by quality, noise measured per sideband and removed; against fading, for music too. Off: classic SAM
 topbar-sam-mem-boost-hint = Pattern memory: 0 = MRC+NR only, no delay; up to 1 fills fading notches from the last 3 s, 0.5 s delay
+topbar-sam-mem-voice-hint = Pattern memory rests under VOICE: filling fades would bring back earlier syllables
 topbar-sam-mrc-chip = MRC
 topbar-sam-mem-boost = Degree
 topbar-nr-filters = FILTERS

@@ -4678,12 +4678,23 @@ impl SdroxideApp {
                 {
                     want = Some(if on { S::Both } else { with_memory(boost) });
                 }
-                ui.add_enabled_ui(on, |ui| {
+                // Under Voice the engine runs MRC+NR whatever the rail says
+                // (`sam_sideband_heard`), so the rail rests too and says why;
+                // the value stays and is back when Voice is off.
+                // Why: HDZ 2026-11-30: "mem abschalten wenn voice an".
+                let voice = self.state.rx[0].noise_reduction.engine() == Some(NrEngine::Voice);
+                ui.add_enabled_ui(on && !voice, |ui| {
                     let (lo, hi) = sdroxide_types::SAM_MEM_BOOST_RANGE;
                     let mut b = boost;
                     ui.label(tr!("topbar-sam-mem-boost"));
+                    let hint_off = if voice {
+                        tr!("topbar-sam-mem-voice-hint")
+                    } else {
+                        tr!("topbar-sam-mem-boost-hint")
+                    };
                     if crate::chrome::slider(ui, Slider::new(&mut b, lo..=hi).fixed_decimals(1))
                         .on_hover_text(tr!("topbar-sam-mem-boost-hint"))
+                        .on_disabled_hover_text(hint_off)
                         .changed()
                     {
                         self.state.rx[0].sam_mem_boost = b; // optimistic echo

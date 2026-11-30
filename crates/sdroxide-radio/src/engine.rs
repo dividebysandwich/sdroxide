@@ -937,6 +937,28 @@ fn dfnr_available(slot: &mut Option<Box<DeepFilterNr>>, failed: &mut bool) -> bo
 /// `L = M±S` is three cycles of phase error at 1 kHz — the matrix would collapse
 /// into a comb filter with a randomly wandering image. They are HF speech tools
 /// that buy nothing on a broadcast signal, so stereo simply yields to them.
+/// The SAM variant the demodulator runs: the operator's, except that the
+/// pattern memory rests while Voice runs, which hears MRC+NR instead.
+///
+/// The memory fills a fading notch by continuing from a moment at least
+/// 0.3 s back that sounded alike. On music that carries the beat on; on
+/// speech it is a syllable from before, which RNNoise or DeepFilterNet leave
+/// smeared under the noise but Voice, built to find a voice, makes clear:
+/// the voice jumps back in time at every fade. The memory's 0.5 s look-ahead
+/// is also paid for nothing then. The operator's choice is kept and comes
+/// back when Voice is switched off.
+//
+// Why: HDZ 2026-11-30: "hier in unserer Kette ist es aber ein Delaysprung der
+//      decodierten Stimme zur anderen Soundquelle, vielleicht läuft ja auch
+//      was irgendwo im Kreis"; "mem abschalten wenn voice an".
+fn sam_sideband_heard(rx: &RxState) -> sdroxide_types::SamSideband {
+    use sdroxide_types::SamSideband as S;
+    match rx.sam_sideband {
+        S::MrcMem if rx.noise_reduction.engine() == Some(NrEngine::Voice) => S::MrcNr,
+        s => s,
+    }
+}
+
 fn stereo_allowed(rx: &RxState) -> bool {
     // ISB is not a decode and has no pilot to lose: the two sidebands carry
     // two different transmissions and putting one in each ear *is* the mode,
@@ -1199,7 +1221,7 @@ impl RxChain {
             d.set_filter(rx.filter_lo, rx.filter_hi);
             d.set_stereo_enabled(stereo_allowed(rx));
             d.set_fm_decrackle(rx.fm_decrackle, rx.fm_deemph, rx.fm_decrackle_dip);
-            d.set_sam_sideband(rx.sam_sideband, rx.sam_mrc_tau_s);
+            d.set_sam_sideband(sam_sideband_heard(rx), rx.sam_mrc_tau_s);
             d.set_sam_mem_boost(rx.sam_mem_boost);
         }
         let audio_rate =
@@ -1247,7 +1269,7 @@ impl RxChain {
         demod.process(&self.channel_buf, &mut self.audio_buf);
         demod.set_stereo_enabled(stereo_allowed(rx));
         demod.set_fm_decrackle(rx.fm_decrackle, rx.fm_deemph, rx.fm_decrackle_dip);
-        demod.set_sam_sideband(rx.sam_sideband, rx.sam_mrc_tau_s);
+        demod.set_sam_sideband(sam_sideband_heard(rx), rx.sam_mrc_tau_s);
         demod.set_sam_mem_boost(rx.sam_mem_boost);
         let stereo = demod.take_side(&mut self.side_buf);
         // The decoder's tap, taken *before* the AGC.
@@ -22230,6 +22252,34 @@ mod stereo_tests {
             for block in iq.chunks(16_384) {
                 let (out, _) = chain.run(block, &rx, false);
                 assert!(out.iter().all(|s| s.is_finite()), "{level:?} produced non-finite audio");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod sam_memory_tests {
+    use super::*;
+    use sdroxide_types::SamSideband as S;
+
+    fn sam(sideband: S, nr: NrLevel) -> RxState {
+        RxState { sam_sideband: sideband, noise_reduction: nr, ..RxState::with_mode(Mode::Sam) }
+    }
+
+    #[test]
+    fn the_pattern_memory_rests_while_voice_runs() {
+        for nr in [NrLevel::VoiceLow, NrLevel::VoiceMed, NrLevel::VoiceHigh] {
+            assert_eq!(sam_sideband_heard(&sam(S::MrcMem, nr)), S::MrcNr, "{nr:?}");
+        }
+    }
+
+    #[test]
+    fn every_other_case_hears_the_operators_choice() {
+        assert_eq!(sam_sideband_heard(&sam(S::MrcMem, NrLevel::Off)), S::MrcMem);
+        assert_eq!(sam_sideband_heard(&sam(S::MrcMem, NrLevel::RnnLow)), S::MrcMem);
+        for s in S::ALL {
+            if s != S::MrcMem {
+                assert_eq!(sam_sideband_heard(&sam(s, NrLevel::VoiceLow)), s, "{s:?}");
             }
         }
     }

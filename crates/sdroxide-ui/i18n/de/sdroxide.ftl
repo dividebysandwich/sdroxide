@@ -2223,6 +2223,7 @@ topbar-fm-decrackle-sens-hint = Empfindlichkeit: Betragseinbruch unter diesen An
 topbar-sam-sideband = SAM
 topbar-sam-mrc-hint = MRC: Seitenbänder nach Güte kombiniert, Rauschen je Seitenband gemessen und entfernt; gegen Fading, auch für Musik. Aus: klassisches SAM
 topbar-sam-mem-boost-hint = Musterspeicher: 0 = nur MRC+NR, ohne Verzögerung; bis 1 füllt Fading-Kerben aus den letzten 3 s, 0,5 s Verzögerung
+topbar-sam-mem-voice-hint = Musterspeicher ruht unter VOICE: Fading-Füllung brächte frühere Silben zurück
 topbar-sam-mrc-chip = MRC
 topbar-sam-mem-boost = Grad
 topbar-nr-filters = FILTER
