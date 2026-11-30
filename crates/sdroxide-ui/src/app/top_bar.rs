@@ -48,8 +48,7 @@ const LINK_GAP: f32 = 4.0;
 /// What the RIG box's receiving-antenna chip says, in the one place the width
 /// measurement and the chip itself both read it from.
 const RX_ANT_LABEL: &str = "RX ANT";
-/// The label of the RIG box's Hermes-Lite 2 PA row, for the same reason.
-const PA_LABEL: &str = "Onboard PA";
+const PA_LABEL: &str = "PA";
 /// What the same chip says on an ELAD FDM-DUO, where the extra port is the
 /// 0 dBm RF OUT for a transverter rather than a receiving antenna.
 const XVTR_LABEL: &str = "XVTR";
@@ -4866,6 +4865,28 @@ impl SdroxideApp {
         }
     }
 
+    fn rig_antenna_label<'a>(&self, name: &'a str) -> &'a str {
+        if self.state.pa_enable.is_some() {
+            use sdroxide_types::HpsdrIoRxInput;
+            if name == HpsdrIoRxInput::Radio.label() {
+                return "ANT";
+            }
+            if name == HpsdrIoRxInput::IoBoard.label() {
+                return "AuxRF";
+            }
+            if name == HpsdrIoRxInput::IoBoardPureSignal.label() {
+                return "AuxRF+PS";
+            }
+        }
+        name
+    }
+
+    fn rig_antenna_w(&self, ui: &egui::Ui) -> f32 {
+        self.rig_antennas().iter().fold(0.0f32, |w, name| {
+            w.max(crate::chrome::chip_width(ui, self.rig_antenna_label(name), None))
+        })
+    }
+
     /// Whether the radio's "receiving antenna" flag is really its transverter
     /// port, as on an ELAD FDM-DUO — see [`Self::xvtr_chip`].
     fn rx_ant_is_xvtr(&self) -> bool {
@@ -4993,22 +5014,20 @@ impl SdroxideApp {
             // The chip wears whichever socket the radio is on, so the box has
             // to be as wide as the longest of them or it would resize as the
             // operator switched.
-            let widest =
-                ants.iter().fold(0.0f32, |a, n| a.max(crate::chrome::chip_width(ui, n, None)));
-            top += gap + widest;
+            top += gap + self.rig_antenna_w(ui);
         }
         if self.rig_rx_antenna().is_some() {
             top += gap + crate::chrome::chip_width(ui, self.rx_ant_label(), None);
         }
         if top > 0.0 {
-            top += crate::chrome::text_width(ui, "ANT", body.clone());
+            if self.state.pa_enable.is_some() {
+                top -= gap;
+            } else {
+                top += crate::chrome::text_width(ui, "ANT", body.clone());
+            }
         }
         let pa_row = if self.state.pa_enable.is_some() {
-            crate::chrome::text_width(ui, PA_LABEL, body.clone())
-                + gap
-                + crate::chrome::chip_width(ui, "ON", None)
-                + gap
-                + crate::chrome::chip_width(ui, "OFF", None)
+            crate::chrome::chip_width(ui, PA_LABEL, None)
         } else {
             0.0
         };
@@ -5078,21 +5097,28 @@ impl SdroxideApp {
         // owns the other.
         if self.ant_row_shown() {
             crate::chrome::control_row(ui, narrow, |ui| {
-                ui.label("ANT").on_hover_text(tr!("topbar-which-socket-back-radio-receiving"));
+                if self.state.pa_enable.is_none() {
+                    ui.label("ANT").on_hover_text(tr!("topbar-which-socket-back-radio-receiving"));
+                }
                 if !ants.is_empty() {
                     let here = ants.iter().position(|a| *a == self.state.antenna_rx);
-                    // The socket's own name, whole: a front end that spells its
-                    // ports out is entitled to be quoted — an RSPduo's "50 Ohm
-                    // port" and "Hi-Z port" abbreviate to the same word, and a
-                    // chip that cannot tell two sockets apart is worse than a
-                    // wide one. The box was measured against the longest.
                     let label = match here {
-                        Some(i) => ants[i].clone(),
+                        Some(i) => self.rig_antenna_label(&ants[i]),
                         // Before the radio has said, and after a switch to a
                         // socket this list does not name.
-                        None => "—".to_string(),
+                        None => "—",
                     };
-                    if crate::chrome::chip(ui, true, label)
+                    let chip = if self.state.pa_enable.is_some() {
+                        let size = egui::vec2(
+                            self.rig_antenna_w(ui),
+                            crate::chrome::chip_height(ui, None),
+                        );
+                        crate::chrome::chip_sized(ui, true, label, size)
+                    } else {
+                        crate::chrome::chip(ui, true, label)
+                    };
+                    if chip
+                        .on_hover_text(&self.state.antenna_rx)
                         .on_hover_text(tr!("topbar-sockets", sockets = ants.join(", ")))
                         .clicked()
                     {
@@ -5125,21 +5151,15 @@ impl SdroxideApp {
             });
         }
         // The Hermes-Lite 2's PA, remembered per band like the socket above
-        // it (issue #444). Two chips rather than a toggle, so the state reads
-        // at a glance: the lit one is the one in force.
+        // it (issue #444). Lit while the PA is enabled.
         if let Some(on) = self.state.pa_enable {
             crate::chrome::control_row(ui, narrow, |ui| {
-                ui.label(PA_LABEL).on_hover_text(tr!("topbar-hermes-lite-pa"));
-                for (label, want) in [("ON", true), ("OFF", false)] {
-                    if crate::chrome::chip(ui, on == want, label)
-                        .on_hover_text(tr!("topbar-hermes-lite-pa"))
-                        .clicked()
-                    {
-                        // Sent even when already in force: that is how the
-                        // band's current setting is pinned for the band.
-                        self.state.pa_enable = Some(want); // optimistic echo
-                        cmds.push(Command::SetPa(want));
-                    }
+                if crate::chrome::chip(ui, on, PA_LABEL)
+                    .on_hover_text(tr!("topbar-hermes-lite-pa"))
+                    .clicked()
+                {
+                    self.state.pa_enable = Some(!on); // optimistic echo
+                    cmds.push(Command::SetPa(!on));
                 }
             });
         }
@@ -9939,6 +9959,95 @@ fn fit_shift_readout(ui: &mut egui::Ui, fit_on: bool, shift_db: f32) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[ignore = "constructs an app, which changes process-wide settings; run alone"]
+    fn hl2_rig_chips_stay_compact_and_switch_the_radio() {
+        use sdroxide_types::HpsdrIoRxInput;
+        struct NullCtrl;
+        impl sdroxide_types::RadioController for NullCtrl {
+            fn send(&mut self, _: Command) {}
+            fn poll_event(&mut self) -> Option<sdroxide_types::RadioEvent> {
+                None
+            }
+        }
+        let (ctx, input) = desktop_ctx();
+        let mut app = SdroxideApp::new_tab(&ctx, None, None, Box::new(NullCtrl), 0, false);
+        crate::theme::apply_metrics(&ctx, crate::layout::Tier::Desktop);
+        app.caps = Some(DeviceCaps {
+            antennas_rx: HpsdrIoRxInput::ALL.iter().map(|i| i.label().to_string()).collect(),
+            ..Default::default()
+        });
+        app.state.pa_enable = Some(false);
+        let mut cmds = Vec::new();
+        let mut width = None;
+        let mut pa_at = None;
+        let mut ant_at = None;
+        for (antenna, label) in HpsdrIoRxInput::ALL.into_iter().zip(["ANT", "AuxRF", "AuxRF+PS"]) {
+            app.state.antenna_rx = antenna.label().to_string();
+            let mut out = ctx.run_ui(input.clone(), |ui| {
+                let w = app.rig_rows_w(ui);
+                assert!(w <= 110.0, "HL2 controls reserve {w} pt");
+                assert_eq!(*width.get_or_insert(w), w, "socket selection resized the box");
+                let drawn = ui.scope(|ui| {
+                    ui.spacing_mut().item_spacing =
+                        egui::vec2(MODULE_ROW_SPACING, MODULE_ROW_SPACING);
+                    app.rig_controls(ui, &mut cmds, false);
+                });
+                assert!(drawn.response.rect.width() <= w, "controls overflow their reservation");
+            });
+            let mut labels = Vec::new();
+            for shape in &out.shapes {
+                if let egui::Shape::Text(text) = &shape.shape {
+                    let caption = text.galley.text();
+                    labels.push(caption);
+                    let at = text.pos + text.galley.rect.center().to_vec2();
+                    if caption == "PA" {
+                        pa_at = Some(at);
+                    } else if caption == label {
+                        ant_at = Some(at);
+                    }
+                }
+            }
+            assert_eq!(labels, [label, "PA"]);
+            out.textures_delta.clear();
+        }
+        for (at, command) in [
+            (pa_at.unwrap(), Command::SetPa(true)),
+            (pa_at.unwrap(), Command::SetPa(false)),
+            (
+                ant_at.unwrap(),
+                Command::SetAntenna {
+                    dir: Direction::Rx,
+                    name: HpsdrIoRxInput::Radio.label().into(),
+                },
+            ),
+        ] {
+            cmds.clear();
+            for pressed in [true, false] {
+                let events = vec![
+                    egui::Event::PointerMoved(at),
+                    egui::Event::PointerButton {
+                        pos: at,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    },
+                ];
+                ctx.run_ui(egui::RawInput { events, ..input.clone() }, |ui| {
+                    ui.scope(|ui| {
+                        ui.spacing_mut().item_spacing =
+                            egui::vec2(MODULE_ROW_SPACING, MODULE_ROW_SPACING);
+                        app.rig_controls(ui, &mut cmds, false);
+                    });
+                })
+                .drop_without_applying_deltas();
+            }
+            assert_eq!(cmds, [command]);
+        }
+        assert_eq!(app.state.pa_enable, Some(false));
+        assert_eq!(app.state.antenna_rx, HpsdrIoRxInput::Radio.label());
+    }
+
     #[test]
     fn the_sdrplay_rate_chip_names_every_rate_exactly() {
         use sdroxide_types::SdrPlayConfig;
