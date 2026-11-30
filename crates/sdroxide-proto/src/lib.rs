@@ -1822,7 +1822,7 @@ use sdroxide_types::{
 /// compounds the shift.
 ///
 /// v233: a panorama sums a set number of frames at each place. `ScannerConfig`
-/// gains `pano_frames` after `pano_flatten`, which changes
+/// gains `pano_frames` and `pano_settle_ms` after `pano_flatten`, which changes
 /// `Command::SetScannerConfig` and `ServerMsg::Scanner`.
 pub const PROTO_VERSION: u16 = 233;
 const VERSION_BYTE: u8 = 0x13;

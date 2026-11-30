@@ -16944,7 +16944,12 @@ impl Engine {
         let pano_usable = self.scan_cfg.pano_usable;
         let pano_pause = self.scan_pano_pause();
         let span = self.state.sample_rate;
-        let settle = self.scan_settle();
+        // A panorama's own settle time: frames are summed after it.
+        let settle = if pano {
+            Duration::from_millis(self.scan_cfg.pano_settle_ms.max(40) as u64)
+        } else {
+            self.scan_settle()
+        };
         let Some(sc) = self.scan.as_mut() else { return Refill::Stopped };
         if sc.slices.is_empty() {
             if pano {

@@ -72,7 +72,12 @@ impl ScanResume {
 pub const SCAN_STEPS_HZ: [f64; 6] = [5_000.0, 6_250.0, 8_333.0, 10_000.0, 12_500.0, 25_000.0];
 
 /// Frames a panorama sums at each place: the default, and the range offered.
-pub const PANO_FRAMES_DEFAULT: u32 = 64;
+// Why: HDZ 2026-11-30: "64 scans ist schon sehr ruhig - 300 ms 20 frames ist
+//      top als default".
+pub const PANO_FRAMES_DEFAULT: u32 = 20;
+/// A panorama's settle time per slice: the default, and the range offered.
+pub const PANO_SETTLE_DEFAULT_MS: u32 = 300;
+pub const PANO_SETTLE_RANGE_MS: (u32, u32) = (40, 2000);
 pub const PANO_FRAMES_RANGE: (u32, u32) = (1, 1024);
 
 /// The spread (one standard deviation, dB) of a noise floor read as the mean
@@ -152,9 +157,14 @@ pub struct ScannerConfig {
     //      die es aufzusummieren gilt definieren sollte"; "also einschwingen und
     //      dann nach der wartezeit die anzahl der rahmen, die es zu sammeln gilt".
     pub pano_frames: u32,
+    /// Milliseconds a panorama waits at each slice for the front end to
+    /// settle after retuning; nothing of it is counted, [`Self::pano_frames`]
+    /// are summed after it. Its own rather than [`Self::dwell_ms`], which is a
+    /// range scan's listening time on a candidate.
+    // Why: HDZ 2026-11-30: "64 scans ist schon sehr ruhig - 300 ms 20 frames
+    //      ist top als default".
+    pub pano_settle_ms: u32,
     /// How long to listen on a candidate before deciding it is really busy.
-    /// A panorama waits this long at each place for the front end to settle
-    /// before it sums [`Self::pano_frames`].
     pub dwell_ms: u32,
     pub resume: ScanResume,
     /// [`ScanResume::Timed`]: how long to stay. [`ScanResume::Carrier`]: how
@@ -233,6 +243,7 @@ impl Default for ScannerConfig {
             pano_hold_gain: true,
             pano_flatten: true,
             pano_frames: PANO_FRAMES_DEFAULT,
+            pano_settle_ms: PANO_SETTLE_DEFAULT_MS,
             dwell_ms: 150,
             resume: ScanResume::Carrier,
             resume_ms: 2_000,
@@ -471,6 +482,7 @@ mod folder_tests {
         let c: ScannerConfig = serde_json::from_str(old).unwrap();
         assert!(c.pano_hold_gain && c.pano_flatten);
         assert_eq!(c.pano_frames, PANO_FRAMES_DEFAULT);
+        assert_eq!(c.pano_settle_ms, PANO_SETTLE_DEFAULT_MS);
         let d = ScannerConfig::default();
         assert!(d.pano_hold_gain && d.pano_flatten);
     }

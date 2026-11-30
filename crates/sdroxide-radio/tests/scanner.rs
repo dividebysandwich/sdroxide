@@ -123,6 +123,7 @@ fn range_cfg() -> ScannerConfig {
         threshold_db: -60.0,
         follow_squelch: false,
         dwell_ms: 60,
+        pano_settle_ms: 60,
         resume: ScanResume::Carrier,
         resume_ms: 300,
         skip: Vec::new(),
