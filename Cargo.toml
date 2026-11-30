@@ -5,7 +5,7 @@ default-members = [".", "crates/sdroxide-types", "crates/sdroxide-proto", "crate
 # The vendored crates are reached through `[patch.crates-io]`, not as members:
 # they are upstream's code under upstream's licences, not ours to lint or
 # version with the rest.
-exclude = ["vendor/soapysdr", "vendor/ewebsock", "vendor/xng"]
+exclude = ["vendor/soapysdr", "vendor/ewebsock", "vendor/turso_sdk_kit", "vendor/xng"]
 
 [patch.crates-io]
 
@@ -24,6 +24,15 @@ ewebsock = { path = "vendor/ewebsock" }
 # cannot discover one. That is what the SoapySDR settings panel is built on.
 # See vendor/soapysdr/PROVENANCE.md; this stays until the method is upstream.
 soapysdr = { path = "vendor/soapysdr" }
+
+# `turso_sdk_kit` 0.8.4 with its build script fixed for MinGW. Voice NR's burn
+# reaches it through cubecl's autotune cache (cubecl-runtime's default
+# `persistence` feature), and on Windows its build.rs compiles a version
+# resource with GNU windres, handing it backslashed paths that windres's
+# preprocessor command line eats — the Windows release stopped building the day
+# Voice NR joined it. See vendor/turso_sdk_kit/PROVENANCE.md; this stays until
+# upstream passes MinGW a path it can read.
+turso_sdk_kit = { path = "vendor/turso_sdk_kit" }
 
 [workspace.package]
 version = "1.8.0"
