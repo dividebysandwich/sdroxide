@@ -19,22 +19,6 @@ const LO_OFFSET_FRAC: f64 = 0.25;
 /// is too narrow to escape DC by a useful margin anyway.
 const LO_OFFSET_MIN_RATE: f64 = 1_000_000.0;
 
-/// LO offset for a zero-IF front end — see [`IqSource::lo_offset_hz`].
-///
-/// `analog_bw` is the front end's filter bandwidth (0 if it reports none):
-/// parking the LO further out than the analog filter reaches would just
-/// attenuate the signal we moved out there, so such a device gets no offset
-/// and relies on the DC blocker alone.
-///
-/// This lives here rather than beside the SoapySDR device it was written for,
-/// because `device.rs` is behind the `soapy` feature and the policy is not: the
-/// native PlutoSDR backend is an AD9361, which is zero-IF for exactly the same
-/// reasons and wants exactly the same treatment. Keeping one copy also keeps
-/// the two from drifting into disagreeing about where the LO should sit.
-///
-/// The corollary for a backend that sets its own analog filter: set it *wide*.
-/// A device left at a filter narrower than a quarter of its span silently gets
-/// no offset at all, which looks identical to the offset not working.
 /// How far inside a preselector edge an LO kept on the VFO's side is parked.
 const PRESELECTOR_MARGIN_HZ: f64 = 50_000.0;
 
@@ -53,7 +37,7 @@ pub fn lo_centres(vfo: f64, offset: f64, guard: f64, edges: &[f64]) -> Vec<f64> 
         let below = edges.iter().rev().copied().find(|&e| e <= vfo);
         let same = |c: f64| above.is_none_or(|e| c < e) && below.is_none_or(|e| c >= e);
         for c in [vfo + offset, vfo - offset] {
-            if same(c) {
+            if c > 0.0 && same(c) {
                 v.push(c);
             }
         }
@@ -74,6 +58,28 @@ pub fn lo_centres(vfo: f64, offset: f64, guard: f64, edges: &[f64]) -> Vec<f64> 
     v
 }
 
+/// Whether `a` and `b` sit behind the same one of a front end's preselector
+/// `edges` (see [`lo_centres`]: an edge belongs to the filter above it).
+pub fn same_preselector(a: f64, b: f64, edges: &[f64]) -> bool {
+    edges.iter().all(|&e| (a >= e) == (b >= e))
+}
+
+/// LO offset for a zero-IF front end — see [`IqSource::lo_offset_hz`].
+///
+/// `analog_bw` is the front end's filter bandwidth (0 if it reports none):
+/// parking the LO further out than the analog filter reaches would just
+/// attenuate the signal we moved out there, so such a device gets no offset
+/// and relies on the DC blocker alone.
+///
+/// This lives here rather than beside the SoapySDR device it was written for,
+/// because `device.rs` is behind the `soapy` feature and the policy is not: the
+/// native PlutoSDR backend is an AD9361, which is zero-IF for exactly the same
+/// reasons and wants exactly the same treatment. Keeping one copy also keeps
+/// the two from drifting into disagreeing about where the LO should sit.
+///
+/// The corollary for a backend that sets its own analog filter: set it *wide*.
+/// A device left at a filter narrower than a quarter of its span silently gets
+/// no offset at all, which looks identical to the offset not working.
 pub fn lo_offset_for(rate: f64, analog_bw: f64) -> f64 {
     if rate < LO_OFFSET_MIN_RATE {
         return 0.0;
@@ -2272,6 +2278,7 @@ impl IqSource for FileSource {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
 
     #[test]
     fn the_lo_stays_behind_the_vfos_preselector() {
@@ -2279,7 +2286,7 @@ mod tests {
         // 693 kHz at 6 Msps: 1.5 MHz above is over the 2 MHz edge, below is
         // under zero; parked just inside the edge instead.
         let c = lo_centres(693e3, 1.5e6, 6e3, &E);
-        assert_eq!(c, vec![693e3 - 1.5e6, 1.95e6, 693e3]);
+        assert_eq!(c, vec![1.95e6, 693e3]);
         // At 2 Msps the offset fits: unchanged.
         assert_eq!(lo_centres(693e3, 0.5e6, 6e3, &E)[0], 1.193e6);
         // Just above an edge: below would cross it, above is fine.
@@ -2289,8 +2296,11 @@ mod tests {
         assert_eq!(lo_centres(7e6, 0.0, 6e3, &E), vec![7e6]);
         // A VFO right under an edge, closer than the guard: no clamped place.
         assert_eq!(lo_centres(1.949e6, 1.5e6, 6e3, &E), vec![1.949e6 - 1.5e6, 1.949e6]);
+        // The VFO and the LO behind the same filter, or not.
+        assert!(same_preselector(1.9e6, 0.5e6, &E));
+        assert!(!same_preselector(1.9e6, 2.0e6, &E));
+        assert!(same_preselector(7e6, 9e6, &[]));
     }
-    use super::*;
 
     /// The zero-IF LO-offset policy, shared by every front end that has a DC
     /// spike where the operator's VFO would otherwise sit — the SoapySDR

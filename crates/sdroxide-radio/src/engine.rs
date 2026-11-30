@@ -9420,7 +9420,14 @@ impl Engine {
                 } else if (self.state.center_hz - want).abs() >= 0.5 {
                     // Not `follow_dial`, which moves the front end only once the
                     // dial has left its span. This is a request to move it.
-                    self.retune_for_vfo(dial);
+                    // The window goes where it was sent, so the centre is
+                    // `want` itself, not what `lo_centre_for` would pick to
+                    // keep the dial behind its preselector filter (#310).
+                    if self.can_tune(want) && self.retune_named(want, dial) {
+                        self.good_vfo_hz = dial;
+                    } else {
+                        self.retune_for_vfo(dial);
+                    }
                 }
                 self.update_tuning();
             }
@@ -21171,7 +21178,14 @@ impl Engine {
         let usable = span * 0.45; // keep VFO out of the outer 5% roll-off
         let vfo = self.state.active_freq_hz();
         let from_lo = (vfo - self.state.center_hz).abs();
-        if from_lo > usable || from_lo < self.lo_guard_hz() {
+        // Tuned across a preselector edge from the LO: the VFO is behind the
+        // other filter now. Only where a retune would actually move the LO, so
+        // a front end with no better place is not asked again on every call.
+        let edges = self.source.preselector_edges();
+        let crossed = !edges.is_empty()
+            && !crate::source::same_preselector(vfo, self.state.center_hz, edges)
+            && (self.lo_centre_for(vfo) - self.state.center_hz).abs() >= 0.5;
+        if from_lo > usable || from_lo < self.lo_guard_hz() || crossed {
             self.retune_for_vfo(vfo);
         } else {
             // In span on the centre the hardware is already on, so this dial is
