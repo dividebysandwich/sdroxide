@@ -75,6 +75,11 @@ pub struct SimOptions {
     /// model is it the value that means LAN — so a test can tell "the client
     /// put this back" from "it was never changed".
     pub menu_default: u8,
+    /// Stop sending audio this long after it started, while everything else
+    /// carries on — pings, CI-V, the scope. This is the X6100's built-in
+    /// wfview server, whose capture dies for the rest of the session on its
+    /// first overrun (#904).
+    pub audio_for: Option<Duration>,
 }
 
 impl Default for SimOptions {
@@ -96,6 +101,7 @@ impl Default for SimOptions {
             ignore_tunes: 0,
             ignore_modes: false,
             menu_default: 0x00,
+            audio_for: None,
         }
     }
 }
@@ -811,6 +817,9 @@ impl SimRadio {
     /// Pace PCM off a wall clock so the client sees a real-time stream.
     fn pump_audio(&mut self) {
         let Some(start) = self.audio_started else { return };
+        if self.opts.audio_for.is_some_and(|d| start.elapsed() >= d) {
+            return;
+        }
         let rate = f64::from(self.opts.sample_rate);
         let due = (start.elapsed().as_secs_f64() * rate) as u64;
         if due <= self.audio_sent {

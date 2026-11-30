@@ -119,6 +119,11 @@ pub enum Error {
          earlier session; waiting a minute, or powering the radio off and on, clears it"
     )]
     StreamsSilent,
+    #[error(
+        "the radio stopped sending audio ({0:?} without any) while the rest of the \
+         session carried on — reconnecting"
+    )]
+    AudioStalled(Duration),
     #[error("the session hit a bug ({0}) — please attach the session trace to a report")]
     Internal(String),
 }
@@ -431,6 +436,11 @@ impl SessionThread {
         // stopped and what the audio socket was receiving instead.
         let mut last_audio: Option<Instant> = None;
         let mut audio_stall: Option<(Instant, u64)> = None;
+        // When the audio stream first answered, and when we last sent it
+        // transmit audio: together with `last_audio`, the clock that
+        // `AUDIO_LOST` runs against.
+        let mut audio_up_at: Option<Instant> = None;
+        let mut last_tx_audio: Option<Instant> = None;
         let mut last_audio_inner: u16 = 0;
         let mut rate_window = Instant::now();
         let mut rate_frames: u32 = 0;
@@ -696,11 +706,13 @@ impl SessionThread {
                         // keeps transmit working on a radio that skips one.
                         Event::IAmHere | Event::Ready => {
                             audio_ready = true;
+                            audio_up_at.get_or_insert_with(Instant::now);
                             worked = true;
                         }
                         Event::Data => {
                             worked = true;
                             audio_ready = true;
+                            audio_up_at.get_or_insert_with(Instant::now);
                             if let Some(payload) = proto::parse_audio_data(&buf) {
                                 self.trace.audio_packet(payload.len());
                                 // The server's own audio counter, big-endian,
@@ -768,6 +780,28 @@ impl SessionThread {
                     ));
                 }
 
+                // A radio that has stopped sending audio for good. The
+                // X6100's built-in wfview server does (#904): its capture
+                // dies on the first overrun and nothing in that session brings
+                // it back, while pings and CI-V carry on, so the session looks
+                // healthy and the waterfall sits frozen. A new session reopens
+                // the capture, so end this one and let the source reconnect.
+                // Measured from the last audio — or from the stream coming up,
+                // for one that never delivered any — and never while we are
+                // transmitting, when a radio may have nothing to send back.
+                let quiet_from =
+                    [last_audio, audio_up_at, last_tx_audio].into_iter().flatten().max();
+                if let Some(t) = quiet_from
+                    && t.elapsed() >= AUDIO_LOST
+                {
+                    self.trace.note(format!(
+                        "audio: nothing for {:.1} s with the session otherwise up; \
+                         ending it so that it is reopened",
+                        t.elapsed().as_secs_f64()
+                    ));
+                    break 'session Err(Error::AudioStalled(AUDIO_LOST));
+                }
+
                 // Transmit whatever the engine has queued — but not before the
                 // stream has handshaken. Audio written into a session the radio
                 // has not issued an id for is discarded by it, and unlike a CI-V
@@ -785,6 +819,7 @@ impl SessionThread {
                         let p = proto::audio_data(chunk, next_seq(&mut audio_inner), x, y);
                         a.send_tracked(p);
                     }
+                    last_tx_audio = Some(Instant::now());
                     worked = true;
                 }
                 a.tick();
@@ -995,6 +1030,12 @@ fn hex_head(b: &[u8], n: usize) -> String {
 /// How long the audio may pause before the trace says so. A healthy stream
 /// delivers every 10–20 ms; a second is a stall, not jitter.
 const AUDIO_STALL: Duration = Duration::from_secs(1);
+
+/// How long the audio may stay silent before the session is ended so it can be
+/// reopened. Every Icom streams audio continuously once the stream is open —
+/// silence included — so two seconds of nothing is a dead stream, not a quiet
+/// band; and it is longer than any burst a WiFi link loses and then resends.
+const AUDIO_LOST: Duration = Duration::from_secs(2);
 
 /// Say goodbye on all three streams, giving the token back so the radio does
 /// not hold the session open for the next client.
