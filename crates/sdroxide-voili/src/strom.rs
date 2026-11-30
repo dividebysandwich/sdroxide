@@ -46,6 +46,28 @@ pub fn model_url() -> String {
 /// processed amateur speech for noise (measured on an SSB clip).
 pub const BAND_KHZ: u32 = 6;
 
+/// Steps after the stream starts that the realtime check leaves alone: the
+/// first ones after warming up can be slow on any GPU.
+const GPU_CHECK_SKIP: u32 = 30;
+/// Steps per realtime check window (10 s).
+const GPU_CHECK_WINDOW: u32 = 100;
+/// Late steps in one window that make the GPU too slow for this model: a
+/// quarter of the window means a quarter of the time the original goes out
+/// instead of the voice, and the queue of steps behind it only grows.
+const GPU_CHECK_LATE: u32 = 25;
+
+/// The model is fetched in pieces of this size, each a request of its own
+/// with [`DOWNLOAD_PIECE_TIMEOUT`], so a stalled connection fails within that
+/// time instead of hanging, and a new try goes on from the `.part` file.
+const DOWNLOAD_PIECE: u64 = 4 << 20;
+/// A piece of [`DOWNLOAD_PIECE`] that takes longer than this (under about
+/// 280 kbit/s) counts as a stalled download.
+const DOWNLOAD_PIECE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+/// Connecting, and waiting for the response headers, per request.
+const DOWNLOAD_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+/// Tries per piece before the download gives up for now.
+const DOWNLOAD_TRIES: u32 = 3;
+
 /// Delay through the stream: one step gathered, the model's own look-ahead
 /// (2944 samples, measured), and one step of room for the GPU to finish in.
 pub const LATENCY: usize = STUECK + 2944 + STUECK;
@@ -75,6 +97,9 @@ struct Geteilt {
     fehler: Mutex<String>,
     /// Steps the GPU did not finish in time, since the last reset.
     unterlaeufe: AtomicU64,
+    /// The audio side's current generation: queued steps of an older one are
+    /// skipped rather than run.
+    gen: AtomicU64,
 }
 
 enum Auftrag {
@@ -108,25 +133,40 @@ pub struct Strom {
     /// Wait for the model instead of passing the original when it is late.
     /// For tests and offline use only: the audio thread must never wait.
     pub warten: bool,
+    /// The realtime check: steps due since the stream started (up to
+    /// [`GPU_CHECK_SKIP`] plus the window), and the late ones in the window.
+    faellig: u32,
+    spaet: u32,
 }
 
 impl Strom {
     /// Starts the worker, which fetches the model into `dir` if it is not
     /// there, loads it and warms the GPU up. Returns at once.
     pub fn new(dir: PathBuf) -> Self {
+        let (strom, auftrag_rx, ergebnis_tx) = Self::ohne_arbeiter();
+        let g = Arc::clone(&strom.geteilt);
+        let gestartet = std::thread::Builder::new()
+            .name("voili".into())
+            .spawn(move || arbeiter(dir, g, auftrag_rx, ergebnis_tx));
+        if let Err(e) = gestartet {
+            fehler(&strom.geteilt, format!("could not start its thread: {e}"));
+        }
+        strom
+    }
+
+    /// The stream with the worker's ends of its channels, for [`Self::new`]
+    /// to hand to the worker (and a test to play it).
+    fn ohne_arbeiter() -> (Self, Receiver<Auftrag>, Sender<(u64, Vec<f32>)>) {
         let geteilt = Arc::new(Geteilt {
             status: AtomicU8::new(S_LADEN),
             promille: AtomicU32::new(0),
             fehler: Mutex::new(String::new()),
             unterlaeufe: AtomicU64::new(0),
+            gen: AtomicU64::new(0),
         });
         let (tx, auftrag_rx) = channel::<Auftrag>();
         let (ergebnis_tx, rx) = channel::<(u64, Vec<f32>)>();
-        let g = Arc::clone(&geteilt);
-        let _ = std::thread::Builder::new()
-            .name("voili".into())
-            .spawn(move || arbeiter(dir, g, auftrag_rx, ergebnis_tx));
-        Strom {
+        let strom = Strom {
             geteilt,
             tx,
             rx,
@@ -140,7 +180,10 @@ impl Strom {
             n_ein: 0,
             sendet: false,
             warten: false,
-        }
+            faellig: 0,
+            spaet: 0,
+        };
+        (strom, auftrag_rx, ergebnis_tx)
     }
 
     pub fn zustand(&self) -> Zustand {
@@ -174,6 +217,7 @@ impl Strom {
     /// Forget the stream: the delay line empties and the model starts over.
     pub fn reset(&mut self) {
         self.gen += 1;
+        self.geteilt.gen.store(self.gen, Ordering::Relaxed);
         let _ = self.tx.send(Auftrag::Neu);
         self.sammel.clear();
         self.trocken.clear();
@@ -182,7 +226,33 @@ impl Strom {
         self.nass_ab = 0;
         self.basis = 0;
         self.sendet = false;
+        self.faellig = 0;
+        self.spaet = 0;
         self.geteilt.unterlaeufe.store(0, Ordering::Relaxed);
+    }
+
+    /// One step came due: on time or `late`. A window with too many late ones
+    /// stops the filter for good, and the worker with it.
+    fn schritt_faellig(&mut self, late: bool) {
+        self.faellig += 1;
+        if self.faellig <= GPU_CHECK_SKIP {
+            return;
+        }
+        self.spaet += u32::from(late);
+        if self.faellig - GPU_CHECK_SKIP < GPU_CHECK_WINDOW {
+            return;
+        }
+        if self.spaet >= GPU_CHECK_LATE {
+            fehler(
+                &self.geteilt,
+                format!(
+                    "the GPU is too slow for this model ({} of {GPU_CHECK_WINDOW} steps late)",
+                    self.spaet
+                ),
+            );
+        }
+        self.faellig = GPU_CHECK_SKIP;
+        self.spaet = 0;
     }
 
     /// Filters `audio` (48 kHz) in place: each sample out is the sample
@@ -203,7 +273,7 @@ impl Strom {
                 self.basis = self.n_ein;
                 self.nass_ab = self.basis;
             }
-            if self.sendet {
+            if self.sendet && bereit {
                 self.sammel.push(x);
                 if self.sammel.len() == STUECK {
                     let block = std::mem::replace(&mut self.sammel, Vec::with_capacity(STUECK));
@@ -229,15 +299,23 @@ impl Strom {
                     self.nass.pop_front();
                     self.nass_ab += 1;
                 }
+                // The first sample of a step: the step came due.
+                let faellig = self.sendet
+                    && p >= self.basis
+                    && (p - self.basis).is_multiple_of(STUECK as u64);
                 if self.sendet && p >= self.basis && self.nass_ab == p && !self.nass.is_empty() {
                     let nass = self.nass.pop_front().unwrap_or(0.0);
                     self.nass_ab += 1;
+                    if faellig {
+                        self.schritt_faellig(false);
+                    }
                     (1.0 - self.original) * nass + self.original * trocken
                 } else {
                     if self.sendet && p >= self.basis && self.nass_ab <= p {
                         // The model owed this sample and has not delivered it.
-                        if (p - self.basis).is_multiple_of(STUECK as u64) {
+                        if faellig {
                             self.geteilt.unterlaeufe.fetch_add(1, Ordering::Relaxed);
+                            self.schritt_faellig(true);
                         }
                         self.nass_ab = self.nass_ab.max(p + 1);
                     }
@@ -272,8 +350,8 @@ fn arbeiter(dir: PathBuf, g: Arc<Geteilt>, rx: Receiver<Auftrag>, tx: Sender<(u6
         let _one = DOWNLOAD.lock().unwrap_or_else(|e| e.into_inner());
         if !pfad.exists() {
             setze(&g, S_DOWNLOAD);
+            // A failed download keeps its `.part`: the next try goes on from it.
             if let Err(e) = herunterladen(&pfad, &g) {
-                let _ = std::fs::remove_file(pfad.with_extension("part"));
                 fehler(&g, format!("model download failed: {e}"));
                 return;
             }
@@ -304,6 +382,14 @@ fn arbeiter(dir: PathBuf, g: Arc<Geteilt>, rx: Receiver<Auftrag>, tx: Sender<(u6
                 gen_jetzt = None;
             }
             Auftrag::Schritt(gen, block) => {
+                // The audio side gave up on it (too slow): free the GPU.
+                if g.status.load(Ordering::Acquire) == S_FEHLER {
+                    return;
+                }
+                // Queued before a reset: nobody waits for it any more.
+                if gen < g.gen.load(Ordering::Relaxed) {
+                    continue;
+                }
                 if gen_jetzt.is_some_and(|g| g != gen) {
                     rt.zuruecksetzen();
                 }
@@ -324,34 +410,164 @@ fn arbeiter(dir: PathBuf, g: Arc<Geteilt>, rx: Receiver<Auftrag>, tx: Sender<(u6
 
 /// Fetches [`model_url`] into `pfad` through a `.part` file, checking size and
 /// SHA-256 before it is put in place.
+///
+/// In ranged pieces of [`DOWNLOAD_PIECE`], each with its own deadline: ureq
+/// has no idle timeout, so one request for the whole 233 MB could only be
+/// given a deadline long enough for the slowest link, and a stalled one would
+/// hang until then. A `.part` left by an earlier try is carried on from.
 fn herunterladen(pfad: &Path, g: &Geteilt) -> Result<(), String> {
-    use sha2::{Digest, Sha256};
     if let Some(d) = pfad.parent() {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
     }
     let teil = pfad.with_extension("part");
-    let mut antwort = ureq::get(&model_url()).call().map_err(|e| e.to_string())?;
-    let mut lesen = antwort.body_mut().with_config().limit(MODEL_BYTES + 1).reader();
-    let mut datei = std::fs::File::create(&teil).map_err(|e| e.to_string())?;
-    let mut hash = Sha256::new();
-    let mut puffer = vec![0u8; 1 << 20];
-    let mut n: u64 = 0;
-    loop {
-        let k = lesen.read(&mut puffer).map_err(|e| e.to_string())?;
-        if k == 0 {
-            break;
+    let mut datei = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&teil)
+        .map_err(|e| e.to_string())?;
+    let mut n = datei.metadata().map_err(|e| e.to_string())?.len();
+    if n > MODEL_BYTES {
+        datei.set_len(0).map_err(|e| e.to_string())?;
+        n = 0;
+    }
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_connect(Some(DOWNLOAD_CONNECT_TIMEOUT))
+        .timeout_recv_response(Some(DOWNLOAD_CONNECT_TIMEOUT))
+        .timeout_per_call(Some(DOWNLOAD_PIECE_TIMEOUT))
+        .build()
+        .into();
+    let url = model_url();
+    let mut puffer = vec![0u8; 1 << 16];
+    while n < MODEL_BYTES {
+        let bis = (n + DOWNLOAD_PIECE).min(MODEL_BYTES) - 1;
+        let mut versuch = 0;
+        loop {
+            versuch += 1;
+            match stueck_holen(&agent, &url, n, bis, &mut datei, &mut puffer, g) {
+                Ok(k) => {
+                    n += k;
+                    break;
+                }
+                Err(e) if versuch >= DOWNLOAD_TRIES => {
+                    return Err(format!("{e} (at {} of {} MB)", n >> 20, MODEL_BYTES >> 20));
+                }
+                Err(_) => {
+                    // What did arrive of this piece is on disk; go on after it.
+                    datei.flush().map_err(|e| e.to_string())?;
+                    n = datei.metadata().map_err(|e| e.to_string())?.len();
+                }
+            }
         }
-        hash.update(&puffer[..k]);
-        datei.write_all(&puffer[..k]).map_err(|e| e.to_string())?;
-        n += k as u64;
-        g.promille.store((n * 1000 / MODEL_BYTES).min(1000) as u32, Ordering::Relaxed);
     }
     datei.flush().map_err(|e| e.to_string())?;
     drop(datei);
-    let hex: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    let hex = sha256_hex(&teil)?;
     if n != MODEL_BYTES || hex != MODEL_SHA256 {
         let _ = std::fs::remove_file(&teil);
         return Err(format!("unexpected file ({n} bytes, sha256 {hex})"));
     }
     std::fs::rename(&teil, pfad).map_err(|e| e.to_string())
+}
+
+/// One ranged request, bytes `von..=bis`, appended to `datei`; returns how
+/// many arrived.
+fn stueck_holen(
+    agent: &ureq::Agent,
+    url: &str,
+    von: u64,
+    bis: u64,
+    datei: &mut std::fs::File,
+    puffer: &mut [u8],
+    g: &Geteilt,
+) -> Result<u64, String> {
+    let mut antwort = agent
+        .get(url)
+        .header("Range", format!("bytes={von}-{bis}"))
+        .call()
+        .map_err(|e| e.to_string())?;
+    // A server that ignores the range sends the whole file from the start,
+    // which cannot be appended to what is already there.
+    if antwort.status() != 206 {
+        return Err(format!("the server answered a ranged request with {}", antwort.status()));
+    }
+    let laenge = bis - von + 1;
+    let mut lesen = antwort.body_mut().with_config().limit(laenge).reader();
+    let mut k: u64 = 0;
+    loop {
+        let m = match lesen.read(puffer) {
+            Ok(0) => break,
+            Ok(m) => m,
+            Err(e) => {
+                // Keep what came: the caller carries on after it.
+                let _ = datei.flush();
+                return Err(e.to_string());
+            }
+        };
+        datei.write_all(&puffer[..m]).map_err(|e| e.to_string())?;
+        k += m as u64;
+        g.promille.store(((von + k) * 1000 / MODEL_BYTES).min(1000) as u32, Ordering::Relaxed);
+    }
+    if k != laenge {
+        return Err(format!("a piece came short ({k} of {laenge} bytes)"));
+    }
+    Ok(k)
+}
+
+/// The SHA-256 of a file, as lowercase hex.
+fn sha256_hex(pfad: &Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    let mut datei = std::fs::File::open(pfad).map_err(|e| e.to_string())?;
+    let mut hash = Sha256::new();
+    let mut puffer = vec![0u8; 1 << 20];
+    loop {
+        let k = datei.read(&mut puffer).map_err(|e| e.to_string())?;
+        if k == 0 {
+            break;
+        }
+        hash.update(&puffer[..k]);
+    }
+    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A GPU that never keeps up: once the warm-up steps are past, one window
+    /// of late steps stops the filter, and it says why.
+    #[test]
+    fn a_gpu_slower_than_realtime_is_given_up_on() {
+        let (mut s, _auftraege, _ergebnisse) = Strom::ohne_arbeiter();
+        setze(&s.geteilt, S_BEREIT);
+        let mut block = vec![0.0f32; STUECK];
+        // Up to the end of the warm-up, plus most of a window: still running.
+        let schritte = |n: u32| (n as usize * STUECK + LATENCY) / STUECK;
+        for _ in 0..schritte(GPU_CHECK_SKIP + GPU_CHECK_WINDOW - 2) {
+            s.process(&mut block);
+        }
+        assert_eq!(s.zustand(), Zustand::Bereit);
+        for _ in 0..4 {
+            s.process(&mut block);
+        }
+        match s.zustand() {
+            Zustand::Fehler(e) => assert!(e.contains("too slow"), "{e}"),
+            z => panic!("still {z:?}"),
+        }
+    }
+
+    /// A GPU that answers every step in time is left alone.
+    #[test]
+    fn a_gpu_that_keeps_up_is_left_running() {
+        let (mut s, auftraege, ergebnisse) = Strom::ohne_arbeiter();
+        setze(&s.geteilt, S_BEREIT);
+        let mut block = vec![0.0f32; STUECK];
+        for _ in 0..(GPU_CHECK_SKIP + 3 * GPU_CHECK_WINDOW) {
+            s.process(&mut block);
+            // The worker's part: every step back at once.
+            while let Ok(Auftrag::Schritt(gen, x)) = auftraege.try_recv() {
+                ergebnisse.send((gen, x)).unwrap();
+            }
+        }
+        assert_eq!(s.zustand(), Zustand::Bereit);
+    }
 }
