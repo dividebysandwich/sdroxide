@@ -1121,6 +1121,9 @@ socket, no receive aerial and no remote power never sees it.
   (J9 with PureSignal on transmit). Hover for the full input names.
 - **PA** — the Hermes-Lite 2's onboard power amplifier: click to toggle,
   blue while enabled and unlit while disabled. The choice is remembered per band.
+  On the desktop strip, the antenna and PA controls stay beside RX where space
+  permits; TX may appear earlier in the strip to keep their position steady
+  across modes without adding a row.
 - **RX ANT** — the radio's separate *receiving* antenna, switched into the
   receive path or out of it, lit while it is in. Not a choice of socket: it is
   an extra input — a loop, a beverage, a preamplifier — and the aerial on the

@@ -535,6 +535,11 @@ struct StripBox {
     max_w: f32,
 }
 
+/// Rig controls do not stretch with their box, so extra width only adds empty space.
+fn rig_strip_box(w: f32) -> StripBox {
+    StripBox { w, flex: 0.0, max_w: w }
+}
+
 /// One planned row of the desktop strip: which boxes landed on it (a
 /// contiguous range of the input — the packer never reorders), the width each
 /// is drawn at, and any gap justified between neighbours once every box on the
@@ -566,6 +571,14 @@ fn rows_needed(avail: f32, gap: f32, boxes: &[StripBox]) -> usize {
     rows
 }
 
+fn move_keeps_row_count(avail: f32, gap: f32, boxes: &[StripBox], from: usize, to: usize) -> bool {
+    let original_rows = rows_needed(avail, gap, boxes);
+    let mut reordered = boxes.to_vec();
+    let moved = reordered.remove(from);
+    reordered.insert(to, moved);
+    rows_needed(avail, gap, &reordered) <= original_rows
+}
+
 /// Pack `boxes` — in the order given — into rows of `avail` points with `gap`
 /// between neighbours. A free function of measured numbers, like
 /// [`plan_short_strip`], so the arithmetic can be tested without an app.
@@ -582,6 +595,17 @@ fn rows_needed(avail: f32, gap: f32, boxes: &[StripBox]) -> usize {
 /// the old wrapping layout would have — reachable only under a forced Desktop
 /// layout on a window the desktop tier would never choose itself.
 fn plan_top_strip(avail: f32, gap: f32, boxes: &[StripBox]) -> StripPlan {
+    plan_top_strip_with_rx_rig(avail, gap, boxes, None)
+}
+
+/// Prefer RX at the beginning of a row with the following rig box beside it,
+/// without adding rows when that arrangement does not fit.
+fn plan_top_strip_with_rx_rig(
+    avail: f32,
+    gap: f32,
+    boxes: &[StripBox],
+    rx_rig: Option<(usize, usize)>,
+) -> StripPlan {
     let n = boxes.len();
     if n == 0 {
         return StripPlan { rows: Vec::new() };
@@ -594,11 +618,10 @@ fn plan_top_strip(avail: f32, gap: f32, boxes: &[StripBox]) -> StripPlan {
 
     // Every way of placing `rows - 1` breaks among the `n - 1` seams. With at
     // most eight boxes this is at most 128 masks — not worth a cleverer
-    // algorithm. Scored per row by how much leftover would survive every box
-    // stretching to its cap (squared), then by the raw leftover (squared) as
-    // the tiebreak — an infinite cap (the S-meter) swallows any leftover, and
-    // `max(0.0, -inf)` keeps the arithmetic finite.
-    let mut best: Option<((f32, f32), Vec<std::ops::Range<usize>>)> = None;
+    // algorithm. After the optional RX/RIG preference, score by how much
+    // leftover survives stretching to the caps, then by the raw leftover.
+    // The S-meter's infinite cap keeps the first score finite.
+    let mut best: Option<((bool, bool, f32, f32), Vec<std::ops::Range<usize>>)> = None;
     for mask in 0u32..(1 << (n - 1)) {
         if mask.count_ones() as usize != rows - 1 {
             continue;
@@ -622,8 +645,11 @@ fn plan_top_strip(avail: f32, gap: f32, boxes: &[StripBox]) -> StripPlan {
             dead += (leftover - capacity).max(0.0).powi(2);
             ragged += leftover.powi(2);
         }
-        if best.as_ref().is_none_or(|(s, _)| (dead, ragged) < *s) {
-            best = Some(((dead, ragged), runs));
+        let separated = rx_rig
+            .is_some_and(|(rx, rig)| !runs.iter().any(|r| r.contains(&rx) && r.contains(&rig)));
+        let rx_not_first = rx_rig.is_some_and(|(rx, _)| !runs.iter().any(|r| r.start == rx));
+        if best.as_ref().is_none_or(|(s, _)| (separated, rx_not_first, dead, ragged) < *s) {
+            best = Some(((separated, rx_not_first, dead, ragged), runs));
         }
     }
     let (_, runs) = best.expect("greedy's own partition is always a candidate");
@@ -814,7 +840,7 @@ impl SdroxideApp {
         // breath, and both were reachable only through Settings (issue #258).
         if self.rig_box_shown() {
             let w = self.rig_rows_w(ui);
-            boxes.push((Kind::Rig, StripBox { w, flex: 1.0, max_w: w * CHIP_STRETCH_FACTOR }));
+            boxes.push((Kind::Rig, rig_strip_box(w)));
         }
         if self.tx_chrome_ok() {
             let w = self.tx_rows_w(ui);
@@ -831,6 +857,24 @@ impl SdroxideApp {
         // remain come out full rather than one of them nearly empty.
         let overhead = freq.box_w - freq.readout_w;
         let min_w = overhead + fit.width(MIN_DIGIT);
+        // On HL2, move TX ahead of RX so RX and the antenna/PA controls can
+        // share the next row. Do not spend a row of waterfall to do it.
+        if self.state.pa_enable.is_some() {
+            let rx = boxes.iter().position(|(kind, _)| matches!(kind, Kind::RxFilter));
+            let rig = boxes.iter().position(|(kind, _)| matches!(kind, Kind::Rig));
+            let tx = boxes.iter().position(|(kind, _)| matches!(kind, Kind::Tx));
+            if let (Some(rx), Some(rig), Some(tx)) = (rx, rig, tx)
+                && rig == rx + 1
+                && tx > rig
+            {
+                let mut measured: Vec<_> = boxes.iter().map(|(_, b)| *b).collect();
+                measured[0].w = min_w.min(freq.box_w);
+                if move_keeps_row_count(avail, gap, &measured, tx, rx) {
+                    let tx_box = boxes.remove(tx);
+                    boxes.insert(rx, tx_box);
+                }
+            }
+        }
         let rest: Vec<StripBox> = boxes[1..].iter().map(|(_, b)| *b).collect();
         let freq_w = freq_w_for_fewest_rows(avail, gap, freq.box_w, min_w, &rest);
         if freq_w < freq.box_w {
@@ -838,7 +882,22 @@ impl SdroxideApp {
             boxes[0].1 = StripBox { w: freq.box_w, flex: 0.0, max_w: freq.box_w };
         }
 
-        let plan = plan_top_strip(avail, gap, &boxes.iter().map(|(_, b)| *b).collect::<Vec<_>>());
+        let strip_boxes: Vec<_> = boxes.iter().map(|(_, b)| *b).collect();
+        let rx_rig = if self.state.pa_enable.is_some() {
+            let rx = boxes.iter().position(|(kind, _)| matches!(kind, Kind::RxFilter));
+            let rig = boxes.iter().position(|(kind, _)| matches!(kind, Kind::Rig));
+            match (rx, rig) {
+                (Some(rx), Some(rig)) if rig == rx + 1 => Some((rx, rig)),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let plan = if rx_rig.is_some() {
+            plan_top_strip_with_rx_rig(avail, gap, &strip_boxes, rx_rig)
+        } else {
+            plan_top_strip(avail, gap, &strip_boxes)
+        };
         for row in &plan.rows {
             ui.horizontal(|ui| {
                 for (j, i) in row.boxes.clone().enumerate() {
@@ -9961,6 +10020,68 @@ fn fit_shift_readout(ui: &mut egui::Ui, fit_on: bool, shift_db: f32) {
 mod tests {
     #[test]
     #[ignore = "constructs an app, which changes process-wide settings; run alone"]
+    fn hl2_rig_placement_stays_consistent_between_modes() {
+        use sdroxide_types::{GainElement, HpsdrIoRxInput};
+        struct NullCtrl;
+        impl sdroxide_types::RadioController for NullCtrl {
+            fn send(&mut self, _: Command) {}
+            fn poll_event(&mut self) -> Option<sdroxide_types::RadioEvent> {
+                None
+            }
+        }
+        let (ctx, input) = desktop_ctx();
+        let mut app = SdroxideApp::new_tab(&ctx, None, None, Box::new(NullCtrl), 0, false);
+        crate::theme::apply_metrics(&ctx, crate::layout::Tier::Desktop);
+        app.caps = Some(DeviceCaps {
+            rx_channels: 1,
+            tx_channels: 1,
+            gains: vec![GainElement::db("LNA", Direction::Rx, -12.0, 48.0, 1.0)],
+            antennas_rx: HpsdrIoRxInput::ALL.iter().map(|i| i.label().to_string()).collect(),
+            ..Default::default()
+        });
+        app.state.pa_enable = Some(false);
+        app.state.sample_rate = 384_000.0;
+        app.state.antenna_rx = HpsdrIoRxInput::Radio.label().to_string();
+        for avail in [1550.0, 1884.0] {
+            let mut first_x = None;
+            for mode in [Mode::Usb, Mode::Cw, Mode::Digu, Mode::Nfm] {
+                app.state.rx[0].mode = mode;
+                let mut out = ctx.run_ui(input.clone(), |ui| {
+                    ui.set_max_width(avail);
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    app.desktop_strip(ui, &mut Vec::new());
+                });
+                let position = |label: &str| {
+                    out.shapes.iter().find_map(|s| match &s.shape {
+                        egui::Shape::Text(text) if text.galley.text() == label => Some(text.pos),
+                        _ => None,
+                    })
+                };
+                let pa = position("PA").unwrap();
+                let gain = position("Gain").unwrap();
+                out.textures_delta.clear();
+                assert!(pa.x > 300.0, "{avail} pt, {mode:?}: PA is at {pa:?}");
+                let reference = *first_x.get_or_insert(pa.x);
+                assert!(
+                    (pa.x - reference).abs() < 80.0,
+                    "{avail} pt, {mode:?}: PA moved from {reference} to {}",
+                    pa.x
+                );
+                assert!(
+                    pa.y > gain.y && pa.y - gain.y < 60.0,
+                    "{avail} pt, {mode:?}: PA {pa:?}, Gain {gain:?}"
+                );
+                assert!(
+                    gain.y >= crate::chrome::MODULE_TALL_H
+                        && gain.y < 2.0 * crate::chrome::MODULE_TALL_H,
+                    "{avail} pt, {mode:?}: RX is not on the second row: {gain:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "constructs an app, which changes process-wide settings; run alone"]
     fn hl2_rig_chips_stay_compact_and_switch_the_radio() {
         use sdroxide_types::HpsdrIoRxInput;
         struct NullCtrl;
@@ -11249,6 +11370,42 @@ mod tests {
         // The flexible box absorbed the slack: the row spans avail - 2.
         let total: f32 = row.widths.iter().sum::<f32>() + 2.0 * 8.0;
         assert!((total - 998.0).abs() < 0.6, "the row spans {total} of 998");
+    }
+
+    #[test]
+    fn the_rig_box_does_not_stretch_into_dead_space() {
+        let rig = rig_strip_box(100.0);
+        for avail in [600.0, 900.0, 1400.0] {
+            let boxes = [rig, flexible(200.0, 2.0, 600.0), flexible(150.0, 1.0, 400.0)];
+            let plan = plan_top_strip(avail, 8.0, &boxes);
+            assert_eq!(plan.rows.len(), 1);
+            assert_eq!(plan.rows[0].widths[0], rig.w);
+        }
+    }
+
+    #[test]
+    fn the_preferred_rx_rig_row_never_costs_an_extra_row() {
+        let boxes = [rigid(300.0), rigid(200.0), rigid(300.0), rigid(100.0), rigid(200.0)];
+        let plan = plan_top_strip_with_rx_rig(700.0, 0.0, &boxes, Some((2, 3)));
+        assert_eq!(plan.rows.len(), 2);
+        assert_eq!(plan.rows[1].boxes, 2..5);
+
+        let boxes = [rigid(150.0), rigid(200.0), rigid(150.0), rigid(300.0)];
+        let plan = plan_top_strip_with_rx_rig(500.0, 0.0, &boxes, Some((1, 2)));
+        assert_eq!(plan.rows.len(), 2);
+        assert_eq!(plan.rows[0].boxes, 0..3, "keep RX and RIG together when RX cannot start a row");
+
+        let boxes = [rigid(150.0), rigid(300.0), rigid(300.0), rigid(150.0)];
+        let plan = plan_top_strip_with_rx_rig(500.0, 0.0, &boxes, Some((1, 2)));
+        assert_eq!(plan.rows.len(), 2);
+        assert_eq!(plan.rows[0].boxes, 0..2, "fall back when RX and RIG cannot fit together");
+    }
+
+    #[test]
+    fn moving_tx_before_rx_is_skipped_when_it_would_cost_a_row() {
+        let boxes = [rigid(100.0), rigid(400.0), rigid(200.0), rigid(100.0)];
+        assert!(!move_keeps_row_count(500.0, 0.0, &boxes, 3, 1));
+        assert!(move_keeps_row_count(700.0, 0.0, &boxes, 3, 1));
     }
 
     #[test]
