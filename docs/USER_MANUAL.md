@@ -1467,10 +1467,13 @@ they line up:
   is still there when you zoom back out.
 
   Two side effects worth knowing. Narrower bins hold less noise, so the noise
-  floor drops as you zoom in — FIT keeps up with it, and with FIT off you may
-  want to re-set the floor. And a fine window takes longer to fill (resolving a
-  hertz needs a second of signal, on any receiver ever built), so a very deep
-  zoom scrolls more slowly than a wide one.
+  drops as you zoom in, while a carrier keeps its level. The receive
+  panadapter moves the floor along with the noise, as you would with the floor
+  rail, so the noise keeps its colour, with FIT on or off; the ceiling stays
+  where you put it. The dB axis and the floor rail show the floor as it is
+  drawn, so a carrier still reads its true level. And a fine window takes
+  longer to fill (resolving a hertz needs a second of signal, on any receiver
+  ever built), so a very deep zoom scrolls more slowly than a wide one.
 
   That second one used to be paid twice over. Asking for a finer picture also
   asked for a *longer* one, because the transform that drew a point under every

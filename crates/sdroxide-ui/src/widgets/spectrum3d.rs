@@ -288,7 +288,13 @@ fn dim(c: [u8; 3], f: f32) -> Color32 {
 /// The floor the rows stand on: the frequency gridlines converging on the
 /// vanishing point, the back edge, and the two sides. Drawn before the rows,
 /// so a ridge in front covers the floor behind it.
-fn draw_floor(painter: &egui::Painter, view: &ViewState, rect: &Rect, p: &Proj) {
+fn draw_floor(
+    painter: &egui::Painter,
+    view: &ViewState,
+    levels: (f32, f32),
+    rect: &Rect,
+    p: &Proj,
+) {
     let grid = Stroke::new(0.5, crate::theme::scope_gray(38));
     let s_far = p.scale(1.0);
     let back_y = p.base_y(1.0);
@@ -313,12 +319,14 @@ fn draw_floor(painter: &egui::Painter, view: &ViewState, rect: &Rect, p: &Proj) 
     painter.line_segment([pos2(rect.right(), p.front_y), pos2(br, back_y)], edge);
 
     // The amplitude axis, on the front plane where the newest row is drawn at
-    // full height. Every 20 dB of the display range, as the flat grid does.
-    let range = view.db_ceil - view.db_floor;
+    // full height. Every 20 dB of the display range, as the flat grid does,
+    // and over the levels the newest frame was drawn over, as that does too.
+    let (floor, ceil) = levels;
+    let range = ceil - floor;
     if range > 1.0 {
-        let mut db = (view.db_floor / 20.0).ceil() * 20.0;
-        while db < view.db_ceil {
-            let y = p.front_y - (db - view.db_floor) / range * p.amp_h;
+        let mut db = (floor / 20.0).ceil() * 20.0;
+        while db < ceil {
+            let y = p.front_y - (db - floor) / range * p.amp_h;
             painter.line_segment([pos2(rect.left(), y), pos2(rect.left() + 5.0, y)], grid);
             painter.text(
                 pos2(rect.left() + 7.0, y),
@@ -342,6 +350,7 @@ pub fn draw(
     painter: &egui::Painter,
     rect: &Rect,
     view: &ViewState,
+    levels: (f32, f32),
     surface: &Surface,
     solid: bool,
     palette: usize,
@@ -350,7 +359,7 @@ pub fn draw(
         return;
     }
     let p = Proj::new(rect);
-    draw_floor(painter, view, rect, &p);
+    draw_floor(painter, view, levels, rect, &p);
     if surface.live.bins.is_empty() && surface.rows.is_empty() {
         return;
     }

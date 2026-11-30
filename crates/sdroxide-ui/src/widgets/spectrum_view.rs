@@ -2566,13 +2566,14 @@ pub fn show_ext(
                 &painter,
                 &spec_rect,
                 view,
+                (f.db_floor, f.db_ceil),
                 surface,
                 view.spectrum_3d_solid,
                 wf.palette,
             );
         } else {
             surface.clear();
-            draw_grid(&painter, view, &spec_rect);
+            draw_grid(&painter, view, (f.db_floor, f.db_ceil), &spec_rect);
             if view.peak_hold {
                 peaks.update(f);
                 let key = trace_key(f, peaks.generation, view, &spec_rect, wf.row_scale);
@@ -3606,14 +3607,19 @@ fn compute_trace(
     points
 }
 
-fn draw_grid(painter: &egui::Painter, view: &ViewState, rect: &Rect) {
+/// `levels` are the ones the frame on screen was drawn over, not the ones the
+/// view asked for: the engine moves them with the resolution to keep the noise
+/// at one brightness (see `SpectrumAnalyzer::set_noise_ref_hz`), and the axis
+/// moves with them so that it reads a carrier's true dBFS.
+fn draw_grid(painter: &egui::Painter, view: &ViewState, levels: (f32, f32), rect: &Rect) {
     let grid = Stroke::new(0.5, crate::theme::scope_gray(42));
     // dB lines every 20 dB of the display range.
-    let range = view.db_ceil - view.db_floor;
+    let (floor, ceil) = levels;
+    let range = ceil - floor;
     if range > 1.0 {
-        let mut db = (view.db_floor / 20.0).ceil() * 20.0;
-        while db < view.db_ceil {
-            let frac = (db - view.db_floor) / range;
+        let mut db = (floor / 20.0).ceil() * 20.0;
+        while db < ceil {
+            let frac = (db - floor) / range;
             let y = rect.bottom() - frac * rect.height();
             painter.hline(rect.x_range(), y, grid);
             painter.text(

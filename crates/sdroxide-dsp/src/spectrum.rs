@@ -25,6 +25,8 @@ pub struct SpectrumAnalyzer {
     window: Vec<f32>,
     /// Normalization so a full-scale coherent sine reads ~0 dBFS.
     coherent_gain: f32,
+    /// See [`Self::set_noise_ref_hz`].
+    noise_ref_hz: Option<f64>,
 
     pending: Vec<Complex32>,
     scratch: Vec<Complex32>,
@@ -406,6 +408,7 @@ impl SpectrumAnalyzer {
             hop,
             window,
             coherent_gain,
+            noise_ref_hz: None,
             pending: Vec::with_capacity(fft_size * 2),
             scratch,
             work: vec![Complex32::default(); fft_size],
@@ -456,6 +459,27 @@ impl SpectrumAnalyzer {
     /// through the signal they are looking at.
     pub fn set_dc_suppress(&mut self, on: bool) {
         self.dc_suppress = on;
+    }
+
+    /// Move the floor a frame is drawn over with the resolution, by as much as
+    /// the noise moves against a transform whose bins are `hz` wide. `None`
+    /// draws over the levels asked for.
+    ///
+    /// A bin collects the noise in its own width, so the noise of a picture
+    /// moves 3 dB every time the resolution doubles or halves — which on a
+    /// panadapter is every other zoom step, as the transforms and lanes behind
+    /// it change — while a carrier keeps its level. The floor following the
+    /// noise keeps the noise at the same colour; the ceiling stays, and with it
+    /// the colour of a carrier. It is what an operator would do with the floor
+    /// rail after every zoom step, done for them. The bins stay what they
+    /// measure: the frame names the floor it was really drawn over, so whatever
+    /// reads a dB value back from it (the axis, a recording, a fit) gets true
+    /// dBFS.
+    ///
+    /// The width that counts is the sample rate over [`Self::window_len`]: zero
+    /// padding draws more points but resolves nothing finer.
+    pub fn set_noise_ref_hz(&mut self, hz: Option<f64>) {
+        self.noise_ref_hz = hz;
     }
 
     /// Clear the overlap/averaging state (e.g. across a TX→RX transition so
@@ -790,6 +814,17 @@ impl SpectrumAnalyzer {
         let n = self.fft_size;
         let half = n / 2;
         let out_bins = out_bins.clamp(1, n * 4);
+        // The floor moved by how much more or less noise a bin collects than
+        // one of the reference width — see [`Self::set_noise_ref_hz`]. Kept
+        // under the ceiling by the narrowest range the client's rails allow,
+        // unless the floor asked for already sits closer.
+        let shift = match self.noise_ref_hz {
+            Some(r) if r > 0.0 && span_hz > 0.0 => {
+                db10((span_hz / self.window_len as f64 / r) as f32)
+            }
+            _ => 0.0,
+        };
+        let db_floor = (db_floor + shift).min((db_ceil - 5.0).max(db_floor));
         let scale = 255.0 / (db_ceil - db_floor).max(1e-3);
 
         let (frac_lo, frac_hi, out_center, out_span) = match viewport {
@@ -969,6 +1004,54 @@ mod tests {
         let f = an.make_frame(0.0, rate, -120.0, 0.0, an.fft_size(), None);
         let sum: f32 = f.bins.iter().map(|&b| -120.0 + f32::from(b) * 120.0 / 255.0).sum();
         sum / f.bins.len() as f32
+    }
+
+    /// One noise with a carrier in it, four resolutions. With a reference the
+    /// noise keeps its brightness and the levels the frame names move instead,
+    /// so the carrier still reads its own dBFS off them; without one the
+    /// noise steps 3 dB with every doubling.
+    #[test]
+    fn a_noise_reference_moves_the_levels_not_the_readings() {
+        let rate = 48_000.0;
+        let tone_hz = 6_000.0;
+        let sig: Vec<Complex32> = noise(400_000)
+            .into_iter()
+            .enumerate()
+            .map(|(i, z)| {
+                let ph = TAU * (tone_hz / rate) as f32 * i as f32;
+                z * 0.01 + Complex32::new(ph.cos(), ph.sin()) * 0.1
+            })
+            .collect();
+        let measure = |fft: usize, window: usize, reference: Option<f64>| {
+            let mut an = SpectrumAnalyzer::with_window(fft, window, rate, 1.0, 2);
+            an.set_dc_suppress(false);
+            an.set_noise_ref_hz(reference);
+            an.process(&sig);
+            let f = an.make_frame(0.0, rate, -140.0, 0.0, an.fft_size(), None);
+            let step = (f.db_ceil - f.db_floor) / 255.0;
+            let mut sorted = f.bins.clone();
+            sorted.sort_unstable();
+            let noise_byte = f32::from(sorted[sorted.len() / 2]);
+            let carrier = f.db_floor + f32::from(*sorted.last().unwrap()) * step;
+            (noise_byte * step, carrier)
+        };
+        let spread = |v: &[f32]| {
+            v.iter().fold(f32::MIN, |a, &b| a.max(b)) - v.iter().fold(f32::MAX, |a, &b| a.min(b))
+        };
+        let shapes = [(1024, 1024), (4096, 4096), (16_384, 4096), (16_384, 16_384)];
+        let raw: Vec<(f32, f32)> = shapes.iter().map(|&(f, w)| measure(f, w, None)).collect();
+        let raw_noise: Vec<f32> = raw.iter().map(|r| r.0).collect();
+        assert!(spread(&raw_noise) > 10.0, "the noise should move without it: {raw:?}");
+        let held: Vec<(f32, f32)> =
+            shapes.iter().map(|&(f, w)| measure(f, w, Some(10.0))).collect();
+        let noise_db: Vec<f32> = held.iter().map(|r| r.0).collect();
+        let carrier: Vec<f32> = held.iter().map(|r| r.1).collect();
+        assert!(spread(&noise_db) < 1.5, "the noise moved: {held:?}");
+        assert!(spread(&carrier) < 2.0, "the carrier's reading moved: {held:?}");
+        let raw_carrier: Vec<f32> = raw.iter().map(|r| r.1).collect();
+        for (a, b) in carrier.iter().zip(&raw_carrier) {
+            assert!((a - b).abs() < 1.0, "the carrier reads {a:.1} dB, measured {b:.1} dB");
+        }
     }
 
     /// A rebuilt analyser starts at the level it is about to settle on, also

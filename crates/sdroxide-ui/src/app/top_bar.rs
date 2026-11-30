@@ -7026,7 +7026,10 @@ impl SdroxideApp {
             // stays on and aims where the hand left it (#642, HDZ 2026-11-12).
             // The rails always show the level in force; the shift FIT carries
             // stands beside them.
-            let (mut floor, mut ceil) = (self.view.db_floor, self.view.db_ceil);
+            // The floor as drawn: the engine moves it with the resolution (see
+            // `floor_shift_db`), and the rail follows as if moved by hand.
+            let moved = self.floor_shift_db(ui.input(|i| i.time));
+            let (mut floor, mut ceil) = (self.view.db_floor + moved, self.view.db_ceil);
             let (fit_on, shift) = (self.view.auto_fit, self.view.fit_shift());
             let db = |v: f64| format!("{v:.0} dB");
             if wf_rail(
@@ -7040,7 +7043,7 @@ impl SdroxideApp {
             )
             .changed()
             {
-                self.view.set_levels_by_hand(floor, self.view.db_ceil);
+                self.view.set_levels_by_hand(floor - moved, self.view.db_ceil);
             }
             if wf_rail(
                 ui,

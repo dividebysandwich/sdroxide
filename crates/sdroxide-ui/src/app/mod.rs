@@ -224,6 +224,10 @@ pub struct SdroxideApp {
     /// The startup version check still in flight, if there is one.
     update_fetch: Option<std::sync::mpsc::Receiver<String>>,
     sent_cfg: Option<SpectrumConfig>,
+    /// When `sent_cfg` last changed the floor or ceiling, on the UI clock.
+    levels_sent_at: f64,
+    /// The last floor shift a frame told of — see [`App::floor_shift_db`].
+    floor_shift: std::cell::Cell<f32>,
     /// What the engine was last told about a hole in the picture
     /// ([`Command::SetViewUncovered`]); `None` until the first frame.
     sent_uncovered: Option<bool>,
@@ -1708,6 +1712,8 @@ impl SdroxideApp {
             cert_hold: false,
             radio_notice: None,
             sent_cfg: None,
+            levels_sent_at: 0.0,
+            floor_shift: std::cell::Cell::new(0.0),
             sent_uncovered: None,
             desired_cfg: None,
             desired_at: 0.0,
