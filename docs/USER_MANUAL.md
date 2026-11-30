@@ -2292,8 +2292,8 @@ is transmitting. Three kinds:
 - **RANGE** — a slice of a band on a channel grid. Pick a **Band** from the
   list — every amateur band of your region plus the broadcast, CB and AM
   allocations — or give it a **From** and a **to** in MHz, a **Step** (5 / 6.25 / 8.33 / 10 / 12.5 / 25 kHz) and a mode.
-- **BUILD PANO** (PANO for short below) — a panorama: a range swept without
-  stopping. The chip says what it does, as the others say what they scan. Pick a **Band** or
+- **BUILD PANO** (PANO for short below) — a panorama: a range swept holding
+  on no station. The chip says what it does, as the others say what they scan. Pick a **Band** or
   give it a **From** and a **to** in MHz; nothing else applies, because it
   stops nowhere. A new range starts the panorama afresh; **CLR** does the same
   on the range it has, throwing the picture away. Its status line names the
@@ -2304,10 +2304,14 @@ is transmitting. Three kinds:
   range. Each finished sweep is one row of the **full-band strip** (**WIDE**),
   so a receiver that only sees a couple of megahertz at a time, an RTL-SDR for
   one, gets the same band-wide waterfall a direct-sampling receiver has.
-  The two times stand on top, since together they set how far apart the
+  The times stand on top, since together they set how far apart the
   strip's rows are. **Settles for** is how long each slice waits after
-  retuning before it is read: longer is a steadier picture and a slower
-  sweep. **Pause after each line** is how long the panorama waits after each
+  retuning, 300 ms by default; nothing of it is counted. **Frames per slice**
+  is how many transforms are then summed, each the same weight, 20 by
+  default: the floor's spread is shown beside it (about 4.3 dB / √n, ±1 dB at
+  20, ±0.5 dB at 64), and it no longer depends on the spectrum speed. A
+  slice takes the settle time plus its frames (20 frames of 16384 points at
+  6 Msps are 55 ms). **Pause after each line** is how long the panorama waits after each
   full sweep before it starts the next, 0 s by default: for a recording over
   hours, rows at a steady spacing you choose rather than as fast as the front
   end sweeps. The status line shows the sweep time and the pause beside it.
@@ -2328,17 +2332,19 @@ is transmitting. Three kinds:
   RTL-SDR needs direct sampling (its settings, *Auto* does it); a slice the
   front end cannot reach is drawn from its neighbours.
 
-  **Doppelblick: real stations, not the receiver's own.** Every other sweep
-  takes its slices from half a stride further on, so each frequency is seen
-  from two distances to the centre. A station stays at its frequency; what the
-  receiver makes of its own centre — DC residue, LO leakage, the mirror image
-  of a strong station, spurs — moves with the centre. After each pair of
-  sweeps every bin's odds of being real are updated (a Bayes log-odds, older
-  pairs counting less), and a peak taken for the receiver's own is lowered to
-  the noise floor around it before the strip, its S/N line and a recording
-  get the row. A signal that keyed up between the two looks counts for
-  neither. The first sweep is shown as it is; the cleaning starts with the
-  second. A range one slice covers has no second look.
+  **Doppelblick: real stations, not the receiver's own.** Every sweep takes
+  two looks: the plain slices and their twins from half a stride further on,
+  walked in one order, alternating, so each frequency is seen from two
+  distances to the centre a slice or two apart. A station stays at its
+  frequency; what the receiver makes of its own centre — DC residue, LO
+  leakage, the mirror image of a strong station, spurs — moves with the
+  centre. After each sweep every bin's odds of being real are updated (a
+  Bayes log-odds, older sweeps counting less); the row is the mean power of
+  the two looks, and a peak taken for the receiver's own is lowered to the
+  noise floor around it before the strip, its S/N line and a recording get
+  the row. A signal that keyed up between the two looks counts for neither.
+  A sweep has twice the slices of one look, and each row is a finished pair.
+  A range one slice covers has no second look.
 
   ![PANO on an RTL-SDR in direct sampling: 1–16 MHz as one strip, S/N line on](images/pano-rtlsdr-hf.jpg)
 
