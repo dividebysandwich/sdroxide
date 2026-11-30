@@ -1480,8 +1480,9 @@ fn refit_on_window_growth(audio_mode: bool, prev_rate: f64, new_rate: f64, view_
 /// How long the DEC chip's ask is waited for, in seconds. An ask the engine
 /// refuses never arrives, so it is forgotten after this rather than taking a
 /// later outside change to the same value for the chip's own. A real answer
-/// lands in a frame or two.
-pub(crate) const DECIM_ASK_S: f64 = 2.0;
+/// lands in a frame or two locally, but a web client or a relayed link can
+/// take seconds, and a late answer taken for an outside change loses the zoom.
+pub(crate) const DECIM_ASK_S: f64 = 5.0;
 
 /// The decimations this screen's DEC chip has asked for and not yet seen land,
 /// oldest first, each with when it was asked. Several can be in flight: two
