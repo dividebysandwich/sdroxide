@@ -7,6 +7,13 @@
 //! patches), so the first build needs network access and
 //! autoconf/automake/libtool; later builds reuse the `OUT_DIR` tree.
 //!
+//! Opus's `autogen.sh` also fetches its 183 MB neural model from
+//! media.xiph.org, the one host that serves it, and that host has outages (one
+//! failed the Windows release on 2026-11-30). `SDROXIDE_OPUS_MODEL` names a
+//! copy fetched beforehand — `packaging/fetch-opus-model.sh` does that, from a
+//! mirror first — and the wrapper project drops it into the Opus tree before
+//! `autogen.sh` runs, which then finds it and only checks its SHA-256.
+//!
 //! Upstream builds `librade` as a shared object. We want it static — a shared
 //! library would have to be shipped and found next to the executable on three
 //! platforms, each with its own rules. So a small generated wrapper project
@@ -33,11 +40,15 @@ fn main() {
 
     // Always Release: the neural encoder/decoder is unusably slow unoptimized,
     // including under a plain `cargo build`.
-    let dst = cmake::Config::new(&wrapper)
+    let mut config = cmake::Config::new(&wrapper);
+    config
         .define("RADE_C_DIR", rade_c.to_string_lossy().as_ref())
         .profile("Release")
-        .build_target("rade_static")
-        .build();
+        .build_target("rade_static");
+    if let Some(model) = opus_model() {
+        config.define("SDRX_OPUS_MODEL", &model);
+    }
+    let dst = config.build();
 
     let build = dst.join("build");
     // ExternalProject's default layout for rade_c's `build_opus` target, which
@@ -101,6 +112,25 @@ fn main() {
     println!("cargo:rerun-if-changed=src/shim.h");
     println!("cargo:rerun-if-changed={}", rade_c.join("src").display());
     println!("cargo:rerun-if-changed={}", rade_c.join("cmake").display());
+    println!("cargo:rerun-if-env-changed=SDROXIDE_OPUS_MODEL");
+}
+
+/// The Opus model tarball `SDROXIDE_OPUS_MODEL` names, if it is set, as a path
+/// CMake can take: forward slashes, which MSYS make and the MinGW tools all
+/// read. Set but unusable is an error rather than a quiet fall back to the
+/// download, since whoever set it meant the build not to depend on Xiph.
+fn opus_model() -> Option<String> {
+    let path = PathBuf::from(std::env::var_os("SDROXIDE_OPUS_MODEL").filter(|v| !v.is_empty())?);
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    // autogen.sh looks for exactly `opus_data-<sha256>.tar.gz`; under any other
+    // name the copy would sit there unused while it downloads anyway.
+    assert!(
+        name.starts_with("opus_data-") && name.ends_with(".tar.gz"),
+        "SDROXIDE_OPUS_MODEL={} is not an opus_data-<sha256>.tar.gz",
+        path.display()
+    );
+    assert!(path.is_file(), "SDROXIDE_OPUS_MODEL={} does not exist", path.display());
+    Some(path.to_string_lossy().replace('\\', "/"))
 }
 
 /// Generate the wrapper CMake project into `OUT_DIR` and return its path.
@@ -129,6 +159,17 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 # Fetches and patches the FARGAN/LPCNet-enabled Opus, and defines the imported
 # `opus` target plus its include directories for everything below.
 include(${RADE_C_DIR}/cmake/BuildOpus.cmake)
+
+# A model tarball fetched beforehand (SDROXIDE_OPUS_MODEL, see build.rs), put
+# into the Opus tree after it is unpacked and patched and before configure
+# runs autogen.sh, so autogen.sh finds it instead of fetching it from Xiph.
+if(SDRX_OPUS_MODEL AND TARGET build_opus)
+    ExternalProject_Add_Step(build_opus seed_model
+        COMMENT "Using the Opus model at ${SDRX_OPUS_MODEL}"
+        COMMAND ${CMAKE_COMMAND} -E copy ${SDRX_OPUS_MODEL} <SOURCE_DIR>
+        DEPENDEES patch
+        DEPENDERS configure)
+endif()
 
 # Upstream's own targets, unmodified. We never build its shared `rade`; we only
 # borrow the target's source list.

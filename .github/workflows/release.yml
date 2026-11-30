@@ -336,6 +336,13 @@ jobs:
           name: web-dist
           path: crates/sdroxide-web/dist
 
+      # Opus's autogen.sh would fetch its neural model from media.xiph.org,
+      # the only host that serves it, on every build that misses the cache —
+      # and that host has outages. This fetches it from the repository's
+      # `opus-model` release first; sdroxide-rade's build.rs passes it on.
+      - name: Fetch the Opus model
+        run: packaging/fetch-opus-model.sh "$RUNNER_TEMP/opus-model"
+
       - name: Build
         run: |
           # `cat` drops the default `soapy` feature. `rtl433` is a default too,

@@ -88,6 +88,16 @@ else
     || die "--no-web, but crates/sdroxide-web/dist holds no web client"
 fi
 
+# RADE's Opus build needs a neural model that Opus's autogen.sh would fetch from
+# media.xiph.org, whose outages would fail the rebuild; fetch-opus-model.sh
+# tries this repository's mirror first. The file is byte-for-byte Xiph's
+# (checked by SHA-256), so where it came from cannot change the binary. An
+# absolute path: build.rs reads it from the crate's directory.
+if [[ -z "${SDROXIDE_OPUS_MODEL-}" ]]; then
+  SDROXIDE_OPUS_MODEL=$(packaging/fetch-opus-model.sh "$PWD/target/opus-model")
+  export SDROXIDE_OPUS_MODEL
+fi
+
 cargo build --release --locked -p sdroxide --no-default-features --features embed-web,rtl433,voili
 strip_bin "$bin"
 mkdir -p target/rebuild
