@@ -1813,7 +1813,14 @@ use sdroxide_types::{
 /// v231: Voice, a sixth NR engine (Inworld Voice Isolator, `sdroxide-voili`). `NrLevel` gains `VoiceLow`, `VoiceMed` and
 /// `VoiceHigh` (discriminants 16..18); every state frame carries a level, so a
 /// v230 peer fails to decode one that has Voice selected.
-pub const PROTO_VERSION: u16 = 231;
+///
+/// v232: the receive panadapter's floor follows the noise across zoom steps
+/// (#978). Nothing changes on the wire, but a receive frame's `db_floor` is now
+/// the floor it was drawn over, which differs from the one in `SpectrumConfig`
+/// by the resolution shift. A v231 client draws its dB axis from its own
+/// levels and fits against the moved floor, so it mislabels the axis and
+/// compounds the shift.
+pub const PROTO_VERSION: u16 = 232;
 const VERSION_BYTE: u8 = 0x13;
 
 #[derive(Debug, thiserror::Error)]
