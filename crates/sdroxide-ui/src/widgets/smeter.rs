@@ -1412,6 +1412,7 @@ fn led_edges(kind: &ScaleKind, width: f32) -> Vec<f32> {
         }
         _ => {
             let n = (width / LED_MIN_PITCH).floor().clamp(10.0, 120.0) as usize;
+            let n = n.max(1); // a NaN width casts to 0
             (0..=n).map(|i| i as f32 / n as f32).collect()
         }
     }
@@ -1426,7 +1427,7 @@ fn leds_lit(edges: &[f32], frac: f32) -> usize {
 
 /// The block a held peak at `frac` falls in.
 fn led_of(edges: &[f32], frac: f32) -> usize {
-    edges.windows(2).position(|w| frac < w[1]).unwrap_or(edges.len() - 2)
+    edges.windows(2).position(|w| frac < w[1]).unwrap_or(edges.len().saturating_sub(2))
 }
 
 /// Graduations under a bar row: ticks against the bar's bottom edge and the
