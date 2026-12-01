@@ -1820,7 +1820,10 @@ use sdroxide_types::{
 /// by the resolution shift. A v231 client draws its dB axis from its own
 /// levels and fits against the moved floor, so it mislabels the axis and
 /// compounds the shift.
-pub const PROTO_VERSION: u16 = 232;
+///
+/// v233: `RadioState` gains `rig_power_on`, inferred from live radio data and
+/// remote power requests, so every client's PWR toggle follows the same state.
+pub const PROTO_VERSION: u16 = 233;
 const VERSION_BYTE: u8 = 0x13;
 
 #[derive(Debug, thiserror::Error)]
@@ -2428,10 +2431,12 @@ mod tests {
             assert_eq!(&back, m);
         }
 
-        let m = ServerMsg::State(RadioState::default());
-        let bytes = encode(&m).unwrap();
-        let back: ServerMsg = decode(&bytes).unwrap();
-        assert_eq!(back, m);
+        for rig_power_on in [None, Some(false), Some(true)] {
+            let m = ServerMsg::State(RadioState { rig_power_on, ..RadioState::default() });
+            let bytes = encode(&m).unwrap();
+            let back: ServerMsg = decode(&bytes).unwrap();
+            assert_eq!(back, m);
+        }
 
         let m = ServerMsg::Profiles(vec!["Contest".into(), "DX".into()]);
         let back: ServerMsg = decode(&encode(&m).unwrap()).unwrap();

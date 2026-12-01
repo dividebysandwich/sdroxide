@@ -470,6 +470,9 @@ const SCOPE_MAIN_STALE: Duration = Duration::from_secs(10);
 /// the remote-client WebSocket.
 const METER_INTERVAL: Duration = Duration::from_millis(33);
 
+/// Let queued receive data drain after OFF before it can prove ON again.
+const RIG_POWER_OFF_SETTLE: Duration = Duration::from_secs(2);
+
 /// The longest the engine's thread will be held waiting for the external T/R
 /// switch's contacts before RF is let out.
 ///
@@ -3164,6 +3167,8 @@ struct Engine {
     /// no CAT key/unkey is sent. Host voice is fed only if the source confirms
     /// its selected modulation input accepts it.
     rig_tx: bool,
+    /// Ignore in-flight receive data briefly after requesting power-off.
+    rig_power_off_at: Option<Instant>,
     /// Whether the radio's own PTT is followed (`CatConfig::external_ptt`).
     allow_external_ptt: bool,
     /// ELAD only: mute the speakers for an over keyed at the radio itself
@@ -4988,6 +4993,7 @@ fn engine_thread(
         voice_blocks: 0,
         hw_ptt: false,
         rig_tx: false,
+        rig_power_off_at: None,
         allow_external_ptt: radio_cfg.cat.external_ptt == sdroxide_types::ExternalPtt::Allow,
         hl2_pa_default: radio_cfg.hpsdr.pa_enable,
         elad_mute_rig_tx: radio_cfg.cat.elad_mute_on_radio_ptt,
@@ -7039,11 +7045,24 @@ impl Engine {
         true
     }
 
+    fn observe_rig_power(&mut self, on: bool) {
+        if !self.caps.commands_rig_power
+            || (on && self.rig_power_off_at.is_some_and(|at| at.elapsed() < RIG_POWER_OFF_SETTLE))
+        {
+            return;
+        }
+        if self.state.rig_power_on != Some(on) {
+            self.state.rig_power_on = Some(on);
+            let _ = self.event_tx.send(RadioEvent::State(self.state.clone()));
+        }
+    }
+
     /// A change the CAT rig reported (operator moved the dial/mode on the
     /// radio). Reflect it in state WITHOUT re-commanding the rig — that would
     /// feed back through the serial poll.
     fn apply_control(&mut self, update: ControlUpdate) {
         match update {
+            ControlUpdate::RigPower(on) => self.observe_rig_power(on),
             ControlUpdate::Freq(hz) => {
                 // The rig reports its VFO, which in CW on a radio that keys its
                 // own transmitter is a sidetone above our dial — the offset this
@@ -8678,6 +8697,7 @@ impl Engine {
         let sweep = self.source.wide_spectrum_db(&mut bins).filter(|_| !bins.is_empty());
         self.wide_bins = bins;
         if let Some(window) = sweep {
+            self.observe_rig_power(true);
             self.wide_from_pano = false;
             self.wide_window = Some(window);
             self.wide_at = Instant::now();
@@ -10189,10 +10209,6 @@ impl Engine {
                     self.notice(&format!("The radio would not take {key} = {value}: {e}"));
                 }
             }
-            // The radio's own power switch. Nothing else here changes: what
-            // sdroxide believes about a radio that has just been switched off is
-            // the link's business to notice, and the reconnect that follows is
-            // what puts a radio switched back on into a known state.
             // The radio's own power step (the FDM-DUO's menu 34). The source
             // ignores it where the radio has none.
             SetRigPowerStep(code) => self.source.set_power_step(code),
@@ -10202,6 +10218,18 @@ impl Engine {
                 }
                 if let Err(e) = self.source.set_rig_power(on) {
                     warn!("switching the radio {}: {e}", if on { "on" } else { "off" });
+                    self.notice(&format!(
+                        "Could not request radio power {}: {e}",
+                        if on { "on" } else { "off" }
+                    ));
+                } else {
+                    self.rig_power_off_at = (!on).then(Instant::now);
+                    // OFF answers the click; ON must wait for actual radio
+                    // data rather than lighting for a queued wake command.
+                    if !on {
+                        self.state.rig_power_on = Some(false);
+                    }
+                    let _ = self.event_tx.send(RadioEvent::State(self.state.clone()));
                 }
             }
             // The radio's separate receiving antenna, in or out of circuit —

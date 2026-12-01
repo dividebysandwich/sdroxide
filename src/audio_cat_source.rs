@@ -1090,6 +1090,9 @@ impl IqSource for AudioCatSource {
             self.cat.set_freq(f);
         }
         let updates = self.cat.poll();
+        if !updates.is_empty() && self.cat.commands_rig_power() {
+            out.push(ControlUpdate::RigPower(true));
+        }
         // Anything at all from the rig is also the answer to "is there a radio
         // on the control port": a link that only came up later — the operator
         // switched the radio on, or plugged the cable in, after sdroxide

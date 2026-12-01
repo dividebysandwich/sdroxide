@@ -132,11 +132,16 @@ pub enum Error {
 enum Ctrl {
     /// A CI-V frame to put on the wire.
     Civ(Vec<u8>),
+    RigPower {
+        on: bool,
+        frames: Vec<Vec<u8>>,
+    },
     Shutdown,
 }
 
 struct Inner {
     alive: Arc<AtomicBool>,
+    standby: Arc<AtomicBool>,
     /// Received PCM, measured over the last second — the only way to notice
     /// that the radio granted a rate other than the one we asked for.
     measured_rate: Arc<AtomicU32>,
@@ -181,6 +186,7 @@ impl IcomNetDevice {
         let (ready_tx, ready_rx) = bounded::<Result<SessionInfo, Error>>(1);
 
         let alive = Arc::new(AtomicBool::new(true));
+        let standby = Arc::new(AtomicBool::new(false));
         let measured = Arc::new(AtomicU32::new(0));
 
         let session = SessionThread {
@@ -189,6 +195,7 @@ impl IcomNetDevice {
             local_ip,
             trace: trace.clone(),
             alive: alive.clone(),
+            standby: standby.clone(),
             measured: measured.clone(),
             ctrl_rx,
             civ_tx,
@@ -221,6 +228,7 @@ impl IcomNetDevice {
         Ok(IcomNetDevice {
             inner: Arc::new(Inner {
                 alive,
+                standby,
                 measured_rate: measured,
                 ctrl: ctrl_tx,
                 civ_rx,
@@ -252,6 +260,10 @@ impl IcomNetDevice {
         self.inner.alive.load(Ordering::Relaxed)
     }
 
+    pub fn is_standby(&self) -> bool {
+        self.inner.standby.load(Ordering::Relaxed)
+    }
+
     /// Take the receive audio ring. Available once.
     pub fn take_audio_rx(&self) -> Option<rtrb::Consumer<f32>> {
         self.inner.audio_rx.lock().unwrap_or_else(|e| e.into_inner()).take()
@@ -270,6 +282,15 @@ impl IcomNetDevice {
     /// which is what a rig that has been unplugged mid-command looks like.
     pub fn send_civ(&self, frame: Vec<u8>) {
         let _ = self.inner.ctrl.send(Ctrl::Civ(frame));
+    }
+
+    /// Send the caller's CI-V power sequence together with its standby intent.
+    /// Standby suspends audio-loss recovery, not the control-stream keepalives.
+    pub fn set_rig_power(&self, on: bool, frames: Vec<Vec<u8>>) -> Result<(), Error> {
+        if !self.is_alive() {
+            return Err(Error::Closed);
+        }
+        self.inner.ctrl.send(Ctrl::RigPower { on, frames }).map_err(|_| Error::Closed)
     }
 
     /// Frames the radio has sent. Each is one complete CI-V frame.
@@ -339,6 +360,7 @@ struct SessionThread {
     local_ip: Ipv4Addr,
     trace: Trace,
     alive: Arc<AtomicBool>,
+    standby: Arc<AtomicBool>,
     measured: Arc<AtomicU32>,
     ctrl_rx: Receiver<Ctrl>,
     civ_tx: Sender<Vec<u8>>,
@@ -436,6 +458,11 @@ impl SessionThread {
         // stopped and what the audio socket was receiving instead.
         let mut last_audio: Option<Instant> = None;
         let mut audio_stall: Option<(Instant, u64)> = None;
+        let mut power_changed_at: Option<Instant> = None;
+        let mut waking = false;
+        // A sleeping radio can authenticate and open its network streams
+        // without answering CI-V or sending PCM. Keep that wake path alive.
+        let mut audio_expected = false;
         // When the audio stream first answered, and when we last sent it
         // transmit audio: together with `last_audio`, the clock that
         // `AUDIO_LOST` runs against.
@@ -467,34 +494,61 @@ impl SessionThread {
             // --- commands from the source -----------------------------------
             loop {
                 match self.ctrl_rx.try_recv() {
-                    Ok(Ctrl::Civ(frame)) => {
-                        match civ.as_mut() {
-                            Some(c) if civ_ready => {
-                                send_civ(c, &frame, &mut civ_inner, &self.trace);
-                            }
-                            // The socket exists from the moment the radio names
-                            // its port, but it is not yet a session: the radio
-                            // discards a datagram carrying an id it never
-                            // issued. Hold on to the frame instead of writing it
-                            // into a conversation that has not started.
-                            _ if civ_pending.len() < CIV_PENDING_MAX => {
-                                civ_pending.push(frame);
-                            }
-                            _ => {
-                                if !civ_overflowed {
-                                    civ_overflowed = true;
+                    Ok(command) => {
+                        let frames = match command {
+                            Ctrl::Civ(frame) => vec![frame],
+                            Ctrl::RigPower { on, frames } => {
+                                let now = Instant::now();
+                                self.standby.store(!on, Ordering::Relaxed);
+                                power_changed_at = Some(now);
+                                waking = on;
+                                audio_expected = on;
+                                audio_stall = None;
+                                if on {
+                                    // Start a new receive clock, allowing the
+                                    // radio its connection timeout to boot.
+                                    last_audio = None;
+                                    last_tx_audio = None;
+                                    audio_up_at = Some(now);
+                                    self.trace
+                                        .note("power ON requested; waiting for receive audio");
+                                } else {
                                     self.trace.note(
-                                        "the CI-V stream has not come up; commands sent \
-                                         meanwhile are being dropped",
+                                        "power OFF requested; keeping the control session in standby",
                                     );
+                                }
+                                frames
+                            }
+                            Ctrl::Shutdown => {
+                                self.trace.note("shutdown requested");
+                                break 'session Ok(());
+                            }
+                        };
+                        for frame in frames {
+                            match civ.as_mut() {
+                                Some(c) if civ_ready => {
+                                    send_civ(c, &frame, &mut civ_inner, &self.trace);
+                                }
+                                // The socket exists from the moment the radio names
+                                // its port, but it is not yet a session: the radio
+                                // discards a datagram carrying an id it never
+                                // issued. Hold on to the frame instead of writing it
+                                // into a conversation that has not started.
+                                _ if civ_pending.len() < CIV_PENDING_MAX => {
+                                    civ_pending.push(frame);
+                                }
+                                _ => {
+                                    if !civ_overflowed {
+                                        civ_overflowed = true;
+                                        self.trace.note(
+                                            "the CI-V stream has not come up; commands sent \
+                                         meanwhile are being dropped",
+                                        );
+                                    }
                                 }
                             }
                         }
                         worked = true;
-                    }
-                    Ok(Ctrl::Shutdown) => {
-                        self.trace.note("shutdown requested");
-                        break 'session Ok(());
                     }
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => {
@@ -645,6 +699,23 @@ impl SessionThread {
                             worked = true;
                             if let Some(frame) = proto::parse_civ_data(&buf) {
                                 last_civ_data = Instant::now();
+                                if !audio_expected
+                                    && power_changed_at.is_none()
+                                    && info
+                                        .as_ref()
+                                        .is_some_and(|i| frame.get(3) == Some(&i.civ_address))
+                                    && matches!(
+                                        frame.get(4),
+                                        Some(0x00 | 0x01 | 0x03 | 0x04 | 0x27)
+                                    )
+                                {
+                                    audio_expected = true;
+                                    waking = true;
+                                    audio_up_at = Some(Instant::now());
+                                    self.trace.note(
+                                        "radio sent CI-V data; waiting for initial receive audio",
+                                    );
+                                }
                                 // The radio is answering, so the open request
                                 // and everything after it landed.
                                 civ_preamble.clear();
@@ -663,7 +734,8 @@ impl SessionThread {
                 // saying so — nothing arrives and nothing complains. Repeat it
                 // until CI-V data appears.
                 let now = Instant::now();
-                if now >= next_civ_open
+                if !self.standby.load(Ordering::Relaxed)
+                    && now >= next_civ_open
                     && now.duration_since(last_civ_data) > Duration::from_secs(2)
                 {
                     next_civ_open = now + Duration::from_millis(500);
@@ -714,6 +786,16 @@ impl SessionThread {
                             audio_ready = true;
                             audio_up_at.get_or_insert_with(Instant::now);
                             if let Some(payload) = proto::parse_audio_data(&buf) {
+                                audio_expected = true;
+                                waking = false;
+                                // In-flight audio immediately after OFF is
+                                // not a front-panel wake or a refused OFF.
+                                if self.standby.load(Ordering::Relaxed)
+                                    && power_changed_at.is_some_and(|t| t.elapsed() >= AUDIO_LOST)
+                                {
+                                    self.standby.store(false, Ordering::Relaxed);
+                                    self.trace.note("receive audio resumed from standby");
+                                }
                                 self.trace.audio_packet(payload.len());
                                 // The server's own audio counter, big-endian,
                                 // apart from the packet sequence: a server that
@@ -764,7 +846,9 @@ impl SessionThread {
                 if dups > 0 {
                     self.trace.audio_duplicates(dups);
                 }
-                if let Some(t) = last_audio
+                if !self.standby.load(Ordering::Relaxed)
+                    && !waking
+                    && let Some(t) = last_audio
                     && audio_stall.is_none()
                     && t.elapsed() >= AUDIO_STALL
                 {
@@ -786,20 +870,24 @@ impl SessionThread {
                 // it back, while pings and CI-V carry on, so the session looks
                 // healthy and the waterfall sits frozen. A new session reopens
                 // the capture, so end this one and let the source reconnect.
-                // Measured from the last audio — or from the stream coming up,
-                // for one that never delivered any — and never while we are
+                // Measured from the last audio, or an awake radio's first
+                // reply / an explicit ON request, and never while we are
                 // transmitting, when a radio may have nothing to send back.
                 let quiet_from =
                     [last_audio, audio_up_at, last_tx_audio].into_iter().flatten().max();
-                if let Some(t) = quiet_from
-                    && t.elapsed() >= AUDIO_LOST
+                let audio_timeout =
+                    if waking { self.opts.timeout.max(AUDIO_LOST) } else { AUDIO_LOST };
+                if !self.standby.load(Ordering::Relaxed)
+                    && audio_expected
+                    && let Some(t) = quiet_from
+                    && t.elapsed() >= audio_timeout
                 {
                     self.trace.note(format!(
                         "audio: nothing for {:.1} s with the session otherwise up; \
                          ending it so that it is reopened",
                         t.elapsed().as_secs_f64()
                     ));
-                    break 'session Err(Error::AudioStalled(AUDIO_LOST));
+                    break 'session Err(Error::AudioStalled(audio_timeout));
                 }
 
                 // Transmit whatever the engine has queued — but not before the

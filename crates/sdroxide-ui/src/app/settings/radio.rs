@@ -124,11 +124,8 @@ fn radio_rx_antenna_row(
 
 /// The radio's own power switch, for a control link that carries one.
 ///
-/// Two buttons rather than a toggle, because there is nothing here that *reads*
-/// the switch: a radio that is off answers nothing, so the only honest thing a
-/// toggle could show is the last thing it was told, and an operator away from
-/// the shack would be reading their own last click back. Two buttons say what
-/// they do and claim nothing about what the radio is currently doing.
+/// Explicit commands let the operator retry even when the top-bar toggle's
+/// inferred state differs from the radio's actual state.
 fn radio_power_row(
     ui: &mut egui::Ui,
     caps: Option<&sdroxide_types::DeviceCaps>,

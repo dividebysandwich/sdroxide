@@ -414,6 +414,98 @@ fn an_unknown_model_says_the_operator_must_set_the_menu_item() {
 }
 
 #[test]
+fn connecting_in_standby_keeps_the_wake_path_alive() {
+    let sim = Sim::start(SimOptions {
+        initially_on: false,
+        power_on_delay: Duration::from_secs(3),
+        scope: false,
+        ..Default::default()
+    })
+    .unwrap();
+    let dev = connect(&sim, |_| {}).expect("connect in standby");
+    let mut rx = dev.take_audio_rx().expect("an rx ring");
+    dev.send_civ(vec![0xfe, 0xfe, 0xb6, 0xe0, 0x03, 0xfd]);
+    // An ACK from the standby control receiver is not live radio data.
+    dev.send_civ(vec![0xfe, 0xfe, 0xb6, 0xe0, 0x18, 0x00, 0xfd]);
+    wait_for("standby ACK", Duration::from_secs(1), || {
+        dev.civ_frames().try_iter().any(|f| f.get(4) == Some(&0xfb))
+    });
+    let connected_at = Instant::now();
+    while connected_at.elapsed() < Duration::from_secs(6) {
+        assert!(dev.is_alive(), "a sleeping radio must remain reachable for ON");
+        assert!(rx.pop().is_err(), "standby must not produce receive audio");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    dev.set_rig_power(true, vec![vec![0xfe; 150], vec![0xfe, 0xfe, 0xb6, 0xe0, 0x18, 0x01, 0xfd]])
+        .expect("wake a radio that was already asleep at connect");
+    wait_for("receive audio after cold wake", Duration::from_secs(5), || {
+        assert!(dev.is_alive(), "the receive watchdog interrupted wake");
+        rx.pop().is_ok()
+    });
+    assert!(sim.powered_on());
+}
+
+#[test]
+fn a_radio_that_answers_civ_but_never_sends_audio_still_ends_the_session() {
+    let sim = Sim::start(SimOptions {
+        audio_for: Some(Duration::ZERO),
+        scope: false,
+        ..Default::default()
+    })
+    .unwrap();
+    let dev = connect(&sim, |_| {}).expect("connect");
+    dev.send_civ(vec![0xfe, 0xfe, 0xb6, 0xe0, 0x03, 0xfd]);
+    wait_for("frequency reply", Duration::from_secs(1), || {
+        dev.civ_frames().try_iter().any(|f| f.get(4) == Some(&0x03))
+    });
+    wait_for("initial audio failure recovery", Duration::from_secs(7), || !dev.is_alive());
+    assert!(dev.trace().dump().contains("ending it so that it is reopened"));
+}
+
+#[test]
+fn standby_keeps_control_alive_and_wake_allows_boot_time_then_rearms_the_watchdog() {
+    let sim = Sim::start(SimOptions {
+        audio_for: Some(Duration::from_millis(300)),
+        power_on_delay: Duration::from_secs(3),
+        scope: false,
+        ..Default::default()
+    })
+    .unwrap();
+    let dev = connect(&sim, |_| {}).expect("connect");
+    let mut rx = dev.take_audio_rx().expect("an rx ring");
+    wait_for("initial audio", Duration::from_secs(3), || rx.pop().is_ok());
+
+    dev.set_rig_power(false, vec![vec![0xfe, 0xfe, 0xb6, 0xe0, 0x18, 0x00, 0xfd]])
+        .expect("power OFF");
+    wait_for("standby", Duration::from_secs(1), || !sim.powered_on() && dev.is_standby());
+    let standby_at = Instant::now();
+    while standby_at.elapsed() < Duration::from_secs(3) {
+        while rx.pop().is_ok() {}
+        assert!(dev.is_alive(), "intentional standby must not end the session");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    dev.set_rig_power(true, vec![vec![0xfe; 150], vec![0xfe, 0xfe, 0xb6, 0xe0, 0x18, 0x01, 0xfd]])
+        .expect("power ON");
+    wait_for("wake command", Duration::from_secs(1), || sim.powered_on() && !dev.is_standby());
+    let wake_at = Instant::now();
+    wait_for("audio after boot", Duration::from_secs(5), || {
+        assert!(dev.is_alive(), "the two-second audio watchdog interrupted boot");
+        rx.pop().is_ok()
+    });
+    assert!(wake_at.elapsed() >= Duration::from_secs(2), "boot delay was not exercised");
+
+    // The simulator's capture stops again after boot; that is no longer standby.
+    wait_for("genuine audio stall recovery after wake", Duration::from_secs(6), || !dev.is_alive());
+    assert!(dev.trace().dump().contains("ending it so that it is reopened"));
+    assert!(matches!(
+        dev.set_rig_power(true, vec![vec![0xfe, 0xfe, 0xb6, 0xe0, 0x18, 0x01, 0xfd]]),
+        Err(Error::Closed)
+    ));
+}
+
+#[test]
 fn a_radio_that_stops_sending_audio_ends_the_session_so_it_is_reopened() {
     // The X6100's built-in wfview server (#904): its audio capture dies for
     // good, while pings, CI-V and the scope carry on. Nothing in the session

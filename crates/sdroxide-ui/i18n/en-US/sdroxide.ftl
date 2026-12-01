@@ -2309,6 +2309,7 @@ topbar-radio-s-own-power-switch =
     For ON to reach anything the radio's control end has to stay awake while it is off: Network Control over the LAN, or a CI-V port still fed from the mains on a set switched off at the front.
 topbar-switch-radio = Switch the radio on
 topbar-switch-radio-off-audio-meters = Switch the radio off. The audio and the meters stop with it.
+topbar-rig-power-state-hint = Highlighted for ON, inferred from fresh radio data. An OFF request clears the highlight; an ON request waits for the radio to respond. Unlit also covers an unknown initial state. Missing audio or spectrum alone does not mean OFF. This is not guaranteed power-state readback. Click to request the opposite state; Settings offers explicit ON/OFF commands to retry.
 topbar-div-cancel-hint = CANCEL: the second aerial is subtracted from the first, in the gain, phase and delay that line a local noise source up on both — a noise-cancelling phaser in DSP. Click: COMBINE.
 topbar-div-combine-hint = COMBINE: the two aerials are added in the phase that reinforces, weighted by how well each hears — diversity reception, which fills in fades. Click: CANCEL.
 topbar-hold = HOLD

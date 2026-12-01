@@ -93,6 +93,9 @@ pub fn lo_offset_for(rate: f64, analog_bw: f64) -> f64 {
 /// hardware).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ControlUpdate {
+    /// Rig power reported by the radio, or ON inferred from fresh radio data.
+    /// Sound-card capture alone is not evidence: USB audio can run in standby.
+    RigPower(bool),
     Freq(f64),
     Mode(Mode),
     /// TX drive the rig reports, as a 0..1 fraction (see
