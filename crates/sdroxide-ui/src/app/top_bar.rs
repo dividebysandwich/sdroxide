@@ -4606,6 +4606,39 @@ impl SdroxideApp {
                     boost_db: r.sk_filter_boost_db,
                 });
             }
+            // SAM-MRC beside HUM and SK, greyed out outside SAM. One switch:
+            // on is MRC+NR, off is classic SAM (both sidebands, equal weight).
+            // DSB as a choice of its own, USB, LSB, plain MRC and the τ steps
+            // left the control; the engine keeps every mode, so a state saved
+            // on one of them still plays and shows the chip off until it is
+            // clicked.
+            // Why: HDZ 2026-11-16: "die SAM-Implementation ist nicht gut,
+            //      machst du das als Toggle-Knopf"; "0.2 sek wäre universell".
+            // Why: HDZ 2026-11-29: "je einfacher desto besser, weil die leute
+            //      klicken meist nur einen filter ein und aus, und wenn er
+            //      hilft ist es gut".
+            // Why no Grad rail: HDZ 2026-12-01: "mach doch das mrc nur an und
+            //      aus, den grad brauchen wir doch nicht mehr", "der mem
+            //      specher kann weg".
+            // Why here and not a row of its own: HDZ 2026-12-01: "kannst du
+            //      das MRC zu den Filtern packen und dann den Chip SAM-MRC
+            //      nennen? dann braucht der dialog weniger platz".
+            let sam = rx.mode == Mode::Sam;
+            ui.add_enabled_ui(sam, |ui| {
+                use sdroxide_types::SamSideband as S;
+                let on = matches!(rx.sam_sideband, S::Mrc | S::MrcNr);
+                if crate::chrome::chip(ui, on, tr!("topbar-sam-mrc-chip"))
+                    .on_hover_text(tr!("topbar-sam-mrc-hint"))
+                    .clicked()
+                {
+                    let sideband = if on { S::Both } else { S::MrcNr };
+                    let tau_s = sdroxide_types::SAM_MRC_DEFAULT_TAU_S;
+                    let r = &mut self.state.rx[0]; // optimistic echo
+                    r.sam_sideband = sideband;
+                    r.sam_mrc_tau_s = tau_s;
+                    cmds.push(Command::SetSamSideband { rx: RxId::Main, sideband, tau_s });
+                }
+            });
         });
 
         // FM-Decrackle: its own row (HDZ 2026-11-10: "baue einen Schalter in NR
@@ -4644,44 +4677,6 @@ impl SdroxideApp {
                     r.fm_deemph = deemph;
                     r.fm_decrackle_dip = dip;
                     cmds.push(Command::SetFmDecrackle { rx: RxId::Main, on, deemph, dip });
-                }
-            });
-        });
-
-        // SAM: its own row, greyed out outside SAM. One switch: MRC on is
-        // MRC+NR, off is classic SAM (both sidebands, equal weight).
-        // DSB as a choice of its own, USB, LSB, plain MRC and the τ steps left
-        // the row; the engine keeps every mode, so a state saved on one of
-        // them still plays and shows MRC off until it is clicked.
-        // Why: HDZ 2026-11-16: "die SAM-Implementation ist nicht gut, machst du
-        //      das als Toggle-Knopf"; "0.2 sek wäre universell".
-        // Why: HDZ 2026-11-29: "ich benutze dsb, usb, lsb eigentlich nie,
-        //      mrc-NR und MRCMEM sind doch durch den amount regler ineinander
-        //      geführt"; "je einfacher desto besser, weil die leute klicken
-        //      meist nur einen filter ein und aus, und wenn er hilft ist es gut".
-        // Why no Grad rail: HDZ 2026-12-01: "mach doch das mrc nur an und
-        //      aus, den grad brauchen wir doch nicht mehr", "der mem specher
-        //      kann weg" — the pattern memory it steered went with it.
-        crate::chrome::menu_caption(ui, &tr!("topbar-sam-sideband"));
-        let sam = self.state.rx[0].mode == Mode::Sam;
-        ui.add_enabled_ui(sam, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                use sdroxide_types::SamSideband as S;
-                let now = self.state.rx[0].sam_sideband;
-                let on = matches!(now, S::Mrc | S::MrcNr);
-                let mut want = None;
-                if crate::chrome::chip(ui, on, tr!("topbar-sam-mrc-chip"))
-                    .on_hover_text(tr!("topbar-sam-mrc-hint"))
-                    .clicked()
-                {
-                    want = Some(if on { S::Both } else { S::MrcNr });
-                }
-                if let Some(sideband) = want {
-                    let tau_s = sdroxide_types::SAM_MRC_DEFAULT_TAU_S;
-                    let r = &mut self.state.rx[0]; // optimistic echo
-                    r.sam_sideband = sideband;
-                    r.sam_mrc_tau_s = tau_s;
-                    cmds.push(Command::SetSamSideband { rx: RxId::Main, sideband, tau_s });
                 }
             });
         });

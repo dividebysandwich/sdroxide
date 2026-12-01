@@ -741,7 +741,7 @@ menu. Ordinary dragging and keyboard adjustment still work.
   whistle (issue #434).
 - **NR** — noise reduction on the audio, with six selectable engines. The button
   always reads just `NR` and lights when anything in its picker works on the
-  audio — an engine, **HUM** or **SK**, **DECRACKLE** in NFM, **MRC** in SAM — that
+  audio — an engine, **HUM** or **SK**, **DECRACKLE** in NFM, **SAM-MRC** in SAM — that
   is all it tells you, and it never changes width under the buttons beside it.
   Click it for a picker with an **Engine** row and a **Strength** row, which is
   where you both read back what is running and change it, so any setting is two
@@ -834,22 +834,9 @@ menu. Ordinary dragging and keyboard adjustment still work.
     the audio by about 21 ms and runs behind the NR engine and so behind the
     AGC: the filter only takes level away and nothing there puts it back, so
     its output is lifted by 6 dB, softly limited under full scale.
-  - **FM-DECRACKLE** (NFM only, greyed out in other modes) — a row of its own
-    for the crackle of a weak FM signal. Below the FM threshold the noise now
-    and then swings the received phase a whole turn round, and a plain
-    discriminator turns each turn into a click; on a weak CB or 2 m station
-    that is the "fireworks" under the voice. **DECRACKLE** finds those slips
-    in a ring buffer about a millisecond either side — the phase jumps by a
-    full turn *and* the signal's magnitude dips almost to zero — and repairs
-    the frequency over them; it delays the audio by about 1.3 ms and leaves a
-    clean signal alone. **DE-EMPH** is the 6 dB per octave de-emphasis above
-    300 Hz that matches a voice transmitter's pre-emphasis: less hiss, a
-    darker voice; switch it off for a transmitter without pre-emphasis. The
-    slider is the **sensitivity**, 0.1 to 0.6: how deep the magnitude must dip,
-    as a share of its mean, for a jump to count as a slip; 0.2 is the start,
-    higher repairs more. All three are remembered for NFM.
-  - **SAM** (SAM only, greyed out in other modes) — a row of its own with
-    one switch, **MRC**. With MRC off the detector
+  - **SAM-MRC** (SAM only, greyed out in other modes) — a switch beside
+    **HUM** and **SK**; MRC is maximal-ratio combining, the diversity
+    combiner of Kahn (1954) and Brennan (1959). With it off the detector
     is classic SAM, both sidebands with equal weight. MRC works against the
     fading of a skywave AM station.
     Two paths a millisecond apart turn the channel into a comb of notches
@@ -868,7 +855,21 @@ menu. Ordinary dragging and keyboard adjustment still work.
     The carrier loop steers in proportion to the carrier's level, so it
     stays on frequency while the carrier is faded. MRC delays the audio by
     about 27 ms.
-    MRC is remembered for SAM.
+    SAM-MRC is remembered for SAM.
+  - **FM-DECRACKLE** (NFM only, greyed out in other modes) — a row of its own
+    for the crackle of a weak FM signal. Below the FM threshold the noise now
+    and then swings the received phase a whole turn round, and a plain
+    discriminator turns each turn into a click; on a weak CB or 2 m station
+    that is the "fireworks" under the voice. **DECRACKLE** finds those slips
+    in a ring buffer about a millisecond either side — the phase jumps by a
+    full turn *and* the signal's magnitude dips almost to zero — and repairs
+    the frequency over them; it delays the audio by about 1.3 ms and leaves a
+    clean signal alone. **DE-EMPH** is the 6 dB per octave de-emphasis above
+    300 Hz that matches a voice transmitter's pre-emphasis: less hiss, a
+    darker voice; switch it off for a transmitter without pre-emphasis. The
+    slider is the **sensitivity**, 0.1 to 0.6: how deep the magnitude must dip,
+    as a share of its mean, for a jump to count as a slip; 0.2 is the start,
+    higher repairs more. All three are remembered for NFM.
 
 - **BIN** (CW and SSB) — **binaural** audio: the receive passband spread across
   the two ears, so that a signal's *pitch* becomes a *direction*. Whatever sits
