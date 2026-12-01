@@ -6171,3 +6171,23 @@ settings-radio-perseus-below-1-5-mhz = Yalnızca alım. 1,5 MHz altında ön se�
 settings-radio-dither-hover = ADC'de donanım dithering: en alt bitler doğrusal kalsın diye biraz gürültü ekler. Sessiz bant için kapalı, daha temiz ölçüm için açık.
 
 settings-radio-preamp-hover = ADC'nin ön yükselticisi: alıcının ikinci kazanç katı, yaklaşık 10 dB. Sessiz bir bant gerekmiyorsa kapalı: gürültü tabanını sinyalle birlikte yükseltir.
+
+topbar-changed-cw-peak = CW tepe
+
+topbar-caption-cw-peak = CW tepe
+
+topbar-apf-width = genişlik
+
+topbar-apf-gain = yükseltme
+
+topbar-apf-off-hover = CW tepe filtresi (APF) — CW tonundaki sinyali gürültünün ve komşularının üstüne çıkarır. Açmak için tıklayın
+
+topbar-apf-on-hover = CW tepe filtresi: { $width } Hz genişliğinde, tonu { $gain } dB yükseltiyor. Ayarları için tıklayın
+
+topbar-apf-hint = CW tonuna ortalanır ve onu izler. AGC'den önce; kod çözücüler sinyali geldiği gibi duymaya devam eder.
+
+topbar-apf-rig-audio-hover = CW tepe filtresi — bu telsizde yok: duyduğunuz cihazın kendi sesi, filtre ise burada demodüle edilen ses üzerinde çalışır
+
+topbar-apf-on = açık
+
+topbar-apf-remembered = { $mode } için hatırlanır — her mod kendi ayarını korur.

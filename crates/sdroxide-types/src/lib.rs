@@ -315,7 +315,7 @@ pub use speech::{
 pub use spot::{Spot, SpotKind, TCI_SPOT_LIFETIME_SECS};
 pub use sstv::{SstvMode, SstvStatus};
 pub use state::{
-    AtuCommandError, AtuState, AtuStatus, CESSB_MAX_DB, FM_DECRACKLE_DEFAULT_DIP,
+    AtuCommandError, AtuState, AtuStatus, CESSB_MAX_DB, CwPeak, FM_DECRACKLE_DEFAULT_DIP,
     FM_DECRACKLE_DIP_RANGE, MAX_DECIMATION, MAX_MANUAL_GAIN_DB, MIN_DECIMATED_RATE_HZ, OffsetState,
     RadioState, RxId, RxState, SAM_MEM_BOOST_RANGE, SAM_MEM_DEFAULT_BOOST, SAM_MRC_DEFAULT_TAU_S,
     SAM_MRC_TAU_CHOICES_S, SK_FILTER_BOOST_RANGE_DB, SK_FILTER_CLOSE_RANGE_S,

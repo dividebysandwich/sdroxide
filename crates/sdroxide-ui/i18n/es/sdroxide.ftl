@@ -6171,3 +6171,23 @@ settings-radio-perseus-below-1-5-mhz = Solo recepción. Por debajo de 1,5 MHz el
 settings-radio-dither-hover = Dithering por hardware en el CAD: un poco de ruido añadido para que sus bits bajos sean lineales. Apagado para una banda silenciosa, encendido para una medición más limpia.
 
 settings-radio-preamp-hover = El preamplificador del CAD: la segunda etapa de ganancia del receptor, unos 10 dB. Apagado salvo que una banda silenciosa lo necesite: sube el ruido de fondo junto con la señal.
+
+topbar-changed-cw-peak = pico CW
+
+topbar-caption-cw-peak = Pico CW
+
+topbar-apf-width = ancho
+
+topbar-apf-gain = realce
+
+topbar-apf-off-hover = Filtro de pico CW (APF) — realza la señal en el tono de CW por encima del ruido y de las vecinas. Haga clic para abrir
+
+topbar-apf-on-hover = Filtro de pico CW: { $width } Hz de ancho, realza el tono { $gain } dB. Haga clic para sus ajustes
+
+topbar-apf-hint = Centrado en el tono de CW y lo sigue. Antes del AGC; los decodificadores siguen oyendo la señal tal como llegó.
+
+topbar-apf-rig-audio-hover = Filtro de pico CW — no en esta radio: lo que oye es el audio del propio equipo, y el filtro actúa sobre el audio demodulado aquí
+
+topbar-apf-on = activado
+
+topbar-apf-remembered = Recordado para { $mode } — cada modo conserva el suyo.

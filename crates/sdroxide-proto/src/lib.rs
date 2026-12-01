@@ -1820,7 +1820,12 @@ use sdroxide_types::{
 /// by the resolution shift. A v231 client draws its dB axis from its own
 /// levels and fits against the moved floor, so it mislabels the axis and
 /// compounds the shift.
-pub const PROTO_VERSION: u16 = 232;
+///
+/// v233: **the CW peak filter.** [`sdroxide_types::RxState`] gains `cw_peak`
+/// ([`sdroxide_types::CwPeak`]: on, width, gain) at its tail, and `Command`
+/// gains `SetCwPeak` (each part optional) last. `RxState` rides `RadioState`, so a v232 peer reads
+/// the whole state out of step.
+pub const PROTO_VERSION: u16 = 233;
 const VERSION_BYTE: u8 = 0x13;
 
 #[derive(Debug, thiserror::Error)]
@@ -3264,6 +3269,41 @@ mod tests {
                 ClientMsg::Command(Command::SetRadioConfig { cfg: Box::new(cfg.clone()), reopen });
             assert_eq!(decode::<ClientMsg>(&encode(&c).unwrap()).unwrap(), c);
         }
+    }
+
+    /// The CW peak filter crosses the wire both ways: the command, and the
+    /// receiver field that tells a remote client where it is. Set away from
+    /// its default on both receivers, so a field that decoded into its default
+    /// would fail here rather than pass silently.
+    #[test]
+    fn roundtrip_cw_peak() {
+        let peak = sdroxide_types::CwPeak { on: true, width_hz: 50.0, gain_db: 12.5 };
+        for rx in [sdroxide_types::RxId::Main, sdroxide_types::RxId::Sub] {
+            let m = ClientMsg::Command(Command::SetCwPeak {
+                rx,
+                on: Some(true),
+                width_hz: Some(50.0),
+                gain_db: Some(12.5),
+            });
+            assert_eq!(decode::<ClientMsg>(&encode(&m).unwrap()).unwrap(), m);
+            // A part left out stays left out, rather than decoding as a value.
+            let m = ClientMsg::Command(Command::SetCwPeak {
+                rx,
+                on: None,
+                width_hz: Some(110.0),
+                gain_db: None,
+            });
+            assert_eq!(decode::<ClientMsg>(&encode(&m).unwrap()).unwrap(), m);
+        }
+        let mut state = RadioState::default();
+        state.rx[0].cw_peak = peak;
+        state.rx[1].cw_peak = sdroxide_types::CwPeak { on: true, width_hz: 180.0, gain_db: 3.0 };
+        let st = ServerMsg::State(state.clone());
+        let back = decode::<ServerMsg>(&encode(&st).unwrap()).unwrap();
+        assert_eq!(back, st);
+        let ServerMsg::State(back) = back else { panic!("not a state") };
+        assert_eq!(back.rx[0].cw_peak, peak);
+        assert_ne!(back.rx[1].cw_peak, sdroxide_types::CwPeak::default());
     }
 
     /// The per-mode transmit-audio level, over the wire in both directions

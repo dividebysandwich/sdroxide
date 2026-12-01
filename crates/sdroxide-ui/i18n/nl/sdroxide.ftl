@@ -6180,3 +6180,23 @@ settings-radio-perseus-below-1-5-mhz = Alleen ontvangst. Onder 1,5 MHz wordt het
 settings-radio-dither-hover = Hardware-dithering in de ADC: een beetje ruis erbij zodat de laagste bits lineair blijven. Uit voor een stille band, aan voor een schonere meting.
 
 settings-radio-preamp-hover = De voorversterker van de ADC — de tweede versterkertrap van de ontvanger, ongeveer 10 dB. Uit tenzij een stille band hem nodig heeft: hij tilt de ruisvloer mee met het signaal.
+
+topbar-changed-cw-peak = CW-piek
+
+topbar-caption-cw-peak = CW-piek
+
+topbar-apf-width = breedte
+
+topbar-apf-gain = versterking
+
+topbar-apf-off-hover = CW-piekfilter (APF) — tilt het signaal op de CW-toonhoogte boven de ruis en de buren uit. Klik om te openen
+
+topbar-apf-on-hover = CW-piekfilter: { $width } Hz breed, tilt de toonhoogte { $gain } dB op. Klik voor de instellingen
+
+topbar-apf-hint = Gecentreerd op de CW-toonhoogte en volgt die. Vóór de AGC; de decoders horen het signaal nog zoals het binnenkwam.
+
+topbar-apf-rig-audio-hover = CW-piekfilter — niet op deze radio: wat u hoort is de eigen audio van het toestel, en het filter werkt op hier gedemoduleerde audio
+
+topbar-apf-on = aan
+
+topbar-apf-remembered = Onthouden voor { $mode } — elke modus houdt zijn eigen instelling.

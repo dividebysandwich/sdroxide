@@ -6682,3 +6682,23 @@ settings-radio-perseus-below-1-5-mhz = Nur Empfang. Unterhalb von 1,5 MHz wird d
 settings-radio-dither-hover = Hardware-Dithering im ADC: etwas Rauschen, damit die untersten Bits linear bleiben. Aus für ein stilles Band, an für eine sauberere Messung.
 
 settings-radio-preamp-hover = Der Vorverstärker des ADC — die zweite Verstärkerstufe des Empfängers, etwa 10 dB. Aus, außer ein stilles Band braucht ihn: er hebt den Rauschteppich mit dem Signal.
+
+topbar-changed-cw-peak = CW-Peak
+
+topbar-caption-cw-peak = CW-Peak
+
+topbar-apf-width = Breite
+
+topbar-apf-gain = Anhebung
+
+topbar-apf-off-hover = CW-Peakfilter (APF) — hebt das Signal auf der CW-Tonhöhe über das Rauschen und die Nachbarn. Zum Öffnen klicken
+
+topbar-apf-on-hover = CW-Peakfilter: { $width } Hz breit, hebt die Tonhöhe um { $gain } dB an. Für die Einstellungen klicken
+
+topbar-apf-hint = Auf der CW-Tonhöhe zentriert und folgt ihr. Vor der AGC; die Decoder hören das Signal weiterhin so, wie es ankam.
+
+topbar-apf-rig-audio-hover = CW-Peakfilter — nicht bei diesem Funkgerät: Sie hören das Audio des Geräts selbst, und der Filter arbeitet auf dem hier demodulierten Audio
+
+topbar-apf-on = an
+
+topbar-apf-remembered = Gemerkt für { $mode } — jeder Modus behält seinen eigenen.

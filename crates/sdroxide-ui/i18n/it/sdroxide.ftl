@@ -6190,3 +6190,23 @@ settings-radio-perseus-below-1-5-mhz = Solo ricezione. Sotto 1,5 MHz il preselet
 settings-radio-dither-hover = Dithering hardware nell'ADC: un po' di rumore aggiunto perché i bit bassi restino lineari. Spento per una banda silenziosa, acceso per una misura più pulita.
 
 settings-radio-preamp-hover = Il preamplificatore dell'ADC: il secondo stadio di guadagno del ricevitore, circa 10 dB. Spento salvo che una banda silenziosa lo richieda: alza il fondo di rumore insieme al segnale.
+
+topbar-changed-cw-peak = picco CW
+
+topbar-caption-cw-peak = Picco CW
+
+topbar-apf-width = larghezza
+
+topbar-apf-gain = esaltazione
+
+topbar-apf-off-hover = Filtro di picco CW (APF) — solleva il segnale alla nota CW sopra il rumore e le stazioni vicine. Clicca per aprire
+
+topbar-apf-on-hover = Filtro di picco CW: largo { $width } Hz, solleva la nota di { $gain } dB. Clicca per le impostazioni
+
+topbar-apf-hint = Centrato sulla nota CW e la segue. Prima dell'AGC; i decodificatori sentono ancora il segnale così come è arrivato.
+
+topbar-apf-rig-audio-hover = Filtro di picco CW — non su questa radio: ciò che senti è l'audio dell'apparato stesso, e il filtro agisce sull'audio demodulato qui
+
+topbar-apf-on = on
+
+topbar-apf-remembered = Ricordato per { $mode } — ogni modo mantiene il suo.

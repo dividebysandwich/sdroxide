@@ -1191,6 +1191,8 @@ impl Mode {
             sk_filter_width: Some(crate::SK_FILTER_DEFAULT_WIDTH),
             sk_filter_after_nr: Some(crate::SK_FILTER_DEFAULT_AFTER_NR),
             sk_filter_boost_db: Some(crate::SK_FILTER_DEFAULT_BOOST_DB),
+            // The CW peak filter: off, at its middling width and lift.
+            cw_peak: Some(crate::CwPeak::default()),
         }
     }
 

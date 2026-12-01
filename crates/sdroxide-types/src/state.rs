@@ -186,6 +186,55 @@ pub struct RxState {
     //      kleinste einheit zurückfallen".
     #[serde(default = "sam_mem_default_boost")]
     pub sam_mem_boost: f32,
+    /// The CW peak filter (APF): a narrow audio peak centred on the CW pitch,
+    /// lifting the signal being copied above the noise and its neighbours.
+    /// CW only, per receiver and per mode like the notch; off until the
+    /// operator switches it on.
+    #[serde(default)]
+    pub cw_peak: CwPeak,
+}
+
+/// The CW peak filter's setting — see [`RxState::cw_peak`].
+///
+/// A peaking bell on the demodulated audio, centred on the middle of the CW
+/// passband, which is the sidetone pitch (the engine keeps the passband there),
+/// so it follows the pitch without a frequency of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct CwPeak {
+    pub on: bool,
+    /// The bell's width in Hz (its bandwidth, pitch ÷ Q).
+    pub width_hz: f32,
+    /// How far the bell lifts the pitch, in dB.
+    pub gain_db: f32,
+}
+
+impl Default for CwPeak {
+    fn default() -> Self {
+        CwPeak { on: false, width_hz: 100.0, gain_db: 6.0 }
+    }
+}
+
+impl CwPeak {
+    /// The widths offered, in Hz: narrow enough to pick one signal out of a
+    /// pile-up, wide enough to keep a drifting one.
+    pub const WIDTH_HZ_RANGE: std::ops::RangeInclusive<f32> = 20.0..=200.0;
+    /// The lift offered, in dB. Ahead of the AGC, so a large lift is levelled
+    /// rather than played louder.
+    pub const GAIN_DB_RANGE: std::ops::RangeInclusive<f32> = 1.0..=20.0;
+
+    /// This setting with its width and gain kept inside the ranges offered —
+    /// a client's value is stored in `modeprofiles.json` and laid on the
+    /// filter again at every mode change.
+    pub fn clamped(self) -> Self {
+        let clamp = |v: f32, r: std::ops::RangeInclusive<f32>| {
+            if v.is_finite() { v.clamp(*r.start(), *r.end()) } else { *r.start() }
+        };
+        CwPeak {
+            on: self.on,
+            width_hz: clamp(self.width_hz, Self::WIDTH_HZ_RANGE),
+            gain_db: clamp(self.gain_db, Self::GAIN_DB_RANGE),
+        }
+    }
 }
 
 /// MRC's averaging times on offer, and the one to start with.
@@ -370,6 +419,7 @@ impl RxState {
             sam_sideband: SamSideband::Mrc,
             sam_mrc_tau_s: SAM_MRC_DEFAULT_TAU_S,
             sam_mem_boost: SAM_MEM_DEFAULT_BOOST,
+            cw_peak: CwPeak::default(),
         }
     }
 }

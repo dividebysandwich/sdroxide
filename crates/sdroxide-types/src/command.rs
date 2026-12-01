@@ -1364,4 +1364,21 @@ pub enum Command {
         rx: RxId,
         boost: f32,
     },
+
+    /// Change a receiver's CW peak filter — see [`crate::RxState::cw_peak`].
+    /// Remembered for the mode in force, like the notch.
+    ///
+    /// Each part is optional, and a `None` leaves that part as the engine
+    /// has it. A whole `CwPeak` built from a client's copy of the state would
+    /// undo a change still on its way: rigctl's `U APF 1` and `L APF 0.5` sent
+    /// together, the second built before the first had landed, switched the
+    /// filter back off.
+    ///
+    /// Appended for the usual reason — postcard numbers variants by position.
+    SetCwPeak {
+        rx: RxId,
+        on: Option<bool>,
+        width_hz: Option<f32>,
+        gain_db: Option<f32>,
+    },
 }
