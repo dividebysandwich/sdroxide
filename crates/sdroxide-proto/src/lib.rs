@@ -1820,7 +1820,9 @@ use sdroxide_types::{
 /// by the resolution shift. A v231 client draws its dB axis from its own
 /// levels and fits against the moved floor, so it mislabels the axis and
 /// compounds the shift.
-pub const PROTO_VERSION: u16 = 232;
+///
+/// v233: `RelayChannel` gains opt-in `band_routed` selection for on-air roles.
+pub const PROTO_VERSION: u16 = 233;
 const VERSION_BYTE: u8 = 0x13;
 
 #[derive(Debug, thiserror::Error)]
@@ -3043,10 +3045,9 @@ mod tests {
         sdroxide_types::StationConfig::default()
     }
 
-    /// The T/R switch's configuration, both ways, with a band decoder in it
-    /// (issue #442). The role and the band table are its newest parts, and a
-    /// row that decoded onto the wrong band or into the wrong word would
-    /// switch the wrong filter. Filled in rather than defaulted, for
+    /// The T/R configuration, both ways, with all-band protection, a decoder
+    /// and a band-routed amplifier. A lost scope or misdecoded mask would
+    /// switch the wrong contact. Filled in rather than defaulted, for
     /// `roundtrip_radio_config`'s reason.
     #[test]
     fn roundtrip_relay_config() {
@@ -3065,6 +3066,7 @@ mod tests {
                     active_high: true,
                     lead_ms: 15,
                     hold_ms: 30,
+                    band_routed: false,
                 },
                 RelayChannel {
                     index: 4,
@@ -3073,10 +3075,20 @@ mod tests {
                     active_high: false,
                     lead_ms: 8,
                     hold_ms: 12,
+                    band_routed: false,
+                },
+                RelayChannel {
+                    index: 2,
+                    role: RelayRole::Amplifier,
+                    label: "20 m PA".into(),
+                    active_high: true,
+                    lead_ms: 5,
+                    hold_ms: 0,
+                    band_routed: true,
                 },
             ],
             band_table: vec![
-                RelayBandRow { band: Band::M20, rx_mask: 0b1000, tx_mask: 0b1000 },
+                RelayBandRow { band: Band::M20, rx_mask: 0b1000, tx_mask: 0b1010 },
                 RelayBandRow { band: Band::Gen, rx_mask: 0, tx_mask: 0b1000 },
             ],
             ..RelayConfig::default()
