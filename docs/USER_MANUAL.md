@@ -860,7 +860,8 @@ menu. Ordinary dragging and keyboard adjustment still work.
     (maximal-ratio combining, averaged over 0.2 s), so where one sideband is
     in a notch the other carries that frequency; on a channel without
     fading it sounds like classic SAM. It measures the noise of each
-    sideband separately, so a neighbour that splashes into one side is
+    sideband separately, and keeps it right while a fade moves through, so
+    a neighbour that splashes into one side is
     weighted out instead of steering the combination (for the first three
     seconds after switching it assumes both sides equally noisy), and takes
     that noise out of the combined sidebands. Because the noise is measured
