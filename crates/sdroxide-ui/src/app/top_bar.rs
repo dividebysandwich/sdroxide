@@ -5012,15 +5012,8 @@ impl SdroxideApp {
                 atu_row = 0.0;
             }
         }
-        let bottom = if self.rig_power() {
-            crate::chrome::text_width(ui, "PWR", body.clone())
-                + gap
-                + crate::chrome::chip_width(ui, "ON", None)
-                + gap
-                + crate::chrome::chip_width(ui, "OFF", None)
-        } else {
-            0.0
-        };
+        let bottom =
+            if self.rig_power() { crate::chrome::chip_width(ui, "PWR", None) } else { 0.0 };
         let swr_row = if self.tune_box_swr() {
             crate::chrome::text_width(ui, "SWR", body.clone())
                 + gap
@@ -5051,10 +5044,7 @@ impl SdroxideApp {
     /// layer, and clicking it counts as "outside" and closes the menu it was
     /// opened from. Two or three sockets is hardly a walk.
     ///
-    /// The power switch is two buttons rather than a toggle, because nothing
-    /// here *reads* it: a radio that is off answers nothing, so the only thing
-    /// a toggle could show is the last thing it was told. Same reasoning as the
-    /// pair in Settings → Radio, which these do not replace.
+    /// PWR follows live radio data where available, otherwise the last request.
     fn rig_controls(&mut self, ui: &mut egui::Ui, cmds: &mut Vec<Command>, narrow: bool) {
         let ants: Vec<String> = self.rig_antennas().to_vec();
         let rx_ant = self.rig_rx_antenna();
@@ -5150,22 +5140,25 @@ impl SdroxideApp {
             crate::chrome::control_row(ui, narrow, |ui| Self::swr_bar(ui, swr, on_air, limit));
         }
         if self.rig_power() {
-            crate::chrome::control_row(ui, narrow, |ui| {
-                ui.label("PWR").on_hover_text(tr!("topbar-radio-s-own-power-switch"));
-                if crate::chrome::chip(ui, false, "ON")
-                    .on_hover_text(tr!("topbar-switch-radio"))
-                    .clicked()
-                {
-                    cmds.push(Command::SetRigPower(true));
-                }
-                if crate::chrome::chip(ui, false, "OFF")
-                    .on_hover_text(tr!("topbar-switch-radio-off-audio-meters"))
-                    .clicked()
-                {
-                    cmds.push(Command::SetRigPower(false));
-                }
-            });
+            let on = self.state.rig_power_on.unwrap_or(false);
+            crate::chrome::control_row(ui, narrow, |ui| Self::rig_power_controls(ui, cmds, on));
         }
+    }
+
+    fn rig_power_controls(ui: &mut egui::Ui, cmds: &mut Vec<Command>, on: bool) -> egui::Response {
+        let action = if on {
+            tr!("topbar-switch-radio-off-audio-meters")
+        } else {
+            tr!("topbar-switch-radio")
+        };
+        let button = crate::chrome::chip(ui, on, "PWR")
+            .on_hover_text(action)
+            .on_hover_text(tr!("topbar-rig-power-state-hint"))
+            .on_hover_text(tr!("topbar-radio-s-own-power-switch"));
+        if button.clicked() {
+            cmds.push(Command::SetRigPower(!on));
+        }
+        button
     }
 
     /// The tune box's SWR row: a bar from 1:1 to [`SWR_BAR_TOP`] and the
@@ -9924,6 +9917,68 @@ fn fit_shift_readout(ui: &mut egui::Ui, fit_on: bool, shift_db: f32) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rig_power_chip_is_compact_highlights_on_and_toggles_without_a_popup() {
+        for narrow in [false, true] {
+            for on in [false, true] {
+                let (ctx, input) = desktop_ctx();
+                let mut cmds = Vec::new();
+                let draw = |input: egui::RawInput, cmds: &mut Vec<Command>| {
+                    ctx.run_ui(input, |ui| {
+                        let row = crate::chrome::control_row(ui, narrow, |ui| {
+                            SdroxideApp::rig_power_controls(ui, cmds, on)
+                        });
+                        assert!(row.rect.width() <= 60.0, "PWR reserved {} pt", row.rect.width());
+                    })
+                };
+                let click = |at: egui::Pos2, cmds: &mut Vec<Command>| {
+                    for pressed in [true, false] {
+                        let events = vec![
+                            egui::Event::PointerMoved(at),
+                            egui::Event::PointerButton {
+                                pos: at,
+                                button: egui::PointerButton::Primary,
+                                pressed,
+                                modifiers: Default::default(),
+                            },
+                        ];
+                        draw(egui::RawInput { events, ..input.clone() }, cmds)
+                            .drop_without_applying_deltas();
+                    }
+                };
+                let first = draw(input.clone(), &mut cmds);
+                let labels: Vec<_> = first
+                    .shapes
+                    .iter()
+                    .filter_map(|s| match &s.shape {
+                        egui::Shape::Text(t) => Some(t.galley.text()),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(labels, ["PWR"]);
+                let highlighted = first.shapes.iter().any(|s| match &s.shape {
+                    egui::Shape::Path(p) => p.fill == crate::theme::CYAN(),
+                    egui::Shape::Rect(r) => r.fill == crate::theme::CYAN(),
+                    _ => false,
+                });
+                assert_eq!(highlighted, on, "PWR highlight must follow the power state");
+                let at = first
+                    .shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Text(t) if t.galley.text() == "PWR" => {
+                            Some(t.pos + t.galley.rect.center().to_vec2())
+                        }
+                        _ => None,
+                    })
+                    .expect("PWR chip");
+                first.drop_without_applying_deltas();
+                click(at, &mut cmds);
+                assert_eq!(cmds, [Command::SetRigPower(!on)]);
+            }
+        }
+    }
+
     #[test]
     fn the_sdrplay_rate_chip_names_every_rate_exactly() {
         use sdroxide_types::SdrPlayConfig;

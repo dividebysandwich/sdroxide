@@ -80,6 +80,10 @@ pub struct SimOptions {
     /// wfview server, whose capture dies for the rest of the session on its
     /// first overrun (#904).
     pub audio_for: Option<Duration>,
+    /// Delay receive data after a CI-V power-on, to exercise radio boot time.
+    pub power_on_delay: Duration,
+    /// Start with network control available but the radio in standby.
+    pub initially_on: bool,
 }
 
 impl Default for SimOptions {
@@ -102,6 +106,8 @@ impl Default for SimOptions {
             ignore_modes: false,
             menu_default: 0x00,
             audio_for: None,
+            power_on_delay: Duration::ZERO,
+            initially_on: true,
         }
     }
 }
@@ -147,6 +153,7 @@ pub struct Sim {
     /// it. See [`Sim::stall_scope`].
     scope_out: Arc<AtomicBool>,
     ptt: Arc<AtomicBool>,
+    powered_on: Arc<AtomicBool>,
     join: Option<JoinHandle<()>>,
 }
 
@@ -166,6 +173,7 @@ impl Sim {
         // on the radio's own display streams nothing until `27 11`.
         let scope_out = Arc::new(AtomicBool::new(false));
         let ptt = Arc::new(AtomicBool::new(false));
+        let powered_on = Arc::new(AtomicBool::new(opts.initially_on));
 
         let menu_default = opts.menu_default;
         let start_dial = opts.freq_hz;
@@ -183,6 +191,8 @@ impl Sim {
             recorded: recorded.clone(),
             scope_out: scope_out.clone(),
             ptt: ptt.clone(),
+            powered_on: powered_on.clone(),
+            power_ready_at: Instant::now(),
             token: 0x1234_5678,
             token_request: 0,
             civ_open: false,
@@ -203,9 +213,14 @@ impl Sim {
             menu_default,
             start_dial,
             scope_out,
+            powered_on,
             ptt,
             join: Some(join),
         })
+    }
+
+    pub fn powered_on(&self) -> bool {
+        self.powered_on.load(Ordering::Relaxed)
     }
 
     /// The control port to point a client at.
@@ -488,6 +503,8 @@ struct SimRadio {
     civ_open: bool,
     scope_out: Arc<AtomicBool>,
     ptt: Arc<AtomicBool>,
+    powered_on: Arc<AtomicBool>,
+    power_ready_at: Instant,
     audio_started: Option<Instant>,
     audio_sent: u64,
     next_scope: Instant,
@@ -655,6 +672,11 @@ impl SimRadio {
             return;
         }
         let cmd = frame[4];
+        if cmd != 0x18
+            && (!self.powered_on.load(Ordering::Relaxed) || Instant::now() < self.power_ready_at)
+        {
+            return;
+        }
         let addr = self.opts.civ_address;
         let reply = |body: Vec<u8>| {
             let mut f = vec![0xfe, 0xfe, 0xe0, addr];
@@ -663,6 +685,16 @@ impl SimRadio {
             f
         };
         let out = match cmd {
+            0x18 if frame.len() == 7 && frame[5] <= 1 => {
+                let on = frame[5] == 1;
+                self.powered_on.store(on, Ordering::Relaxed);
+                if on {
+                    self.power_ready_at = Instant::now() + self.opts.power_on_delay;
+                    self.audio_started = Some(self.power_ready_at);
+                    self.audio_sent = 0;
+                }
+                Some(reply(vec![0xfb]))
+            }
             // Read frequency.
             0x03 => Some(reply({
                 let mut b = vec![0x03];
@@ -780,6 +812,8 @@ impl SimRadio {
     /// One `27 00` sweep, in the single-frame form a LAN Icom sends.
     fn pump_scope(&mut self) {
         if !self.opts.scope
+            || !self.powered_on.load(Ordering::Relaxed)
+            || Instant::now() < self.power_ready_at
             || !self.civ_open
             || !self.scope_out.load(Ordering::Relaxed)
             || Instant::now() < self.next_scope
@@ -816,6 +850,9 @@ impl SimRadio {
 
     /// Pace PCM off a wall clock so the client sees a real-time stream.
     fn pump_audio(&mut self) {
+        if !self.powered_on.load(Ordering::Relaxed) || Instant::now() < self.power_ready_at {
+            return;
+        }
         let Some(start) = self.audio_started else { return };
         if self.opts.audio_for.is_some_and(|d| start.elapsed() >= d) {
             return;

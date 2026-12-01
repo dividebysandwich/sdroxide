@@ -811,6 +811,11 @@ pub struct RadioState {
     /// position.
     #[serde(default)]
     pub pa_enable: Option<bool>,
+    /// Best-known rig power: live radio data proves ON; an accepted OFF request
+    /// clears it. A wake request alone does not prove ON, nor silence OFF.
+    /// `None` until either is known. Kept across reconnects.
+    #[serde(default)]
+    pub rig_power_on: Option<bool>,
 }
 
 /// Where a radio's built-in antenna tuner stands, as the radio reports it.
@@ -923,6 +928,7 @@ impl Default for RadioState {
             sonde: crate::SondeSettings::default(),
             hfdl_outputs: crate::HfdlOutputs::default(),
             pa_enable: None,
+            rig_power_on: None,
         }
     }
 }

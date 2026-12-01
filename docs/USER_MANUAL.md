@@ -1128,12 +1128,20 @@ socket, no receive aerial and no remote power never sees it.
   moves it. The one thing that will not reach the chip is the **RX ANT** button
   on the radio's own front panel pressed without changing band — it catches up
   at the next band change.
-- **PWR** — **ON** and **OFF** switch the radio itself, over the control link.
+- **PWR** — a compact toggle that switches the radio itself over the control
+  link, without a popup. Blue means **ON**, inferred from fresh radio data
+  (LAN receive samples, rig scope sweeps, or CAT replies). An accepted **OFF**
+  request clears the highlight; an **ON** request waits for the radio to
+  respond rather than lighting for a queued wake command. Unlit also means
+  not yet known on a new connection.
   This is the one true on/off in sdroxide; the link switch (the rings) in the tab strip
   is sdroxide's own end of the connection and leaves the radio running
-  ([2.17](#217-running-more-than-one-radio)). Two buttons rather than a switch,
-  because a radio that is off answers nothing and there is no position to read
-  back.
+  ([2.17](#217-running-more-than-one-radio)). The highlight is not hardware
+  readback: missing audio or spectrum alone does not prove **OFF**, and the
+  actual power state can differ while the radio is not responding. Sound-card
+  capture alone is not evidence that a USB-connected radio is on.
+  Use the explicit **On** and **Off** commands in Settings to retry without
+  toggling.
 - **ATU · TUNE · BYP** — a FLEX with a built-in antenna tuner (8400, 6400M,
   6600M, …). **TUNE** starts the radio's own tune cycle and **BYP** takes the
   tuner out of circuit. The chips show only what the radio reports: `TUNING`
@@ -10030,20 +10038,37 @@ only.
   switch in the tab strip, which closes sdroxide's end and leaves the radio
   running: this one leaves the interface open and switches the radio off, which
   is the way round that matters, because the link has to survive for the switch
-  back on to reach anything. Over the network that is what **Network Control** keeps
-  awake; over a serial cable it is the radio's CI-V port, which stays powered
-  on a set switched off at the front rather than unplugged. Powering on sends
+  back on to reach anything. Over the network, enable **Network Control**;
+  over USB or a serial cable, the radio must keep its CI-V interface powered
+  and available in standby. This depends on the radio and its settings; an
+  interface that disappears when the set is switched off cannot receive a
+  wake command. Powering on sends
   the run of wake-up bytes Icom's own documentation asks for, sized to the port's
   baud rate, because a sleeping radio's control receiver loses the first bytes
   of anything sent to it.
 
-  Two buttons rather than a switch, deliberately: a radio that is off answers
-  nothing, so there is no position to read back, and a toggle could only ever
-  show you your own last click. This is sdroxide's only on/off control; the
-  **LINK** switch is sdroxide's own end of the connection.
+  Settings retains explicit **On** and **Off** commands for retries. The main
+  window's **PWR** toggle highlights **ON** when fresh radio data proves the
+  set is awake; an accepted **Off** request clears the highlight. It is
+  not guaranteed power-state readback: silence is not proof of **OFF**. After
+  an **Off** request, in-flight data is ignored briefly to let the set shut down.
+  [Hamlib marks the IC-705's direct power-status read as unsupported](https://github.com/Hamlib/Hamlib/blob/master/rigs/icom/ic705.c);
+  it also uses a frequency query to infer whether this model is on.
 
-  These two are on the main window's **RIG** box as well, as **PWR ON** / **OFF**
-  — see [2.7](#27-receiver-controls).
+  Over LAN, **Off** keeps the authenticated control session and its keepalives
+  active while expected audio loss is ignored. **On** sends its wake sequence
+  through that session and allows the connection timeout for the radio to
+  boot. Connecting while the radio is already in standby also retains the
+  authenticated session, without automatically turning the radio on. The audio
+  watchdog starts after actual receive data, a radio data reply, or an
+  explicit **On** request, not merely after the network streams open.
+  Unexpected audio stalls while awake still trigger recovery.
+  A control session actually closed by the radio or network cannot carry a
+  wake command; a request on a dead session reports an error.
+  USB/serial CAT uses a separate connection and a baud-rate-specific wake
+  sequence, but still needs a standby-capable control port and power to the radio.
+
+  See the main window's **RIG** box in [2.7](#27-receiver-controls).
 - **Radio ID (hex)** — the CI-V address, for Icom and Xiegu radios.
 - **Show the radio's spectrum scope** (Icom only) — stream the radio's own
   scope sweep over the CI-V link and draw it as the panadapter, the same way

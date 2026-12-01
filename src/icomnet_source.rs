@@ -196,6 +196,7 @@ pub struct IcomNetSource {
     /// tested parser costs nothing and it drops our own echoes for us.
     civ_buf: Vec<u8>,
     pending: Vec<ControlUpdate>,
+    rig_alive: bool,
 
     // The 12 kHz IF path.
     ddc: Option<Ddc>,
@@ -372,6 +373,7 @@ impl IcomNetSource {
             dial: Dial::default(),
             civ_buf: Vec::with_capacity(1024),
             pending: Vec::new(),
+            rig_alive: false,
             ddc: (rx_source == IcomRxSource::If12k).then(|| {
                 let mut d = Ddc::new(f64::from(cfg.sample_rate_hz), IF_OUT_RATE);
                 // Which of the real IF's two halves lands on DC, and so which
@@ -728,6 +730,9 @@ impl IcomNetSource {
             );
             self.report_rig_tx(false);
         }
+        if self.dev.is_standby() {
+            return;
+        }
 
         // The radio's own repeater shift, put back to simplex whenever the dial
         // has moved. A band stacking register restores whatever duplex that
@@ -847,6 +852,7 @@ impl IcomNetSource {
             // report when the operator turns the knob.
             0x00 | 0x03 => {
                 if let Some(hz) = civ::decode_freq(&reply.data) {
+                    self.rig_alive |= reply.from == self.civ_addr;
                     // The dial carries RIT, and for the length of an over it
                     // carries XIT or split instead, so what the radio reports
                     // has to be folded back before it means "the VFO moved".
@@ -872,6 +878,7 @@ impl IcomNetSource {
                 }
                 self.rig_mode = Some(b);
                 if let Some(m) = civ::civ_to_mode(b) {
+                    self.rig_alive |= reply.from == self.civ_addr;
                     self.pending.push(ControlUpdate::Mode(m));
                 }
             }
@@ -1035,7 +1042,7 @@ impl IcomNetSource {
     /// Take whatever the radio has already sent, and no more.
     fn drain(&mut self, buf: &mut [Complex32]) -> usize {
         self.pump();
-        match self.rx_source {
+        let n = match self.rx_source {
             IcomRxSource::Af => {
                 let mut n = 0;
                 while n < buf.len() {
@@ -1055,7 +1062,9 @@ impl IcomNetSource {
                 }
                 n
             }
-        }
+        };
+        self.rig_alive |= n > 0;
+        n
     }
 }
 
@@ -1183,6 +1192,9 @@ impl IqSource for IcomNetSource {
 
     fn poll_control(&mut self) -> Vec<ControlUpdate> {
         self.pump();
+        if std::mem::take(&mut self.rig_alive) {
+            self.pending.push(ControlUpdate::RigPower(true));
+        }
         std::mem::take(&mut self.pending)
     }
 
@@ -1387,10 +1399,9 @@ impl IqSource for IcomNetSource {
     /// **Network > Network Control** leaves running — so the control session
     /// this rides on is still there to carry the switch back on again.
     fn set_rig_power(&mut self, on: bool) -> Result<()> {
-        for f in civ::power_frames(self.civ_addr, on, civ::WAKE_BYTES_LAN) {
-            self.send(f);
-        }
-        Ok(())
+        self.dev
+            .set_rig_power(on, civ::power_frames(self.civ_addr, on, civ::WAKE_BYTES_LAN))
+            .map_err(|e| sdroxide_radio::RadioError::Msg(format!("Icom LAN power command: {e}")))
     }
 
     fn commands_rig_power(&self) -> bool {
@@ -1576,6 +1587,59 @@ mod tests {
                 .unwrap();
         let src = IcomNetSource::open(&cfg(&sim)).expect("open");
         assert_eq!(src.center_hz(), 7_074_000.0, "the radio's own dial, not 0");
+    }
+
+    #[test]
+    fn a_radio_already_in_standby_can_be_opened_and_woken() {
+        let sim = Sim::start(SimOptions {
+            initially_on: false,
+            power_on_delay: Duration::from_secs(3),
+            scope: false,
+            ..Default::default()
+        })
+        .unwrap();
+        let mut src = IcomNetSource::open(&cfg(&sim)).expect("open in standby");
+        assert!(!src.needs_reopen(), "startup must preserve the silent control session");
+        assert!(!src.poll_control().contains(&ControlUpdate::RigPower(true)));
+        assert!(!sim.powered_on(), "opening LINK must not automatically power the radio on");
+
+        src.set_rig_power(true).expect("power ON from initial standby");
+        let mut buf = vec![Complex32::new(0.0, 0.0); 1024];
+        wait_for("receive audio after wake", || src.read_available(&mut buf).unwrap() > 0);
+        assert!(src.poll_control().contains(&ControlUpdate::RigPower(true)));
+        wait_for("radio dial after wake", || {
+            let _ = src.poll_control();
+            src.center_hz() == 14_074_000.0
+        });
+        assert!(!src.needs_reopen());
+    }
+
+    #[test]
+    fn live_radio_data_reports_power_without_a_scope() {
+        let sim = Sim::start(SimOptions { scope: false, ..Default::default() }).unwrap();
+        let mut src = IcomNetSource::open(&cfg(&sim)).expect("open");
+        let mut buf = vec![Complex32::new(0.0, 0.0); 1024];
+        wait_for("receive audio", || src.read_available(&mut buf).unwrap() > 0);
+        assert!(
+            src.poll_control().contains(&ControlUpdate::RigPower(true)),
+            "live radio data must prove ON even with the rig scope disabled"
+        );
+
+        src.rig_alive = false;
+        src.on_reply(civ::CivReply {
+            to: civ::CONTROLLER_ADDR,
+            from: src.civ_addr,
+            cmd: 0x03,
+            data: civ::encode_freq(7_074_000.0).to_vec(),
+        });
+        assert!(src.rig_alive, "a frequency reply proves ON without reading audio");
+
+        src.set_rig_power(false).expect("power OFF");
+        wait_for("standby intent and power frame", || src.dev.is_standby() && !sim.powered_on());
+        src.set_rig_power(true).expect("power ON");
+        wait_for("wake intent and power frame", || !src.dev.is_standby() && sim.powered_on());
+        src.dev.shutdown();
+        assert!(src.set_rig_power(true).is_err(), "a dead session cannot accept a wake command");
     }
 
     /// Issue #297: a band change on a networked Icom took three to five clicks
