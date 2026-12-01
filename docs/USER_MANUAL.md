@@ -835,8 +835,17 @@ menu. Ordinary dragging and keyboard adjustment still work.
     AGC: the filter only takes level away and nothing there puts it back, so
     its output is lifted by 6 dB, softly limited under full scale.
   - **SAM-MRC** (SAM only, greyed out in other modes) — a switch beside
-    **HUM** and **SK**; MRC is maximal-ratio combining, the diversity
-    combiner of Kahn (1954) and Brennan (1959). With it off the detector
+    **HUM** and **SK**. MRC stands for maximal-ratio combining, a diversity
+    combiner from the literature: Kahn (1954) weighted each receiving branch
+    by its signal-to-noise ratio, and Brennan (1959) gave the method its
+    name and compared it with the other linear combiners. SAM-MRC takes an
+    AM signal's two sidebands as the two branches and combines them
+    frequency by frequency, measures the noise of each sideband separately
+    and takes that noise out again behind the combination; this application
+    to the sidebands is H.-D. Zucht's, unpublished.
+    (L. R. Kahn, "Ratio squarer", *Proc. IRE* 42, 1704, 1954.
+    D. G. Brennan, "Linear diversity combining techniques", *Proc. IRE* 47,
+    1075–1102, 1959.) With it off the detector
     is classic SAM, both sidebands with equal weight. MRC works against the
     fading of a skywave AM station.
     Two paths a millisecond apart turn the channel into a comb of notches
