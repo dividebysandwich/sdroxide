@@ -1820,7 +1820,11 @@ use sdroxide_types::{
 /// by the resolution shift. A v231 client draws its dB axis from its own
 /// levels and fits against the moved floor, so it mislabels the axis and
 /// compounds the shift.
-pub const PROTO_VERSION: u16 = 232;
+///
+/// v233: THOR has all of fldigi's submodes. `ThorMode` gains nine variants at
+/// its end; `DigiConfig` carries one, so a v232 peer cannot read a config that
+/// has a new one selected.
+pub const PROTO_VERSION: u16 = 233;
 const VERSION_BYTE: u8 = 0x13;
 
 #[derive(Debug, thiserror::Error)]

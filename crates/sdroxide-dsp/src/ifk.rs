@@ -1,9 +1,8 @@
 //! THOR and DominoEX — the incremental-frequency-keying family.
 //!
-//! **Only DominoEX is wired to a mode.** THOR is still served by `thor.rs`; the
-//! THOR half here is kept because it is the same front end and the same
-//! transmitter with one flag set ([`IfkVariant::thor`]), and because sdroxide-brown
-//! measured it reading fldigi's THOR recordings, which `thor.rs` does not claim.
+//! DominoEX and THOR both run here. THOR is the same front end and the same
+//! transmitter with one flag set ([`IfkVariant::thor`]). All fifteen THOR
+//! variants were checked against fldigi 4.2.10 in both directions.
 //!
 //! Written from the keyboard-mode family in OnAir (`core/src/hfdig/hfdig_kbd_ifk.cpp`,
 //! GPL-3.0, after fldigi's `src/dominoex` and `src/thor`), which is credited in
@@ -214,7 +213,7 @@ pub const THOR: [IfkVariant; 15] = [
         thor: true,
         fs: 11025.0,
         symlen: 256,
-        ds: 2,
+        ds: 1,
         depth: 10,
         k15: false,
     },
@@ -233,15 +232,7 @@ pub const THOR: [IfkVariant; 15] = [
     // fldigi's THOR25 is its own mode — 320 samples, *single* spaced, and a
     // 25-deep interleave (its `idepth = 25; // 1 sec interleave`). It is not
     // THOR25x4 under another name.
-    IfkVariant {
-        name: "THOR25",
-        thor: true,
-        fs: 8000.0,
-        symlen: 320,
-        ds: 1,
-        depth: 25,
-        k15: false,
-    },
+    IfkVariant { name: "THOR25", thor: true, fs: 8000.0, symlen: 320, ds: 1, depth: 25, k15: true },
 ];
 
 pub const DOMINO: [IfkVariant; 9] = [

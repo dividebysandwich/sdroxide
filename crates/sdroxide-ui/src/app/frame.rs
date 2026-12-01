@@ -1365,9 +1365,11 @@ impl SdroxideApp {
             let bw = self.digi_status.as_ref().map(|s| s.config.olivia_bw_hz).unwrap_or(1000.0);
             vec![audio_hz - bw / 2.0, audio_hz + bw / 2.0]
         } else if mode == Mode::Thor {
-            let baud =
-                self.digi_status.as_ref().map(|s| s.config.thor_mode.baud()).unwrap_or(15.625);
-            let bw = 18.0 * baud;
+            let bw = self
+                .digi_status
+                .as_ref()
+                .map(|s| s.config.thor_mode.bandwidth_hz())
+                .unwrap_or_else(|| sdroxide_types::ThorMode::default().bandwidth_hz());
             vec![audio_hz - bw / 2.0, audio_hz + bw / 2.0]
         } else if let Some(coded) = self
             .digi_status

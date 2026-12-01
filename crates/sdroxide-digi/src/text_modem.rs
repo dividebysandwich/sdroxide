@@ -15,7 +15,7 @@ use sdroxide_dsp::mfsk_rx::{MfskReceiver, MfskTx, MfskVariant};
 use sdroxide_dsp::mt63::{Mt63Receiver, Mt63Tx};
 use sdroxide_dsp::{
     MonoResampler, OliviaRx, OliviaTx, Psk8Tx, PskMultiRx, PskRx, PskTx, PskrRx, PskrTx, RttyRx,
-    RttyTx, ThorRx, ThorTx,
+    RttyTx,
 };
 use sdroxide_types::{
     DigiConfig, DigiStatus, Mode, PskCoded, PskModulation, QsoStep, TranscriptLine,
@@ -34,7 +34,9 @@ enum RxModem {
     Psk(Box<PskAny>),
     Rtty(RttyRx),
     Olivia(OliviaRx),
-    Thor(ThorRx),
+    /// THOR through the same IFK receiver as DominoEX, which reads fldigi's
+    /// THOR. The older `ThorRx` did not.
+    Thor(Box<DominoRx>),
     Mt63(Box<Mt63Receiver>),
     Mfsk(Box<MfskReceiver>),
     Domino(Box<DominoRx>),
@@ -73,7 +75,7 @@ enum TxModem {
     Psk8(Box<Psk8Tx>),
     Rtty(RttyTx),
     Olivia(OliviaTx),
-    Thor(ThorTx),
+    Thor(Box<IfkTx>),
     Mt63(Box<Mt63Tx>),
     Mfsk(Box<MfskTx>),
     Domino(Box<IfkTx>),
@@ -132,6 +134,7 @@ impl TxModem {
         match self {
             TxModem::Mfsk(m) => m.finish(),
             TxModem::Domino(m) => m.finish(),
+            TxModem::Thor(m) => m.finish(),
             TxModem::Psk(m) => m.finish(),
             TxModem::Olivia(m) => m.finish(),
             TxModem::PskCoded(m) => m.finish(),
@@ -148,6 +151,7 @@ impl TxModem {
             TxModem::Mt63(m) => m.tail_pending(),
             TxModem::Mfsk(m) => m.tail_pending(),
             TxModem::Domino(m) => m.tail_pending(),
+            TxModem::Thor(m) => m.tail_pending(),
             TxModem::Psk(m) => m.tail_pending(),
             TxModem::Olivia(m) => m.tail_pending(),
             TxModem::PskCoded(m) => m.tail_pending(),
@@ -298,6 +302,11 @@ fn domino_variant(cfg: &DigiConfig) -> IfkVariant {
     IfkVariant::named(cfg.domino_mode.label()).expect("the DominoEX tables agree")
 }
 
+/// THOR's IFK variant for the speed in the panel, by fldigi's name.
+fn thor_variant(cfg: &DigiConfig) -> IfkVariant {
+    IfkVariant::named(cfg.thor_mode.label()).expect("the THOR tables agree")
+}
+
 /// DominoEX's receiver: the IFK front end in `sdroxide_dsp::ifk`, shaped the
 /// way the controller drives a modem — `process` hands back only what arrived
 /// in this block.
@@ -411,7 +420,6 @@ impl TextModemController {
         };
         let (baud, shift) = (cfg.rtty_baud as f64, cfg.rtty_shift_hz as f64);
         let (o_tones, o_bw) = (cfg.olivia_tones as usize, cfg.olivia_bw_hz as f64);
-        let t_baud = cfg.thor_mode.baud() as f64;
         let rx = match mode {
             Mode::Rtty | Mode::RttyFm => {
                 let mut r = RttyRx::new(MODEM_RATE, audio_hz as f64, baud, shift);
@@ -427,7 +435,11 @@ impl TextModemController {
             Mode::Contestia => {
                 RxModem::Olivia(OliviaRx::contestia(MODEM_RATE, audio_hz as f64, o_tones, o_bw))
             }
-            Mode::Thor => RxModem::Thor(ThorRx::new(MODEM_RATE, audio_hz as f64, t_baud)),
+            Mode::Thor => RxModem::Thor(Box::new(DominoRx::new(
+                MODEM_RATE,
+                audio_hz as f64,
+                thor_variant(&cfg),
+            ))),
             Mode::Mt63 => RxModem::Mt63(Box::new(Mt63Receiver::new(
                 MODEM_RATE,
                 audio_hz as f64,
@@ -456,7 +468,9 @@ impl TextModemController {
             Mode::Contestia => {
                 TxModem::Olivia(OliviaTx::contestia(MODEM_RATE, audio_hz as f64, o_tones, o_bw))
             }
-            Mode::Thor => TxModem::Thor(ThorTx::new(MODEM_RATE, audio_hz as f64, t_baud)),
+            Mode::Thor => {
+                TxModem::Thor(Box::new(IfkTx::new(thor_variant(&cfg), MODEM_RATE, audio_hz as f64)))
+            }
             Mode::Mt63 => TxModem::Mt63(Box::new(Mt63Tx::new(
                 cfg.mt63_mode.into(),
                 MODEM_RATE,
@@ -503,7 +517,6 @@ impl TextModemController {
         let hz = self.audio_hz as f64;
         let (baud, shift) = (self.cfg.rtty_baud as f64, self.cfg.rtty_shift_hz as f64);
         let (o_tones, o_bw) = (self.cfg.olivia_tones as usize, self.cfg.olivia_bw_hz as f64);
-        let t_baud = self.cfg.thor_mode.baud() as f64;
         match &mut self.rx {
             RxModem::Psk(r) => r.set_carrier(hz),
             RxModem::Rtty(r) => {
@@ -512,7 +525,7 @@ impl TextModemController {
                 r.set_afc(self.cfg.rtty_afc);
             }
             RxModem::Olivia(r) => r.set_params(hz, o_tones, o_bw),
-            RxModem::Thor(r) => r.set_params(hz, t_baud),
+            RxModem::Thor(r) => r.set_params(hz, thor_variant(&self.cfg)),
             RxModem::Mt63(r) => r.set_params(hz, self.cfg.mt63_mode.into()),
             RxModem::Domino(r) => {
                 r.set_params(hz, domino_variant(&self.cfg));
@@ -531,7 +544,7 @@ impl TextModemController {
             TxModem::PskCoded(_) => self.tx = psk_tx(&self.cfg, hz),
             TxModem::Rtty(m) => m.set_tuning(hz, shift),
             TxModem::Olivia(m) => m.set_params(hz, o_tones, o_bw),
-            TxModem::Thor(m) => m.set_params(hz, t_baud),
+            TxModem::Thor(m) => m.set_params(hz, thor_variant(&self.cfg)),
             TxModem::Mt63(m) => m.set_params(hz, self.cfg.mt63_mode.into()),
             TxModem::Domino(m) => {
                 m.set_params(hz, domino_variant(&self.cfg));
@@ -970,6 +983,21 @@ mod tests {
             150,
         );
         assert!(text.contains("EAGLE HAS LANDED K"), "a held over lost its text: {text:?}");
+    }
+
+    /// Every THOR speed the panel offers has a THOR variant behind it, by
+    /// fldigi's name, with the same baud rate and width the panel shows.
+    #[test]
+    fn the_thor_labels_are_the_decoders() {
+        for m in sdroxide_types::ThorMode::ALL {
+            let v = IfkVariant::named(m.label())
+                .unwrap_or_else(|| panic!("no variant for {}", m.label()));
+            assert!(v.thor, "{} resolved to a DominoEX variant", m.label());
+            let baud = v.fs / v.symlen as f64;
+            assert!((baud - m.baud() as f64).abs() < 0.01, "{}: baud", m.label());
+            let bw = 18.0 * v.spacing();
+            assert!((bw - m.bandwidth_hz() as f64).abs() < 0.5, "{}: {bw} Hz", m.label());
+        }
     }
 
     /// Every DominoEX speed the panel offers has an IFK variant behind it, by
