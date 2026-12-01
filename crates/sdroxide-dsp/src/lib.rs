@@ -61,7 +61,6 @@ mod spectrum;
 mod spectrum_paint;
 mod sstv;
 mod sstv_slant;
-mod thor;
 mod tonegen;
 mod txvoice;
 mod wbddc;
@@ -140,7 +139,6 @@ pub use spectrum_paint::{
     SpectrumPaintTx, TX_PEAK as RF_PAINT_TX_PEAK,
 };
 pub use sstv::{SstvEvent, SstvRx, SstvTx};
-pub use thor::{ThorRx, ThorTx};
 pub use tonegen::{BURST_LEVEL, SUB_TONE_LEVEL, SubToneGen, ToneBurst};
 pub use wbddc::{WbDdc, clamp_center_hz, reachable_range_hz};
 pub use wbspectrum::WideSpectrum;

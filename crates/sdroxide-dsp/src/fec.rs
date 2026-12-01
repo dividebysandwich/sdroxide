@@ -1,13 +1,15 @@
-//! Constraint-length-7, rate-1/2 convolutional FEC (the NASA/`0155,0117` polys)
-//! with a hard-decision Viterbi decoder. Used by the THOR modem; written as a
-//! standalone block so it can be unit-tested independently.
+//! Constraint-length-7, rate-1/2 convolutional FEC (the NASA/`0155,0117` polys).
+//! The hard-decision Viterbi decoder at the top is only used by the tests now,
+//! to compare the soft decoders against it.
 
 use std::collections::VecDeque;
 
+#[cfg(test)]
 const K: usize = 7;
 /// Generator polynomials 0o155 and 0o117 (the standard K=7 r=1/2 code).
 const G1: u32 = 0o155;
 const G2: u32 = 0o117;
+#[cfg(test)]
 const NSTATES: usize = 1 << (K - 1); // 64
 
 fn parity(x: u32) -> u8 {
@@ -15,33 +17,15 @@ fn parity(x: u32) -> u8 {
 }
 
 /// The two output bits for input `b` (0/1) from state `s` (6 bits).
+#[cfg(test)]
 fn outputs(s: usize, b: u8) -> (u8, u8) {
     let reg = ((s as u32) << 1) | b as u32; // 7-bit register value
     (parity(reg & G1), parity(reg & G2))
 }
 
-/// Streaming rate-1/2 convolutional encoder (same code as [`conv_encode`]).
-#[derive(Default)]
-pub struct ConvEnc {
-    s: usize,
-}
-
-impl ConvEnc {
-    pub fn new() -> Self {
-        ConvEnc { s: 0 }
-    }
-    /// Encode one message bit into its two coded bits.
-    pub fn encode_bit(&mut self, b: u8) -> (u8, u8) {
-        let b = b & 1;
-        let out = outputs(self.s, b);
-        self.s = ((self.s << 1) | b as usize) & (NSTATES - 1);
-        out
-    }
-}
-
 /// Encode a message bitstream, appending `K-1` flush bits so the trellis
 /// terminates in state 0. Output length = `(bits.len() + K - 1) * 2`. Used by the
-/// FEC unit tests (streaming TX uses [`ConvEnc`]).
+/// FEC unit tests.
 #[cfg(test)]
 pub fn conv_encode(bits: &[u8]) -> Vec<u8> {
     let mut s = 0usize;
@@ -60,6 +44,7 @@ pub fn conv_encode(bits: &[u8]) -> Vec<u8> {
 /// from state 0 (a flushed block) and the `K-1` tail bits are dropped; otherwise
 /// it starts from the best surviving state (a streaming prefix) and returns all
 /// `coded.len()/2` bits.
+#[cfg(test)]
 pub fn viterbi_decode(coded: &[u8], terminated: bool) -> Vec<u8> {
     let nsteps = coded.len() / 2;
     if nsteps == 0 {

@@ -34,8 +34,7 @@ enum RxModem {
     Psk(Box<PskAny>),
     Rtty(RttyRx),
     Olivia(OliviaRx),
-    /// THOR through the same IFK receiver as DominoEX, which reads fldigi's
-    /// THOR. The older `ThorRx` did not.
+    /// THOR through the same IFK receiver as DominoEX.
     Thor(Box<DominoRx>),
     Mt63(Box<Mt63Receiver>),
     Mfsk(Box<MfskReceiver>),
