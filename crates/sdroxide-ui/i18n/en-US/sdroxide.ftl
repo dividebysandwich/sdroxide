@@ -2273,9 +2273,7 @@ topbar-fm-deemph-hint = De-emphasis 6 dB/octave above 300 Hz; off for transmitte
 topbar-fm-decrackle-sens-hint = Sensitivity: magnitude dip below this share of its mean; 0.2 default, higher repairs more
 topbar-sam-sideband = SAM
 topbar-sam-mrc-hint = MRC: sidebands combined by quality, noise measured per sideband and removed; against fading, for music too. Off: classic SAM
-topbar-sam-mem-boost-hint = Pattern memory: 0 = MRC+NR only, no delay; up to 1 fills fading notches from the last 3 s, 0.5 s delay
 topbar-sam-mrc-chip = MRC
-topbar-sam-mem-boost = Degree
 topbar-nr-filters = FILTERS
 topbar-sk-filter-hint = SK post-filter refines neural or other noise removal: penalises residual noise. Fixed recipe: τ 0.10 s, open 0.010 s, close 0.11 s, width ±3, after NR, +6 dB.
 topbar-hum-filter-hint = High-pass 300 Hz: 50/60 Hz mains hum and harmonics

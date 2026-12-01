@@ -110,7 +110,7 @@ fn nr_menu_works(rx: &sdroxide_types::RxState) -> bool {
         || rx.hum_filter
         || rx.sk_filter
         || (rx.mode == Mode::Nfm && rx.fm_decrackle)
-        || (rx.mode == Mode::Sam && matches!(rx.sam_sideband, S::Mrc | S::MrcNr | S::MrcMem))
+        || (rx.mode == Mode::Sam && matches!(rx.sam_sideband, S::Mrc | S::MrcNr))
 }
 
 /// Width of the sub-receiver box at its design size.
@@ -4648,11 +4648,8 @@ impl SdroxideApp {
             });
         });
 
-        // SAM: its own row, greyed out outside SAM. One switch and one rail.
-        // MRC on is MRC+NR, with the pattern memory added as far as Grad says;
-        // off is classic SAM (both sidebands, equal weight). Grad 0 runs
-        // MRC+NR itself, so the memory's 0.5 s look-ahead is not paid while
-        // nothing is filled: the rail crossing 0 swaps MRC+NR and MRC+MEM.
+        // SAM: its own row, greyed out outside SAM. One switch: MRC on is
+        // MRC+NR, off is classic SAM (both sidebands, equal weight).
         // DSB as a choice of its own, USB, LSB, plain MRC and the τ steps left
         // the row; the engine keeps every mode, so a state saved on one of
         // them still plays and shows MRC off until it is clicked.
@@ -4662,37 +4659,23 @@ impl SdroxideApp {
         //      mrc-NR und MRCMEM sind doch durch den amount regler ineinander
         //      geführt"; "je einfacher desto besser, weil die leute klicken
         //      meist nur einen filter ein und aus, und wenn er hilft ist es gut".
+        // Why no Grad rail: HDZ 2026-12-01: "mach doch das mrc nur an und
+        //      aus, den grad brauchen wir doch nicht mehr", "der mem specher
+        //      kann weg" — the pattern memory it steered went with it.
         crate::chrome::menu_caption(ui, &tr!("topbar-sam-sideband"));
         let sam = self.state.rx[0].mode == Mode::Sam;
         ui.add_enabled_ui(sam, |ui| {
             ui.horizontal_wrapped(|ui| {
                 use sdroxide_types::SamSideband as S;
                 let now = self.state.rx[0].sam_sideband;
-                let boost = self.state.rx[0].sam_mem_boost;
-                let on = matches!(now, S::Mrc | S::MrcNr | S::MrcMem);
-                let with_memory = |b: f32| if b > 0.0 { S::MrcMem } else { S::MrcNr };
+                let on = matches!(now, S::Mrc | S::MrcNr);
                 let mut want = None;
                 if crate::chrome::chip(ui, on, tr!("topbar-sam-mrc-chip"))
                     .on_hover_text(tr!("topbar-sam-mrc-hint"))
                     .clicked()
                 {
-                    want = Some(if on { S::Both } else { with_memory(boost) });
+                    want = Some(if on { S::Both } else { S::MrcNr });
                 }
-                ui.add_enabled_ui(on, |ui| {
-                    let (lo, hi) = sdroxide_types::SAM_MEM_BOOST_RANGE;
-                    let mut b = boost;
-                    ui.label(tr!("topbar-sam-mem-boost"));
-                    if crate::chrome::slider(ui, Slider::new(&mut b, lo..=hi).fixed_decimals(1))
-                        .on_hover_text(tr!("topbar-sam-mem-boost-hint"))
-                        .changed()
-                    {
-                        self.state.rx[0].sam_mem_boost = b; // optimistic echo
-                        cmds.push(Command::SetSamMemBoost { rx: RxId::Main, boost: b });
-                        if with_memory(b) != now {
-                            want = Some(with_memory(b));
-                        }
-                    }
-                });
                 if let Some(sideband) = want {
                     let tau_s = sdroxide_types::SAM_MRC_DEFAULT_TAU_S;
                     let r = &mut self.state.rx[0]; // optimistic echo

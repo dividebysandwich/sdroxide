@@ -1177,7 +1177,6 @@ impl Mode {
             // auf die kleinste einheit").
             sam_sideband: Some(crate::SamSideband::MrcNr),
             sam_mrc_tau_s: Some(crate::SAM_MRC_DEFAULT_TAU_S),
-            sam_mem_boost: Some(crate::SAM_MEM_DEFAULT_BOOST),
             wfm_stereo: Some(true),
             fm_decrackle: Some(true),
             fm_deemph: Some(true),

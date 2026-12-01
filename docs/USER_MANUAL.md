@@ -849,7 +849,7 @@ menu. Ordinary dragging and keyboard adjustment still work.
     as a share of its mean, for a jump to count as a slip; 0.2 is the start,
     higher repairs more. All three are remembered for NFM.
   - **SAM** (SAM only, greyed out in other modes) — a row of its own with
-    one switch, **MRC**, and one rail, **Grad**. With MRC off the detector
+    one switch, **MRC**. With MRC off the detector
     is classic SAM, both sidebands with equal weight. MRC works against the
     fading of a skywave AM station.
     Two paths a millisecond apart turn the channel into a comb of notches
@@ -868,14 +868,7 @@ menu. Ordinary dragging and keyboard adjustment still work.
     The carrier loop steers in proportion to the carrier's level, so it
     stays on frequency while the carrier is faded. MRC delays the audio by
     about 27 ms.
-    **Grad** (0–1) adds a pattern memory for music: where both sidebands
-    fade at once, the gap is filled from moments of the last few seconds
-    that sounded alike, or with what followed a similar moment a beat or so
-    earlier. A fill dies away like a reverberation and never holds more
-    energy than the sound before the gap. At 0 the memory is off and MRC
-    runs without it; above 0 it adds half a second of delay. Speech has no
-    repetitions to draw on and is spared on its own. MRC is remembered for
-    SAM; Grad is not.
+    MRC is remembered for SAM.
 
 - **BIN** (CW and SSB) — **binaural** audio: the receive passband spread across
   the two ears, so that a signal's *pitch* becomes a *direction*. Whatever sits
