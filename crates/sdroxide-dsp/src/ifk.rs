@@ -1013,6 +1013,9 @@ impl Tx {
 /// admitted). A loopback between two halves that agree only with each other is
 /// how that survived.
 pub struct IfkTx {
+    /// The rate the audio is handed out at. Kept so a change of variant can
+    /// rebuild the transmitter for the same rate.
+    out_rate: f64,
     variant: IfkVariant,
     centre: f64,
     spacing: f64,
@@ -1068,6 +1071,7 @@ impl IfkTx {
         };
         let code = Self::code(variant);
         IfkTx {
+            out_rate,
             variant,
             centre,
             spacing: variant.spacing(),
@@ -1119,8 +1123,7 @@ impl IfkTx {
         if variant.name != self.variant.name {
             let q = std::mem::take(&mut self.q);
             let (total, sent, mirror) = (self.total, self.sent, self.mirror);
-            let out_rate = if self.rate_out.is_some() { 0.0 } else { self.variant.fs };
-            *self = IfkTx::new(variant, out_rate, centre);
+            *self = IfkTx::new(variant, self.out_rate, centre);
             self.q = q;
             self.total = total;
             self.sent = sent;
@@ -1353,6 +1356,21 @@ fn domino_char(key: usize) -> Option<char> {
 
 #[cfg(test)]
 mod tests {
+
+    /// Changing the variant keeps the output rate. It used to rebuild the
+    /// transmitter for an output rate of 0 Hz, which hung the engine.
+    #[test]
+    fn changing_the_variant_keeps_the_output_rate() {
+        for from in THOR.iter().chain(DOMINO.iter()) {
+            for to in THOR.iter().chain(DOMINO.iter()) {
+                let mut tx = IfkTx::new(*from, 48000.0, 1500.0);
+                tx.set_params(1500.0, *to);
+                tx.push_text("K");
+                let mut buf = vec![0.0f32; 4800];
+                assert_eq!(tx.next_block(&mut buf), buf.len(), "{} -> {}", from.name, to.name);
+            }
+        }
+    }
     use super::*;
     use crate::fec::ConvCode;
 
