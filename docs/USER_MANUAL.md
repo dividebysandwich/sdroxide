@@ -434,8 +434,7 @@ popup with three sections:
   name and compared it with the other linear combiners. SAM-MRC takes an
   AM signal's two sidebands as the two branches and combines them
   frequency by frequency, measures the noise of each sideband separately
-  and takes that noise out again behind the combination; this application
-  to the sidebands is H.-D. Zucht's, unpublished.
+  and takes that noise out again behind the combination.
   (L. R. Kahn, "Ratio squarer", *Proc. IRE* 42, 1704, 1954.
   D. G. Brennan, "Linear diversity combining techniques", *Proc. IRE* 47,
   1075–1102, 1959.) Classic SAM weighs
