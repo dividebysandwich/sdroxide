@@ -292,7 +292,12 @@ crate::simd::kernel! {
 /// `[i/up − ½, (i+1)/up − ½)`. A cell that stays where it is fills its `up`
 /// points at its power; a moved one puts `up` times its power, split between
 /// the two points either side of k̂ — the same energy, concentrated, so the
-/// mean over a column reads the same level in both cases. A cell that stays
+/// mean over a column reads the same level in both cases. A moved cell is
+/// further weighed by `spread`, the window's length over the transform's: a
+/// zero-padded transform interpolates, so a carrier's main lobe covers that
+/// many times more cells, and every one of them lands on the same k̂. Summed
+/// unweighed, the line would climb 3 dB with each doubling of the padding,
+/// and the padding follows the zoom. A cell that stays
 /// is drawn at `keep` times its power. A cell at or under
 /// `floor` times the transform's median, or one that would move further than
 /// `reach` bins or past a band edge, stays.
@@ -306,6 +311,7 @@ fn scatter_reassigned(
     floor: f32,
     reach: f32,
     keep: f32,
+    spread: f32,
 ) {
     let n = x.len();
     if n < 4 || xd.len() != n || hold.len() < n || !hold.len().is_multiple_of(n) {
@@ -331,7 +337,7 @@ fn scatter_reassigned(
             hold[d0 * up..(d0 + 1) * up].iter_mut().for_each(|h| *h += p);
             continue;
         }
-        let e = p * up as f32;
+        let e = p * up as f32 * spread;
         let j = f.floor() as usize;
         let t = f - j as f32;
         hold[j] += e * (1.0 - t);
@@ -759,6 +765,12 @@ impl SpectrumAnalyzer {
                     self.reassign_floor,
                     reach,
                     self.reassign_keep,
+                    // Why: HDZ 2026-12-01: "bei reassign zoomstufen die
+                    //      abwechseln heller und dunkler werden so als wenn
+                    //      die zoomstufe gerne mal einen rechen bezugsfehler
+                    //      bringt" (the zoom lane's window follows the zoom
+                    //      and the transform does not, so the padding does).
+                    self.window_len as f32 / self.fft_size as f32,
                 );
                 self.hold_n += 1;
             } else if self.smooth {
@@ -1594,5 +1606,42 @@ mod tests {
         let drop = ground(&plain) - ground(&dim);
         assert!((30.0..42.0).contains(&drop), "ground dropped {drop} steps");
         assert!((top(&plain) - top(&dim)).abs() <= 2.0, "line {} vs {}", top(&plain), top(&dim));
+    }
+
+    /// A reassigned line keeps its level when only the zero-padding changes:
+    /// the zoom lane's window follows the zoom while its transform stays, so
+    /// one view is drawn at one padding and the next at twice it.
+    #[test]
+    fn a_reassigned_line_keeps_its_level_across_the_padding() {
+        let fs = 48_000.0;
+        let fft = 4096;
+        let tone_hz = 1234.5;
+        let mut seed: u32 = 7;
+        let mut rnd = move || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as f32 / (1u32 << 24) as f32 - 0.5
+        };
+        let input: Vec<Complex32> = (0..fft * 8)
+            .map(|i| {
+                let ph = TAU * tone_hz * i as f32 / fs as f32;
+                Complex32::new(0.1 * ph.cos() + 0.001 * rnd(), 0.1 * ph.sin() + 0.001 * rnd())
+            })
+            .collect();
+        let top = |window: usize| {
+            let mut an = SpectrumAnalyzer::with_window(fft, window, fs, 0.0, 2);
+            an.set_dc_suppress(false);
+            an.set_reassign(true, 12.0);
+            an.set_row_hold(true);
+            an.reset_hold();
+            an.process(&input);
+            an.set_read_hold(true);
+            let f = an.make_frame(0.0, fs, -140.0, 0.0, 512, None);
+            an.set_read_hold(false);
+            *f.bins.iter().max().unwrap() as f32
+        };
+        let (full, quarter, eighth) = (top(4096), top(1024), top(512));
+        // 3 dB is about 5.5 steps of 140 dB over 255.
+        assert!((full - quarter).abs() <= 2.0, "line {full} unpadded vs {quarter} at 4x padding");
+        assert!((full - eighth).abs() <= 2.0, "line {full} unpadded vs {eighth} at 8x padding");
     }
 }
