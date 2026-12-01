@@ -638,6 +638,31 @@ impl SdroxideApp {
     /// setup dialog). Edits the UI-owned config copy and pushes it on change.
     fn text_modem_params_row(&mut self, ui: &mut egui::Ui, cmds: &mut Vec<Command>) {
         let mode = self.state.rx[0].mode;
+        // fldigi's TXID: an RSID burst before each over, so other stations can
+        // find the mode. A setting without an RSID code sends none.
+        if matches!(
+            mode,
+            Mode::Psk
+                | Mode::Rtty
+                | Mode::Olivia
+                | Mode::Contestia
+                | Mode::Thor
+                | Mode::Mt63
+                | Mode::Mfsk
+                | Mode::DominoEx
+        ) {
+            ui.add_space(6.0);
+            let hint = if sdroxide_types::rsid_name(mode, &self.digi_cfg_edit).is_some() {
+                tr!("textmodem-txid-hint")
+            } else {
+                tr!("textmodem-txid-no-code")
+            };
+            if ui.selectable_label(self.digi_cfg_edit.rsid_tx, "TXID").on_hover_text(hint).clicked()
+            {
+                self.digi_cfg_edit.rsid_tx = !self.digi_cfg_edit.rsid_tx;
+                cmds.push(Command::SetDigiConfig(self.digi_cfg_edit.clone()));
+            }
+        }
         if mode == Mode::Psk {
             ui.add_space(6.0);
             if psk_params(ui, &mut self.digi_cfg_edit) {

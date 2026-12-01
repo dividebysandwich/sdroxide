@@ -3051,6 +3051,11 @@ pub struct DigiConfig {
     /// shares the front end and adds a code, an interleaver or more carriers.
     #[serde(default)]
     pub psk_coded: PskCoded,
+    /// Send an RSID burst at the start of each transmission, so fldigi and
+    /// other programs can find the mode. Only modes that have an RSID code send
+    /// one; see [`crate::rsid_name`].
+    #[serde(default)]
+    pub rsid_tx: bool,
 }
 
 fn default_tnc_host_port() -> u16 {
@@ -3321,6 +3326,7 @@ impl Default for DigiConfig {
             psk_speed: PskSpeed::default(),
             psk_modulation: PskModulation::default(),
             psk_coded: PskCoded::default(),
+            rsid_tx: false,
         }
     }
 }

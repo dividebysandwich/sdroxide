@@ -2197,9 +2197,10 @@ topbar-transmit-audio-how-hard-mode =
 
     モードごとに保持されます。FT8、RTTY、PSK、MCW はそれぞれ独自に保持します。
 topbar-tx-audio = 送信音声
-topbar-cw-psk-rtty-skimmers-decode = CW / PSK / RTTY のスキマー。バンド全体の信号をデコードし、ウォーターフォールに印を付けます
+topbar-cw-psk-rtty-skimmers-decode = CW / PSK / RTTY / RSID のスキマー。バンド全体の信号をデコードし、ウォーターフォールに印を付けます
 topbar-skimmers = スキマー
 topbar-run-skimmer = このスキマーを実行
+topbar-run-rsid = 受信音声から RSID バースト（fldigi のモード識別）を探します。どの無線機でも動作します。
 topbar-minimum-snr-decoded-signal-needs = デコードされた信号がスポットされるために必要な最小 SNR
 topbar-needs-wideband-iq-source = 広帯域 IQ のソースが必要です
 topbar-cw-decoder = CW デコーダー
@@ -5981,6 +5982,8 @@ textmodem-mt63-not-offered-hint = MT63-1Kと500 Hz長インターリーブは、
 ## Keyboard modes: MFSK (src/app/panels/text_modem.rs)
 textmodem-mfsk-hint = { $label } — { $baud } ボー、{ $tones } トーン、帯域幅 { $bw } Hz{ $caveat }
 textmodem-mfsk-reverse-hint = トーン順序を反転します。送信時とは反対のサイドバンドで受信した局は中心を軸に鏡像になって届き、これをオンにするまでノイズとして受信されます。
+textmodem-txid-hint = 送信のたびに先頭で RSID バーストを送り、fldigi などのソフトがモードを認識できるようにします。
+textmodem-txid-no-code = 送信のたびに先頭で RSID バーストを送ります。この設定には RSID コードがないため、現在は送信されません。
 
 ## Keyboard modes: DominoEX (src/app/panels/text_modem.rs)
 textmodem-domino-hint = { $name } — { $baud } ボー、18トーン、前方誤り訂正なしのインクリメンタル周波数キーイング

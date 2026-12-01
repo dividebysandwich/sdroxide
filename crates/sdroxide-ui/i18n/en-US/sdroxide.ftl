@@ -2349,9 +2349,10 @@ topbar-transmit-audio-how-hard-mode =
 
     Kept per mode — FT8, RTTY, PSK and MCW each keep their own.
 topbar-tx-audio = TX audio
-topbar-cw-psk-rtty-skimmers-decode = CW / PSK / RTTY skimmers — decode signals across the band and mark them on the waterfall
+topbar-cw-psk-rtty-skimmers-decode = CW / PSK / RTTY / RSID skimmers — decode signals across the band and mark them on the waterfall
 topbar-skimmers = SKIMMERS
 topbar-run-skimmer = Run this skimmer
+topbar-run-rsid = Find RSID bursts (fldigi mode IDs) in the receiver's audio. Works on every radio.
 topbar-minimum-snr-decoded-signal-needs = Minimum SNR a decoded signal needs to be spotted
 topbar-needs-wideband-iq-source = needs a wideband IQ source
 topbar-cw-decoder = CW DECODER
@@ -6788,6 +6789,8 @@ textmodem-mt63-not-offered-hint = MT63-1K and the 500 Hz long interleave read wi
 ## Keyboard modes: MFSK (src/app/panels/text_modem.rs)
 textmodem-mfsk-hint = { $label } — { $baud } baud, { $tones } tones, { $bw } Hz wide{ $caveat }
 textmodem-mfsk-reverse-hint = Invert the tone order. A station received on the opposite sideband to the one it was sent on arrives mirrored about its centre and reads as noise until this is on.
+textmodem-txid-hint = Send an RSID burst before each transmission, so fldigi and other programs can find the mode.
+textmodem-txid-no-code = Send an RSID burst before each transmission. This setting has no RSID code, so none is sent now.
 
 ## Keyboard modes: DominoEX (src/app/panels/text_modem.rs)
 textmodem-domino-hint = { $name } — { $baud } baud, 18 tones, incremental frequency keying with no forward error correction

@@ -62,6 +62,7 @@ mod repeater;
 mod rifp;
 mod rigctld;
 mod rotator;
+mod rsid;
 mod satcfg;
 mod satlock;
 mod scanner;
@@ -292,6 +293,7 @@ pub use rifp::{
 };
 pub use rigctld::RigctldConfig;
 pub use rotator::{RotatorConfig, RotatorProtocol};
+pub use rsid::{rsid_apply, rsid_name, rsid_names};
 pub use satcfg::{
     CELESTRAK_GROUPS, CelestrakGroup, CustomTle, OrbitRings, Passband, SatConfig, SatFreqs,
     SatLink, TleSubStatus, TleSubscription, fmt_mhz as fmt_sat_mhz, parse_tle_block,

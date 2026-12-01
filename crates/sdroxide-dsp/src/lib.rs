@@ -191,3 +191,15 @@ mod interleave_tests {
         assert!(as_interleaved(&[]).is_empty());
     }
 }
+
+/// The mode table in `sdroxide-types` must only use names the RSID code
+/// tables know.
+#[cfg(test)]
+mod rsid_names_tests {
+    #[test]
+    fn every_mapped_name_has_a_code() {
+        for name in sdroxide_types::rsid_names() {
+            assert!(crate::rsid::RsidId::by_name(name).is_some(), "{name}");
+        }
+    }
+}

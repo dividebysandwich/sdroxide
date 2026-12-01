@@ -2194,9 +2194,10 @@ topbar-transmit-audio-how-hard-mode =
 
     按模式保存——FT8、RTTY、PSK 和 MCW 各自保存自己的设置。
 topbar-tx-audio = 发射音频
-topbar-cw-psk-rtty-skimmers-decode = CW / PSK / RTTY skimmer——在整个频段上解码信号，并在瀑布图上标注它们
+topbar-cw-psk-rtty-skimmers-decode = CW / PSK / RTTY / RSID skimmer——在整个频段上解码信号，并在瀑布图上标注它们
 topbar-skimmers = SKIMMER
 topbar-run-skimmer = 运行此 skimmer
+topbar-run-rsid = 在接收机音频中查找 RSID 脉冲（fldigi 模式标识）。适用于所有电台。
 topbar-minimum-snr-decoded-signal-needs = 解码信号被标注所需的最低信噪比
 topbar-needs-wideband-iq-source = 需要宽带 IQ 信源
 topbar-cw-decoder = CW 解码器
@@ -5966,6 +5967,8 @@ textmodem-mt63-not-offered-hint = MT63-1K 和 500 Hz 长交织可用批处理解
 ## Keyboard modes: MFSK (src/app/panels/text_modem.rs)
 textmodem-mfsk-hint = { $label }，{ $baud } 波特，{ $tones } 个音调，带宽 { $bw } Hz{ $caveat }
 textmodem-mfsk-reverse-hint = 反转音调顺序。在与发送时相反的边带上接收的电台会以中心为轴镜像，在开启之前读出来只是噪声。
+textmodem-txid-hint = 每次发射前发送 RSID 脉冲，让 fldigi 等程序识别模式。
+textmodem-txid-no-code = 每次发射前发送 RSID 脉冲。此设置没有 RSID 代码，因此目前不会发送。
 
 ## Keyboard modes: DominoEX (src/app/panels/text_modem.rs)
 textmodem-domino-hint = { $name }，{ $baud } 波特，18 个音调，增量频移键控，无前向纠错

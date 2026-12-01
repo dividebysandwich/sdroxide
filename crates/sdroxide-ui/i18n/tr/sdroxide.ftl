@@ -2216,9 +2216,10 @@ topbar-transmit-audio-how-hard-mode =
 
     Mod başına tutulur — FT8, RTTY, PSK ve MCW kendi değerlerini tutar.
 topbar-tx-audio = TX sesi
-topbar-cw-psk-rtty-skimmers-decode = CW / PSK / RTTY skimmer'ları — bant boyunca sinyalleri çözer ve şelalede işaretler
+topbar-cw-psk-rtty-skimmers-decode = CW / PSK / RTTY / RSID skimmer'ları — bant boyunca sinyalleri çözer ve şelalede işaretler
 topbar-skimmers = SKIMMER'LAR
 topbar-run-skimmer = Bu skimmer'ı çalıştır
+topbar-run-rsid = Alıcı sesinde RSID işaretlerini (fldigi mod kimlikleri) ara. Her telsizle çalışır.
 topbar-minimum-snr-decoded-signal-needs = Çözülen bir sinyalin spot olarak işaretlenmesi için gereken en düşük SNR
 topbar-needs-wideband-iq-source = geniş bant IQ kaynağı gerektirir
 topbar-cw-decoder = CW ÇÖZÜCÜ
@@ -6024,6 +6025,8 @@ textmodem-mt63-not-offered-hint = MT63-1K ve 500 Hz uzun serpiştirme toplu çö
 ## Keyboard modes: MFSK (src/app/panels/text_modem.rs)
 textmodem-mfsk-hint = { $label } — { $baud } baud, { $tones } ton, { $bw } Hz genişlik{ $caveat }
 textmodem-mfsk-reverse-hint = Ton sırasını ters çevirir. Gönderildiğinin karşı yan bandında alınan bir istasyon merkezine göre aynalanmış gelir ve bu açılana kadar gürültü gibi okunur.
+textmodem-txid-hint = Her yayından önce bir RSID işareti gönder; böylece fldigi ve diğer programlar modu tanır.
+textmodem-txid-no-code = Her yayından önce bir RSID işareti gönder. Bu ayarın RSID kodu yok, bu yüzden şu an gönderilmiyor.
 
 ## Keyboard modes: DominoEX (src/app/panels/text_modem.rs)
 textmodem-domino-hint = { $name } — { $baud } baud, 18 ton, ileri hata düzeltmesiz artımlı frekans anahtarlama
