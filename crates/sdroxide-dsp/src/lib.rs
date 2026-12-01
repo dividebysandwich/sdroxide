@@ -48,6 +48,7 @@ mod psk;
 mod rds;
 mod resample;
 pub mod rifp;
+pub mod rsid;
 mod rtty;
 mod sam_mrc;
 mod sbnr;
