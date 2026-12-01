@@ -530,6 +530,7 @@ impl SdroxideApp {
             return;
         }
         let mut open = self.show_ais_setup;
+        let mut map_relief = self.ui_settings.map_relief;
         // Edited as a copy and diffed at the end, the way the ADS-B window
         // does: the engine persists whatever arrives and echoes it back in the
         // state, so there is no apply step and no way for the two copies to
@@ -561,6 +562,7 @@ impl SdroxideApp {
                 });
                 ui.add_space(4.0);
                 egui::Grid::new("ais-cfg").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
+                    crate::app::panels::setup::map_relief_row(ui, &mut map_relief);
                     ui.label(tr!("ais-drop-chart-after"));
                     ui.horizontal(|ui| {
                         ui.add(
@@ -654,6 +656,10 @@ impl SdroxideApp {
             });
         if let Some(r) = &resp {
             crate::chrome::paint_window_border(ctx, &r.response);
+        }
+        if self.ui_settings.map_relief != map_relief {
+            self.set_map_relief(map_relief);
+            crate::app::persist::persist_ui_settings(&self.ui_settings);
         }
         let cfg = cfg.sane();
         if cfg != self.state.ais {

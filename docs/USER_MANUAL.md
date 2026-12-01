@@ -4614,6 +4614,8 @@ On the ground it draws:
 - **coastlines**, from a 1/23° land map — about five kilometres. The shore is
   placed *inside* a cell rather than snapped to the grid, so it stays a clean
   curve rather than a staircase however far you zoom in;
+- **shaded relief**, optional terrain shading from Natural Earth, brings out
+  mountain ranges while retaining the map's theme colours;
 - **international borders**, which is usually the fastest way to read where a
   station is — a prefix and a country outline answer the same question;
 - **rivers**, drawn brighter the bigger Natural Earth ranks each one, so the
@@ -13984,6 +13986,10 @@ spoken announcements below them under `[speech]`:
   points to lay out in, so a small window may drop to the tablet control strip
   ([9.5](#95-phones-and-tablets)) — force **Layout: Desktop** above if you would
   rather keep the full strip.
+- **Flat map style** — choose shaded relief or the original flat-colour land
+  on all flat maps. ADS-B, AIS, APRS and FT8/FT4/FT2 Setup offer the same
+  switch. The original style is the default; the selection is remembered and
+  does not affect the 3D globe.
 - **Cities on maps** — draw the world's cities on the flat maps: FT8/WSPR
   ([3.2](#32-ft8-ft4-and-ft2)), APRS, ADS-B and AIS. A dot per place, sized by
   population, with its name beside it where there is room.

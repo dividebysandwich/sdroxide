@@ -8,12 +8,13 @@
 //! shoreline whichever one is open — and the flat maps get the country borders
 //! and rivers the globe has had all along.
 //!
-//! Three things, in the form each one is actually good in:
+//! The map layers, in the form each one is actually good in:
 //!
 //! - [`land`] is a *coverage* raster — the fraction of each cell that is
 //!   ground. A region is what a coverage field is good at: its ½ contour is the
 //!   coastline, placed to a fraction of a cell rather than stepped along the
 //!   grid, which is the same trick `solar_body.wgsl` plays on the globe.
+//! - [`relief`] is a shaded terrain raster, sampled over the land mask.
 //! - [`lines`] — the borders and the rivers — are the *polylines* they were
 //!   digitised as. The globe is textured with rasters of them, but a flat map
 //!   cannot use one: a border is a texel wide there, and once a map is zoomed
@@ -22,12 +23,9 @@
 //! - [`cities`] is a table, because a flat map has room for a name and no
 //!   texture can carry one.
 //!
-//! Everything is read on first use and never freed. That costs about 26 MB and
-//! fifty milliseconds — nearly all of it the land pyramid — once, for a program
-//! that then never touches the assets again, and only for a session that
-//! actually opens a map. Fifty milliseconds is three dropped frames on the
-//! frame that first draws one, which is exactly the frame somebody is looking
-//! at, so a native session [`prime`]s it on a thread at startup instead.
+//! The land and shaded-relief rasters are decoded into mip pyramids once and
+//! kept for the session. A native session [`prime`]s them on a thread at
+//! startup so the first map frame does not have to decode them.
 
 use std::sync::OnceLock;
 
@@ -49,6 +47,7 @@ use std::sync::OnceLock;
 /// (1/12°): one-texel lines and small blobs rather than a filled region, so
 /// there is no contour to sharpen and the extra grid would only cost memory.
 pub(crate) const LAND_PNG: &[u8] = include_bytes!("../assets/earth/land.png");
+const RELIEF_PNG: &[u8] = include_bytes!("../assets/earth/relief.png");
 pub(crate) const BORDER_PNG: &[u8] = include_bytes!("../assets/earth/borders.png");
 pub(crate) const RIVER_PNG: &[u8] = include_bytes!("../assets/earth/rivers.png");
 /// Built-up urban areas — the shape the globe lights its night side with. Not
@@ -61,10 +60,9 @@ const LINE_BIN: &[u8] = include_bytes!("../assets/earth/lines.bin");
 /// The finest land grid kept on the CPU, as an edge length.
 ///
 /// Natively the asset's full 8192×4096 — 1/22.75°, about 4.9 km — which is
-/// what the globe uploads and what the flat maps now hold too: 22 MB of
-/// nibble-packed pyramid, and the only raster the CPU keeps at all now that the
-/// borders and the rivers are [`lines`] rather than pixels. It is the map's
-/// resolution in the plainest sense, so it goes up whole.
+/// what the globe uploads and what the flat maps now hold too: about 22 MB
+/// each for the nibble-packed land and relief pyramids. Borders and rivers
+/// use [`lines`] rather than CPU raster pyramids.
 ///
 /// The browser takes it one level down. Halving an edge quarters the memory,
 /// and a tab that also holds the same asset on the GPU, decodes it on the one
@@ -225,13 +223,19 @@ fn halve(w: usize, h: usize, src: &[u8]) -> (usize, usize, Vec<u8>) {
 
 /// The land field, decoded on the first map frame and kept for the session.
 ///
-/// The one raster the flat maps sample. Land is a *region*, and a region is
+/// Land is a *region*, and a region is
 /// what a coverage field is good at: the ½ contour of it is the coastline, to a
 /// fraction of a cell. The borders and the rivers are lines, which it is not —
 /// see [`lines`].
 pub fn land() -> &'static Layer {
     static LAND: OnceLock<Layer> = OnceLock::new();
     LAND.get_or_init(|| Layer::build("land.png", LAND_PNG, MAX_DIM))
+}
+
+/// Natural Earth's shaded relief, sampled only inside the land mask.
+pub fn relief() -> &'static Layer {
+    static RELIEF: OnceLock<Layer> = OnceLock::new();
+    RELIEF.get_or_init(|| Layer::build("relief.png", RELIEF_PNG, MAX_DIM))
 }
 
 // ── The line layers ─────────────────────────────────────────────────────────
@@ -378,6 +382,7 @@ pub fn prime() {
     #[cfg(not(target_arch = "wasm32"))]
     std::thread::spawn(|| {
         land();
+        relief();
         lines();
         cities();
     });
@@ -465,7 +470,7 @@ mod tests {
     /// texel — a gap would make `sampler` read past the end at some zoom.
     #[test]
     fn the_pyramids_run_all_the_way_down() {
-        for layer in [land()] {
+        for layer in [land(), relief()] {
             let mut prev: Option<&Level> = None;
             for l in &layer.levels {
                 assert_eq!(l.cov.len(), (l.w * l.h).div_ceil(2));
@@ -511,9 +516,18 @@ mod tests {
         assert!((a - b).abs() < 0.35, "the date line is a seam: {a} vs {b}");
     }
 
+    #[test]
+    fn shaded_relief_contains_terrain_detail() {
+        let s = relief().sampler(0.01);
+        assert!(
+            (s.at(-105.8, 39.5) - s.at(-95.0, 40.0)).abs() > 0.1,
+            "the Rockies and plains should not have identical shading"
+        );
+    }
+
     /// What the decoded world costs, held for the session.
     ///
-    /// Asserted rather than measured in passing, because both numbers are
+    /// Asserted rather than measured in passing, because the budgets are
     /// decisions that are easy to change without noticing: `MAX_DIM` one level
     /// up is 45 MB of land pyramid rather than 22, and a finer line level is
     /// another megabyte of vertices — either would be handed to a browser tab
@@ -522,6 +536,8 @@ mod tests {
     fn the_world_fits_in_its_budget() {
         let raster: usize = land().levels.iter().map(|v| v.cov.len()).sum();
         assert!(raster < 32 << 20, "the land pyramid grew to {} MB", raster >> 20);
+        let relief: usize = relief().levels.iter().map(|v| v.cov.len()).sum();
+        assert!(relief < 32 << 20, "the relief pyramid grew to {} MB", relief >> 20);
         let vectors: usize = [&lines().borders, &lines().rivers]
             .iter()
             .flat_map(|l| l.levels.iter())

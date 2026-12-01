@@ -40,6 +40,15 @@ fn sync_waterfall_smooth(local: &mut bool, applied: &mut bool) {
     *applied = *local;
 }
 
+fn sync_map_relief(local: &mut bool, applied: &mut bool) {
+    if *local != *applied {
+        crate::theme::set_map_relief(*local);
+    } else {
+        *local = crate::theme::map_relief();
+    }
+    *applied = *local;
+}
+
 /// The wall clock, top-right of the panadapter: UTC and the operator's own
 /// local time, so a listener always has both in view. Draw-only over the
 /// picture — it never reflows the strip — and the local half is dropped when
@@ -332,6 +341,7 @@ impl eframe::App for SdroxideApp {
         // to the other tabs, a change there comes in.
         // Why: HDZ 2026-11-07: "den Schalter doppeln und synchen".
         sync_waterfall_smooth(&mut self.ui_settings.waterfall_smooth, &mut self.applied_smooth);
+        sync_map_relief(&mut self.ui_settings.map_relief, &mut self.applied_map_relief);
         // The interface scale is egui's zoom factor, which egui also lets the
         // operator drive with ctrl+plus / ctrl+minus, so it is written only
         // when the setting itself moves — see `theme::apply_zoom`. It reads
@@ -1273,6 +1283,7 @@ impl eframe::App for SdroxideApp {
         // holds its own copy of these, and the last to save would otherwise
         // overwrite the tab the operator actually changed them on.
         if self.station_writer {
+            sync_map_relief(&mut self.ui_settings.map_relief, &mut self.applied_map_relief);
             // On wasm this is the logbook's persistence; on native it's a
             // harmless backup (the authoritative copy is written to the config
             // dir on change).
@@ -2613,7 +2624,26 @@ impl SdroxideApp {
 mod tests {
     use sdroxide_types::{Band, Mode};
 
-    use super::{BODY_MARGIN, digi_split, qsy_clears_decodes, sync_waterfall_smooth};
+    use super::{
+        BODY_MARGIN, digi_split, qsy_clears_decodes, sync_map_relief, sync_waterfall_smooth,
+    };
+
+    #[test]
+    fn map_relief_changes_follow_between_tabs_without_stale_overwrites() {
+        crate::theme::set_map_relief(false);
+        let (mut a, mut a_seen) = (false, false);
+        let (mut b, mut b_seen) = (false, false);
+        a = !a;
+        sync_map_relief(&mut a, &mut a_seen);
+        sync_map_relief(&mut b, &mut b_seen);
+        assert!(a && b && crate::theme::map_relief());
+        sync_map_relief(&mut a, &mut a_seen);
+        sync_map_relief(&mut b, &mut b_seen);
+        b = false;
+        sync_map_relief(&mut b, &mut b_seen);
+        sync_map_relief(&mut a, &mut a_seen);
+        assert!(!a && !b && !crate::theme::map_relief());
+    }
 
     /// Two radio tabs, one setting: a switch flipped in one tab (FFT popup or
     /// UI tab) reaches the other on its next frame, and the other's stale copy

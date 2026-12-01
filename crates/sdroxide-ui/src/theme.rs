@@ -1882,6 +1882,19 @@ pub fn map_cities() -> bool {
     MAP_CITIES.load(Ordering::Relaxed)
 }
 
+static MAP_RELIEF: AtomicBool = AtomicBool::new(false);
+
+/// Store the shared flat-map terrain style.
+pub fn set_map_relief(on: bool) {
+    MAP_RELIEF.store(on, Ordering::Relaxed);
+}
+
+/// Whether flat-map land uses shaded relief.
+#[inline]
+pub fn map_relief() -> bool {
+    MAP_RELIEF.load(Ordering::Relaxed)
+}
+
 /// Whether the waterfall is drawn interpolated — see
 /// [`sdroxide_types::UiSettings::waterfall_smooth`].
 ///

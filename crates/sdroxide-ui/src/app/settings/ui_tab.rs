@@ -301,6 +301,8 @@ pub(in crate::app) fn settings_ui_tab(
         crate::chrome::checkbox(ui, &mut cfg.map_cities, tr!("settings-ui-cities-show"));
         ui.end_row();
 
+        crate::app::panels::setup::map_relief_row(ui, &mut cfg.map_relief);
+
         ui.label(tr!("settings-ui-warnings"));
         crate::chrome::checkbox(ui, &mut cfg.quiet_off_radios, tr!("settings-ui-quiet-off-radios"))
             .on_hover_text(tr!("settings-ui-quiet-off-radios", "hint"));

@@ -363,6 +363,8 @@ pub struct SdroxideApp {
     /// here, by the UI tab or the FFT popup; a shared value that differs was
     /// changed in another tab.
     applied_smooth: bool,
+    /// The shared flat-map style this tab last synchronized.
+    applied_map_relief: bool,
     /// Spoken announcements: the state machine that decides what to say, and
     /// the synthesizer that says it. Always present — switched off, it holds a
     /// null sink and costs a comparison per event.
@@ -1622,6 +1624,12 @@ pub(in crate::app) fn tx_chrome_ok(tx_capable: bool, mode: sdroxide_types::Mode)
 }
 
 impl SdroxideApp {
+    fn set_map_relief(&mut self, relief: bool) {
+        self.ui_settings.map_relief = relief;
+        self.applied_map_relief = relief;
+        crate::theme::set_map_relief(relief);
+    }
+
     pub fn new(cc: &eframe::CreationContext<'_>, ctrl: Box<dyn RadioController>) -> Self {
         Self::new_tab(&cc.egui_ctx, cc.storage, cc.wgpu_render_state.clone(), ctrl, 0, true)
     }
@@ -1657,6 +1665,7 @@ impl SdroxideApp {
         crate::theme::set_spot_colors(&ui_settings.spot_colors);
         crate::theme::set_bandplan_colors(&ui_settings.bandplan_colors);
         crate::theme::set_map_cities(ui_settings.map_cities);
+        crate::theme::set_map_relief(ui_settings.map_relief);
         crate::theme::set_waterfall_smooth(ui_settings.waterfall_smooth);
         crate::theme::set_ui_zoom(ui_settings.ui_zoom);
         crate::i18n::set_language(ui_settings.language);
@@ -1767,6 +1776,7 @@ impl SdroxideApp {
             applied_ui_font: ui_settings.menu_font_size,
             applied_language: ui_settings.language,
             applied_smooth: ui_settings.waterfall_smooth,
+            applied_map_relief: ui_settings.map_relief,
             speech: speech::SpeechRuntime::new(load_speech_settings(storage)),
             speech_voices: Vec::new(),
             alerts: alerts::AlertRuntime::station(load_alerts_settings(storage)),
