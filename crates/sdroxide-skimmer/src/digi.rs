@@ -649,11 +649,20 @@ impl DigiSkimmer {
     }
 }
 
+/// Append decoded text to a spot's text, keeping only its last characters.
+/// A box shows one line, so a line break or a tab becomes a space, and a
+/// space is not added after another one.
 fn append_capped(buf: &mut String, s: &str) {
     if s.is_empty() {
         return;
     }
-    buf.push_str(s);
+    for c in s.chars() {
+        let c = if c.is_control() { ' ' } else { c };
+        if c == ' ' && buf.ends_with(' ') {
+            continue;
+        }
+        buf.push(c);
+    }
     if buf.chars().count() > TEXT_CAP {
         let drop = buf.chars().count() - TEXT_CAP;
         let cut = buf.char_indices().nth(drop).map(|(i, _)| i).unwrap_or(0);
@@ -665,6 +674,14 @@ fn append_capped(buf: &mut String, s: &str) {
 mod tests {
     use super::*;
     use sdroxide_dsp::PskTx;
+
+    #[test]
+    fn line_breaks_become_one_space() {
+        let mut t = String::from("CQ");
+        append_capped(&mut t, "\r\n");
+        append_capped(&mut t, "DE AB1CD\r\n\r\n\tK");
+        assert_eq!(t, "CQ DE AB1CD K");
+    }
 
     /// Build skim IQ carrying a PSK31 signal at `off_hz` plus light noise.
     fn synth_psk(text: &str, off_hz: f64, rate: f64) -> Vec<C32> {
