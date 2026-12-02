@@ -298,7 +298,12 @@ fn digi_segments(region: Region) -> Vec<DigiSeg> {
         v.push(dg(lo, hi, "RTTY", C_RTTY));
     }
     for f in sstv_dials_in(region) {
-        v.push(dg(f, f + 2700.0, "SSTV", C_SSTV));
+        // On 160, 80 and 40 m SSTV runs LSB, so the picture is below the dial.
+        if sdroxide_types::Mode::Sstv.is_lower_sideband_at(f) {
+            v.push(dg(f - 2700.0, f, "SSTV", C_SSTV));
+        } else {
+            v.push(dg(f, f + 2700.0, "SSTV", C_SSTV));
+        }
     }
     // RIFP is the one entry centred on its frequency rather than starting at
     // it: its CPFSK channel straddles the dial.
@@ -544,5 +549,17 @@ mod tests {
                 "20 m at {span}"
             );
         }
+    }
+
+    /// Proves: the SSTV bar lies below the dial on 80 m and 40 m, where SSTV
+    /// runs LSB, and above it on 20 m, where it runs USB.
+    #[test]
+    fn sstv_bars_lie_on_the_side_of_the_sideband() {
+        let sstv: Vec<DigiSeg> =
+            digi_segments(Region::R1).into_iter().filter(|d| d.label == "SSTV").collect();
+        let at = |dial: f64| sstv.iter().find(|d| d.lo == dial || d.hi == dial).expect("dial");
+        assert_eq!((at(3_730_000.0).lo, at(3_730_000.0).hi), (3_727_300.0, 3_730_000.0));
+        assert_eq!((at(7_165_000.0).lo, at(7_165_000.0).hi), (7_162_300.0, 7_165_000.0));
+        assert_eq!((at(14_230_000.0).lo, at(14_230_000.0).hi), (14_230_000.0, 14_232_700.0));
     }
 }
