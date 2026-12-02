@@ -352,7 +352,8 @@ fn label_wanted(
 }
 
 /// PEAK: how far a label's S/N must stand over its surroundings, dB.
-const PEAK_PROMINENCE_DB: f32 = 3.0;
+// Why: HDZ 2026-12-02: "Spitze immer an mit 2 dB" (was 3 dB, on a switch).
+const PEAK_PROMINENCE_DB: f32 = 2.0;
 /// The ring a label's peak is measured against, Hz from its frequency: past a
 /// carrier's own cells, inside its sidebands.
 // Why: HDZ 2026-11-07, picture 7.305 MHz: catalogue guesses on the sideband of
@@ -422,10 +423,6 @@ fn on_a_flank(g: &crate::mean_spectrum::Guide, hz: f64, flank_db: f32) -> bool {
 #[derive(Default)]
 pub(in crate::app) struct SnrLabels {
     shown: std::collections::HashMap<u64, (bool, f32)>,
-    /// Catalogue candidates (whole EiBi, Aoki): held to the PEAK test whether
-    /// or not PEAK is on — a listed transmission is a guess until a peak of its
-    /// own shows it is there. Only modes with a carrier can show one (AM, CW).
-    pub(in crate::app) strict: std::collections::HashSet<u64>,
     checked: Option<std::time::Instant>,
     last: Option<std::time::Instant>,
 }
@@ -995,13 +992,16 @@ impl SdroxideApp {
         };
         let on = self.view.snr_label_min_db;
         let off = snr_label_off_db(on);
-        let peak = self.view.snr_label_peak || self.snr_labels.borrow().strict.contains(&id);
         let mut st = self.snr_labels.borrow_mut();
         let fresh = !st.shown.contains_key(&id);
         let entry = st.shown.entry(id).or_insert((false, 0.0));
         if recheck {
-            let checks =
-                LabelChecks { flanks: self.view.snr_label_flanks, peak: peak && carrier, on, off };
+            // PEAK and FLANKS always, under LABELS BY S/N: no switches of
+            // their own any more.
+            // Why: HDZ 2026-12-02: "vereinfach mal den Labels-Chip, zu viele
+            //      Optionen — lass nur mit/ohne S/N übrig und den Schieberegler,
+            //      Spitze immer an mit 2 dB, und Flanken immer an".
+            let checks = LabelChecks { flanks: true, peak: carrier, on, off };
             entry.0 = label_wanted(g, hz, checks, (!fresh).then_some(entry.0));
         }
         let target = if entry.0 { 1.0 } else { 0.0 };
