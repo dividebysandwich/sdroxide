@@ -506,7 +506,21 @@ pub struct RsidIqRx {
     search: Search,
     bin_low: usize,
     bin_high: usize,
+    /// Bursts found in the last few hops: the code, bin, strength, hops ago,
+    /// and whether it was already reported or dropped. See
+    /// [`RsidIqRx::step`] for why.
+    recent: Vec<(RsidId, usize, f64, usize, bool)>,
 }
+
+/// Hops a found burst waits before it is reported, and is remembered: its
+/// mirror image may be found a hop or two before or after it.
+const MIRROR_HOPS: usize = 4;
+/// A mirror image is found at most this many hops before or after its burst.
+const MIRROR_MAX_HOPS_APART: usize = 2;
+/// A mirror image is at least this much weaker than its burst (power, 10 dB).
+/// Real IQ balance gives 20 dB or more. Two real bursts closer in strength
+/// are both kept.
+const MIRROR_MIN_RATIO: f64 = 10.0;
 
 impl RsidIqRx {
     /// A receiver for IQ at `rate` samples per second. It searches the whole
@@ -530,6 +544,7 @@ impl RsidIqRx {
             search: Search::new(n),
             bin_low: 3,
             bin_high: n - 32,
+            recent: Vec::new(),
         };
         rx.reset();
         rx
@@ -558,6 +573,7 @@ impl RsidIqRx {
     pub fn reset(&mut self) {
         self.input.clear();
         self.search.reset();
+        self.recent.clear();
     }
 
     /// Feed IQ. Returns the bursts found in it.
@@ -585,10 +601,51 @@ impl RsidIqRx {
         }
         let range = (3, self.n - 32);
         let band = (self.bin_low, self.bin_high);
-        for (id, bin) in self.search.step(&self.ampl, range, band) {
-            let bin = bin as f64 + NSYMBOLS as f64 - 0.5 - half as f64;
-            events.push(RsidEvent { id, freq_hz: bin * self.rate / self.n as f64 });
+        let found = self.search.step(&self.ampl, range, band);
+
+        // A receiver with imperfect IQ balance shows a weak mirror image of
+        // every signal, on the other side of the center. The mirror of a burst
+        // has its tones in the opposite order, and that is often another valid
+        // code. So of two bursts that are mirror images of each other, only
+        // the stronger one is real. The mirror can be found a hop before or
+        // after the burst, so a burst waits a few hops before it is reported.
+        // A mirror is much weaker and comes at the same time; two real bursts
+        // that only happen to lie mirrored are both kept.
+        let ampl = &self.ampl;
+        let strength = |b: usize| ampl[b..b + NTIMES + 2].iter().cloned().fold(0.0, f64::max);
+        for (id, b) in found {
+            self.recent.push((id, b, strength(b), 0, false));
         }
+        // A burst from `b` to `b + NTIMES` has its mirror from `2 * half - b -
+        // NTIMES` up. A part of the mirror, a few bins off, can also read as a
+        // code, so all of the mirror's width counts.
+        let mirror = |b: usize| (2 * half).saturating_sub(b + NTIMES);
+        let weaker: Vec<bool> = self
+            .recent
+            .iter()
+            .map(|&(_, b, p, age, _)| {
+                self.recent.iter().any(|&(_, ob, op, oage, _)| {
+                    ob.abs_diff(mirror(b)) <= NTIMES
+                        && oage.abs_diff(age) <= MIRROR_MAX_HOPS_APART
+                        && op > p * MIRROR_MIN_RATIO
+                })
+            })
+            .collect();
+        // Decided once, after the wait: reported, or dropped as a mirror.
+        for (r, weaker) in self.recent.iter_mut().zip(weaker) {
+            let (id, b, _, age, decided) = r;
+            if !*decided && *age >= MIRROR_HOPS {
+                *decided = true;
+                if !weaker {
+                    // The center is tone 7, 14 bins above the lowest tone,
+                    // as in fldigi.
+                    let bin = *b as f64 + (NSYMBOLS - 1) as f64 - half as f64;
+                    events.push(RsidEvent { id: *id, freq_hz: bin * self.rate / self.n as f64 });
+                }
+            }
+            *age += 1;
+        }
+        self.recent.retain(|r| r.3 <= 2 * MIRROR_HOPS);
     }
 }
 
@@ -1121,6 +1178,66 @@ mod tests {
         let ev = run_iq(&mut rx, &iq);
         assert_eq!(ev.len(), 1, "{ev:?}");
         assert_eq!(ev[0].id, mfsk64);
+    }
+
+    #[test]
+    fn iq_ignores_the_mirror_image() {
+        // The mirror image of a burst has its tones in the opposite order. For
+        // many codes that order is another valid code. Only the real burst
+        // may be reported.
+        let rate = 48_000.0;
+        for name in ["MFSK16", "THOR_16", "DOMINOEX_11", "OLIVIA_8_500", "BPSK63"] {
+            let id = RsidId::by_name(name).unwrap();
+            assert!(!id.extended, "{name} needs a second burst");
+            // The burst plus a mirror image 20 dB weaker, as from a receiver
+            // with poor IQ balance.
+            let iq: Vec<_> =
+                iq_burst(rate, 1600.0, id, 0.3).iter().map(|&c| c + 0.1 * c.conj()).collect();
+            let ev = run_iq(&mut RsidIqRx::new(rate), &iq);
+            assert_eq!(ev.len(), 1, "{name}: {ev:?}");
+            assert_eq!(ev[0].id, id);
+            assert!(ev[0].freq_hz > 0.0);
+        }
+    }
+
+    /// Two real bursts that happen to lie mirrored around the center, only
+    /// 3 dB apart: both are reported. Only a much weaker one is a mirror.
+    #[test]
+    fn iq_keeps_two_real_bursts_in_mirror_places() {
+        let rate = 48_000.0;
+        let a = RsidId::by_name("MFSK16").unwrap();
+        let b = RsidId::by_name("OLIVIA_8_500").unwrap();
+        let mut iq = iq_burst(rate, 1600.0, a, 0.3);
+        for (s, t) in iq.iter_mut().zip(iq_burst(rate, -1600.0, b, 0.3 * 0.71)) {
+            *s += t;
+        }
+        let mut ev = run_iq(&mut RsidIqRx::new(rate), &iq);
+        ev.sort_by(|x, y| x.freq_hz.total_cmp(&y.freq_hz));
+        assert_eq!(ev.len(), 2, "{ev:?}");
+        assert_eq!((ev[0].id, ev[1].id), (b, a));
+    }
+
+    /// The reported frequency has no bias: over a sweep of one tone spacing,
+    /// the errors average out to below 1 Hz. What is left comes from the FFT
+    /// length, which is rounded to a fast size. Each error alone is within
+    /// about half a bin (5.4 Hz wide).
+    #[test]
+    fn the_frequency_has_no_bias() {
+        let rate = 48_000.0;
+        let id = RsidId::by_name("MFSK16").unwrap();
+        let mut sum = 0.0;
+        let steps = 20;
+        for k in 0..steps {
+            let hz = 1500.0 + RSID_TONE_SPACING * k as f64 / steps as f64;
+            let audio = with_padding(rate, RsidTx::new(rate, hz, id, false, 0.3).burst());
+            let ev = run(rate, &audio);
+            assert_eq!(ev.len(), 1, "{hz}: {ev:?}");
+            let err = ev[0].freq_hz - hz;
+            assert!(err.abs() < 4.0, "{hz}: {err}");
+            sum += err;
+        }
+        let mean = sum / steps as f64;
+        assert!(mean.abs() < 1.0, "mean error {mean} Hz");
     }
 
     /// A strong signal elsewhere in the window does not hide a weak burst.
