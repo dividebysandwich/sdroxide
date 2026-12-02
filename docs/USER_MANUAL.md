@@ -8193,10 +8193,11 @@ RSID is the mode ID that fldigi and many other programs send. Before a
 transmission they send a short burst of tones. The burst says which mode
 follows, so a receiver can find the mode and its frequency by itself.
 
-- **RSID** in the SKIM popup switches the decoder on. It listens to the audio
-  of the main receiver, not to the wide IQ window, so it works on **every**
-  radio, also on a CAT radio that only delivers audio. It finds bursts
-  anywhere in the receiver's passband, in any mode.
+- **RSID** in the SKIM popup switches the decoder on. Like the other
+  skimmers it reads the wide IQ window, so it finds bursts anywhere in the
+  visible part of the band, in any mode, and also far from where you are
+  tuned. It needs little CPU (about 1 % of one core for a 192 kHz window).
+  Like the other skimmers, it needs a wideband IQ source.
 - A burst it finds shows up as a skimmer box marked **RSID**, with fldigi's
   name of the mode (for example `MFSK16` or `OLIVIA_8_500`). The box stays for
   two minutes.

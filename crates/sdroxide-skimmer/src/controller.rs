@@ -16,6 +16,7 @@ use sdroxide_types::{SkimmerKind, SkimmerSettings, SkimmerSpot};
 
 use crate::cw::CwSkimmer;
 use crate::digi::DigiSkimmer;
+use crate::rsid::RsidSkimmer;
 
 /// Actions drained from the skimmer each engine tick.
 pub enum SkimmerAction {
@@ -59,12 +60,14 @@ impl SkimmerController {
             .spawn(move || {
                 // One shared worker runs the CW skimmer plus the continuous
                 // PSK/RTTY skimmers; each gates its own spots to its band
-                // segments, so their spot sets never overlap. A skimmer the
-                // operator switched off is skipped entirely — no DSP, no spots.
+                // segments, so their spot sets never overlap. The RSID
+                // skimmer runs here too. A skimmer the operator switched off
+                // is skipped entirely — no DSP, no spots.
                 let mut cfg = cfg;
                 let mut cw = CwSkimmer::with_config(skim_rate, skim_center_hz, &cfg);
                 let mut psk = DigiSkimmer::new(SkimmerKind::Psk, skim_rate, skim_center_hz);
                 let mut rtty = DigiSkimmer::new(SkimmerKind::Rtty, skim_rate, skim_center_hz);
+                let mut rsid = RsidSkimmer::new(skim_rate, skim_center_hz);
                 cw.set_dc_offset_hz(dc_off_hz);
                 psk.set_dc_offset_hz(dc_off_hz);
                 rtty.set_dc_offset_hz(dc_off_hz);
@@ -76,6 +79,7 @@ impl SkimmerController {
                                 cw.set_center(center_hz);
                                 psk.set_center(center_hz);
                                 rtty.set_center(center_hz);
+                                rsid.set_center(center_hz);
                                 cw.set_dc_offset_hz(dc_off_hz);
                                 psk.set_dc_offset_hz(dc_off_hz);
                                 rtty.set_dc_offset_hz(dc_off_hz);
@@ -97,12 +101,16 @@ impl SkimmerController {
                                 if !next.enabled(SkimmerKind::Rtty) {
                                     rtty.reset();
                                 }
+                                if !next.enabled(SkimmerKind::Rsid) {
+                                    rsid.reset();
+                                }
                                 cfg = next;
                             }
                             Ok(Ctl::View(v)) => {
                                 cw.set_view(v);
                                 psk.set_view(v);
                                 rtty.set_view(v);
+                                rsid.set_view(v);
                             }
                             Ok(Ctl::Stop) | Err(_) => break,
                         },
@@ -118,6 +126,9 @@ impl SkimmerController {
                                 if cfg.enabled(SkimmerKind::Rtty) {
                                     rtty.process(&iq);
                                 }
+                                if cfg.enabled(SkimmerKind::Rsid) {
+                                    rsid.process(&iq);
+                                }
                                 if since >= emit_every {
                                     since = 0;
                                     let mut spots = Vec::new();
@@ -129,6 +140,9 @@ impl SkimmerController {
                                     }
                                     if cfg.enabled(SkimmerKind::Rtty) {
                                         spots.extend(rtty.spots());
+                                    }
+                                    if cfg.enabled(SkimmerKind::Rsid) {
+                                        spots.extend(rsid.spots());
                                     }
                                     // Squelch: a track has to stand this far
                                     // above its skimmer's noise floor to be

@@ -6505,22 +6505,22 @@ impl SdroxideApp {
                         }
                     },
                 );
+                // RSID has no squelch, so it is not a row of the grid.
+                ui.add_space(2.0);
+                ui.add_enabled_ui(wideband, |ui| {
+                    if crate::chrome::chip(ui, cfg.rsid, SkimmerKind::Rsid.label())
+                        .on_hover_text(tr!("topbar-run-rsid"))
+                        .clicked()
+                    {
+                        cfg.rsid = !cfg.rsid;
+                    }
+                });
                 if !wideband {
                     ui.label(
                         RichText::new(tr!("topbar-needs-wideband-iq-source"))
                             .size(9.5)
                             .color(crate::theme::gray(150)),
                     );
-                }
-
-                // RSID listens to the main receiver's audio, not to the wideband
-                // IQ, so it works on every radio.
-                ui.add_space(2.0);
-                if crate::chrome::chip(ui, cfg.rsid, SkimmerKind::Rsid.label())
-                    .on_hover_text(tr!("topbar-run-rsid"))
-                    .clicked()
-                {
-                    cfg.rsid = !cfg.rsid;
                 }
 
                 // Which decoder reads the CW, and — for the neural one, the only

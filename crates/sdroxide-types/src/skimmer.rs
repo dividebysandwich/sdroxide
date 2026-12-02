@@ -12,10 +12,10 @@ pub enum SkimmerKind {
     Cw,
     Psk,
     Rtty,
-    /// An RSID burst found in the main receiver's audio. Unlike the others it
-    /// does not skim the wideband IQ, so it also works on radios that only
-    /// deliver audio. The spot's `text` holds fldigi's name of the mode, for
-    /// example `MFSK16`. Added last, so the encoding of the others stays the same.
+    /// An RSID burst (fldigi's mode ID). Like the others it skims the
+    /// wideband IQ. The spot's `text` holds fldigi's name of the
+    /// mode, for example `MFSK16`. Added last, so the encoding of the others
+    /// stays the same.
     Rsid,
 }
 
@@ -131,8 +131,7 @@ pub struct SkimmerSettings {
     /// How many stations the neural decoder reads at once. Ignored by the
     /// timing decoder, which reads every track it is given.
     pub cw_slots: u8,
-    /// Whether the RSID decoder listens to the main receiver's audio. It is not
-    /// a wideband skimmer, so it also runs on audio-only radios. Added last:
+    /// Whether the RSID skimmer runs. It skims the wideband IQ. Added last:
     /// postcard numbers fields by position.
     pub rsid: bool,
 }
@@ -181,12 +180,6 @@ impl SkimmerSettings {
         rsid: false,
     };
 
-    /// [`SkimmerSettings::OFF`], but RSID stays as it was. RSID only needs the
-    /// receiver's audio, so it works where the wideband skimmers cannot.
-    pub fn wideband_off(self) -> Self {
-        SkimmerSettings { rsid: self.rsid, ..SkimmerSettings::OFF }
-    }
-
     pub fn enabled(&self, kind: SkimmerKind) -> bool {
         match kind {
             SkimmerKind::Rsid => self.rsid,
@@ -215,11 +208,10 @@ impl SkimmerSettings {
         }
     }
 
-    /// True while at least one wideband skimmer is running — what the engine
-    /// starts and stops the shared skim window on. RSID does not count: it
-    /// listens to the receiver's audio, not to the skim window.
+    /// True while at least one skimmer is running, RSID included — what the
+    /// engine starts and stops the shared skim window on.
     pub fn any_enabled(&self) -> bool {
-        self.enabled.iter().any(|&on| on)
+        self.rsid || self.enabled.iter().any(|&on| on)
     }
 }
 
