@@ -470,6 +470,12 @@ pub struct IfkRx {
     viterbi: SoftViterbi,
     pair: [u8; 2],
     symcounter: bool,
+    /// THOR: whether the signal was there, once per decoded bit, delayed by
+    /// [`IfkRx::lock_delay`]. A decoded bit leaves the Viterbi decoder long
+    /// after its symbols arrived. The squelch must judge the bit by the signal
+    /// at that time, not by the signal now. Otherwise the last characters,
+    /// still in the decoder when the signal ends, are dropped.
+    lock_line: VecDeque<bool>,
     varicode: MfskVaricodeRx,
     decoded: String,
     nib: usize,
@@ -526,6 +532,7 @@ impl IfkRx {
             viterbi,
             pair: [0; 2],
             symcounter: false,
+            lock_line: VecDeque::new(),
             varicode: MfskVaricodeRx::new(),
             decoded: String::new(),
             nib: 0,
@@ -583,6 +590,7 @@ impl IfkRx {
         );
         self.pair = [0; 2];
         self.symcounter = false;
+        self.lock_line.clear();
         self.varicode = MfskVaricodeRx::new();
         self.decoded.clear();
         self.steps.clear();
@@ -826,11 +834,18 @@ impl IfkRx {
         }
         let a = (self.pair[0] as f32 - 128.0) / 128.0;
         let b = (self.pair[1] as f32 - 128.0) / 128.0;
+        self.locked = self.ratio >= LOCK_RATIO;
+        self.lock_line.push_back(self.locked);
         let Some(bit) = self.viterbi.push(a, b) else {
             return;
         };
-        self.locked = self.ratio >= LOCK_RATIO;
-        if !self.locked {
+        // The signal as it was when this bit's symbols arrived.
+        let was_locked = if self.lock_line.len() > self.lock_delay() {
+            self.lock_line.pop_front().unwrap_or(false)
+        } else {
+            false
+        };
+        if !was_locked {
             return;
         }
         if let Some(c) = self.varicode.push_bit(bit) {
@@ -848,6 +863,14 @@ impl IfkRx {
             c if c >= ' ' && c != '\u{7f}' => self.decoded.push(c),
             _ => {}
         }
+    }
+
+    /// How many decoded bits the Viterbi decoder holds back: its traceback.
+    /// The squelch decision is delayed by the same amount. fldigi ends an over
+    /// with idle characters that carry the last real ones through the
+    /// interleaver, so only the decoder's own delay has to be covered.
+    fn lock_delay(&self) -> usize {
+        if self.variant.k15 { 180 } else { 45 }
     }
 
     pub fn text(&self) -> &str {
@@ -1356,6 +1379,34 @@ fn domino_char(key: usize) -> Option<char> {
 
 #[cfg(test)]
 mod tests {
+
+    /// The last characters of an over come out of the decoder after the
+    /// signal has ended. The squelch must not drop them. THOR25 holds back the
+    /// most: the long K = 15 code.
+    #[test]
+    fn the_end_of_an_over_is_not_lost() {
+        let v = IfkVariant::named("THOR25").unwrap();
+        let mut tx = IfkTx::new(v, 48000.0, 1500.0);
+        tx.push_text("QUICK BROWN FOX 0123456789 DE DD4UG");
+        tx.finish();
+        let mut audio = vec![0.0f32; 24000];
+        let mut buf = vec![0.0f32; 4800];
+        while !tx.drained() {
+            let n = tx.next_block(&mut buf);
+            audio.extend_from_slice(&buf[..n]);
+        }
+        // Then a few seconds of weak noise, as on the air.
+        let mut seed = 1u64;
+        for _ in 0..4 * 48000 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            audio.push(((seed >> 40) as f32 / (1u64 << 24) as f32 - 0.5) * 0.02);
+        }
+        let mut rx = IfkRx::new(48000.0, 1500.0, v);
+        for c in audio.chunks(1024) {
+            rx.feed(c);
+        }
+        assert!(rx.text().contains("0123456789 DE DD4UG"), "{:?}", rx.text());
+    }
 
     /// Changing the variant keeps the output rate. It used to rebuild the
     /// transmitter for an output rate of 0 Hz, which hung the engine.
