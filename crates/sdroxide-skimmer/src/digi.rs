@@ -68,7 +68,10 @@ const CONFIRM_FRAMES: u32 = 60;
 const MIN_HITS: u32 = 120;
 /// Decoded characters a track needs before it is reported as a spot.
 const MIN_CHARS: usize = 4;
-const PRUNE_MS: f64 = 5000.0;
+/// A track goes this long after its signal stops. Long enough for the UI to
+/// fade its box out: the box turns inactive after [`ACTIVE_MS`], then fades
+/// over five seconds.
+const PRUNE_MS: f64 = 8000.0;
 const ACTIVE_MS: f64 = 2500.0;
 const MAX_TRACKS: usize = 64;
 const TEXT_CAP: usize = 64;
@@ -200,6 +203,17 @@ enum Decoder {
     Rtty(RttyDemod),
 }
 
+impl Decoder {
+    /// Whether the signal is really this mode just now. Text from a track
+    /// that never passed this is noise.
+    fn verified(&self) -> bool {
+        match self {
+            Decoder::Psk(d) => d.core.has_symbol_clock(),
+            Decoder::Rtty(_) => true,
+        }
+    }
+}
+
 struct Track {
     id: u64,
     bin: i64,
@@ -210,6 +224,8 @@ struct Track {
     env: f32,
     /// Frames the carrier has been present (confirms a real, sustained signal).
     hits: u32,
+    /// When [`Decoder::verified`] last held, in ms.
+    verified_ms: Option<f64>,
 }
 
 /// Whether any part of a `rate`-wide window on `center_hz` is in a sub-segment
@@ -541,6 +557,7 @@ impl DigiSkimmer {
                 snr_db: 0,
                 env: 0.0,
                 hits: 0,
+                verified_ms: None,
             });
         }
         self.centers = centers;
@@ -576,6 +593,11 @@ impl DigiSkimmer {
                     append_capped(&mut t.text, &s);
                 }
             }
+            // Confirmed only while the signal keys: after it stops, the
+            // decoder's measures fade slowly on the noise that is left.
+            if t.last_on_ms == now && t.dec.verified() {
+                t.verified_ms = Some(now);
+            }
         }
 
         self.tracks.retain(|t| now - t.last_on_ms < PRUNE_MS);
@@ -591,6 +613,15 @@ impl DigiSkimmer {
                 }
                 let meaty = t.text.chars().filter(|c| c.is_ascii_alphanumeric()).count();
                 if meaty < MIN_CHARS {
+                    return None;
+                }
+                // Only a track its decoder has confirmed is spotted: a PSK
+                // signal has a symbol clock in its envelope, and without it the
+                // track is a carrier or another mode. The confirmation holds
+                // for a while after the signal stops, so the box can fade out
+                // instead of vanishing.
+                let verified = t.verified_ms.is_some_and(|v| self.now_ms - v < PRUNE_MS);
+                if !verified {
                     return None;
                 }
                 let callsign = find_callsign(&t.text);
@@ -620,7 +651,10 @@ impl DigiSkimmer {
                     text: t.text.clone(),
                     snr_db: t.snr_db,
                     wpm: 0,
-                    active: (self.now_ms - t.last_on_ms) < ACTIVE_MS,
+                    // Active while the signal keys and is still confirmed.
+                    // After that the UI fades the box out.
+                    active: self.now_ms - t.last_on_ms < ACTIVE_MS
+                        && t.verified_ms.is_some_and(|v| self.now_ms - v < ACTIVE_MS),
                 })
             })
             .collect()
@@ -704,6 +738,14 @@ mod tests {
             .collect()
     }
 
+    /// Small random numbers in [-0.5, 0.5) from a fixed seed.
+    fn lcg(mut seed: u32) -> impl FnMut() -> f32 {
+        move || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as f32 / (1u32 << 24) as f32 - 0.5
+        }
+    }
+
     #[test]
     /// The PSK/RTTY skimmer is gated to the visible window too — and clearing
     /// the view puts the whole skim window back.
@@ -758,6 +800,132 @@ mod tests {
             fm.process(chunk);
         }
         assert!(!fm.spots().is_empty(), "nothing decoded after moving onto 20 m");
+    }
+
+    /// A PSK31 signal, a weaker one and several kinds of carrier in one
+    /// window. Only the two PSK tracks may have the symbol clock. Run with
+    /// `--nocapture` to see the line of every track.
+    #[test]
+    fn symbol_clock_tells_psk_from_carriers() {
+        let rate = 192_000.0;
+        let center = 14_070_000.0;
+        let text = "CQ CQ DE AB1CD AB1CD PSE K THE QUICK BROWN FOX 73 ".repeat(3);
+        let strong = synth_psk(&text, 2_000.0, rate);
+        let weak = synth_psk(&text, 1_000.0, rate);
+        let n = strong.len();
+        let mut seed = 0x1357_2468u32;
+        let mut rng = move || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as f32 / (1u32 << 24) as f32 - 0.5
+        };
+        let mut wander = 0.0f32;
+        let iq: Vec<C32> = (0..n)
+            .map(|i| {
+                let t = i as f64 / rate;
+                let tone = |hz: f64| (std::f64::consts::TAU * hz * t) as f32;
+                // A clean carrier.
+                let carrier = C32::from_polar(0.5, tone(3_000.0));
+                // A carrier with 50 Hz hum on it.
+                let hum = 1.0 + 0.3 * (std::f64::consts::TAU * 50.0 * t).sin() as f32;
+                let am = C32::from_polar(0.3 * hum, tone(500.0));
+                // A weak carrier, a little above the noise.
+                let faint = C32::from_polar(0.012, tone(3_500.0));
+                // A carrier from a poor oscillator: its phase wanders.
+                wander += 0.02 * rng();
+                let jitter = C32::from_polar(0.2, tone(-1_500.0) + wander);
+                strong[i] + weak[i] * 0.15 + carrier + am + faint + jitter
+            })
+            .collect();
+        let mut sk = DigiSkimmer::new(SkimmerKind::Psk, rate, center);
+        for chunk in iq.chunks(8192) {
+            sk.process(chunk);
+        }
+        let bin_hz = rate / FFT_SIZE as f64;
+        let mut with_clock = Vec::new();
+        for t in &sk.tracks {
+            if let Decoder::Psk(d) = &t.dec {
+                if d.core.has_symbol_clock() {
+                    with_clock.push(t.bin as f64 * bin_hz);
+                }
+                println!(
+                    "track {:7.0} Hz hits {:4} line {:.3} clock {} text {:?}",
+                    t.bin as f64 * bin_hz,
+                    t.hits,
+                    d.core.baud_line(),
+                    d.core.has_symbol_clock(),
+                    &t.text[t.text.len().saturating_sub(40)..]
+                );
+            }
+        }
+        with_clock.sort_by(f64::total_cmp);
+        assert_eq!(with_clock.len(), 2, "tracks with clock: {with_clock:?}");
+        assert!((with_clock[0] - 1_000.0).abs() < 50.0, "{with_clock:?}");
+        assert!((with_clock[1] - 2_000.0).abs() < 50.0, "{with_clock:?}");
+    }
+
+    /// Runs a real IQ recording through the PSK skimmer and prints every
+    /// track. Set `SKIM_WAV` (stereo float WAV, I right, Q left),
+    /// `SKIM_CENTER` (Hz) and `SKIM_CONJ=1` for a mirrored recording, and run
+    /// with `--ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn recording_probe() {
+        let Ok(path) = std::env::var("SKIM_WAV") else { return };
+        let center: f64 = std::env::var("SKIM_CENTER").unwrap().parse().unwrap();
+        let conj = std::env::var("SKIM_CONJ").is_ok_and(|v| v == "1");
+        let b = std::fs::read(path).unwrap();
+        let rate = u32::from_le_bytes(b[24..28].try_into().unwrap()) as f64;
+        let data = b.windows(4).position(|w| w == b"data").unwrap() + 8;
+        let iq: Vec<C32> = b[data..]
+            .chunks_exact(8)
+            .map(|c| {
+                let l = f32::from_le_bytes(c[0..4].try_into().unwrap());
+                let r = f32::from_le_bytes(c[4..8].try_into().unwrap());
+                if conj { C32::new(r, -l) } else { C32::new(r, l) }
+            })
+            .collect();
+        let mut sk = DigiSkimmer::new(SkimmerKind::Psk, rate, center);
+        for chunk in iq.chunks(8192) {
+            sk.process(chunk);
+        }
+        let bin_hz = rate / FFT_SIZE as f64;
+        let spotted: Vec<f64> = sk.spots().iter().map(|s| s.freq_hz).collect();
+        for t in &sk.tracks {
+            if let Decoder::Psk(d) = &t.dec {
+                let hz = center + t.bin as f64 * bin_hz;
+                let spot = spotted.iter().any(|&f| (f - hz).abs() < 2.0 * bin_hz);
+                println!(
+                    "{:10.0} Hz hits {:5} snr {:3} line {:.3} clock {:5} spot {:5} text {:?}",
+                    hz,
+                    t.hits,
+                    t.snr_db,
+                    d.core.baud_line(),
+                    d.core.has_symbol_clock(),
+                    spot,
+                    &t.text[t.text.len().saturating_sub(40)..]
+                );
+            }
+        }
+    }
+
+    /// When the signal stops, its box stays for a few seconds, marked
+    /// inactive, so the UI can fade it out instead of it vanishing.
+    #[test]
+    fn a_psk_box_stays_to_fade_after_the_signal_stops() {
+        let rate = 192_000.0;
+        let center = 14_070_000.0;
+        let mut iq = synth_psk("CQ CQ DE AB1CD AB1CD K ", 2_000.0, rate);
+        let mut rng = lcg(3);
+        // The transmitter ends with a plain carrier for a while; the box goes
+        // inactive 2.5 s after that.
+        iq.extend((0..(rate * 5.0) as usize).map(|_| C32::new(0.03 * rng(), 0.03 * rng())));
+        let mut sk = DigiSkimmer::new(SkimmerKind::Psk, rate, center);
+        for chunk in iq.chunks(8192) {
+            sk.process(chunk);
+        }
+        let spots = sk.spots();
+        let s = spots.iter().find(|s| s.text.contains("AB1CD"));
+        assert!(s.is_some_and(|s| !s.active), "no inactive box 5 s after the end: {spots:?}");
     }
 
     #[test]

@@ -1004,6 +1004,70 @@ const TIMING_GAIN: f32 = 0.05;
 const COHERENCE_SMOOTH: f32 = 1.0 / 32.0;
 const COHERENCE_GATE: f32 = 0.72;
 
+// Symbol-rate check, the second half of the noise gate.
+//
+// The coherence gate cannot tell a PSK signal from a plain carrier: a carrier
+// has no phase steps at all, so every differential product lands exactly on
+// the real axis. What a carrier lacks is the symbol clock. The transmitter
+// fades the amplitude to zero at every phase reversal, always on the symbol
+// grid, so the envelope of a PSK signal has a line at exactly the symbol
+// rate. A carrier has a flat envelope, and noise has no line at a fixed
+// rate. [`BaudLine`] measures that line.
+
+/// Symbols the line is averaged over.
+const BAUD_SYMS: f32 = 32.0;
+/// The gate opens when the line is above this part of the mean envelope, and
+/// closes again below `BAUD_CLOSE`.
+const BAUD_OPEN: f32 = 0.03;
+const BAUD_CLOSE: f32 = 0.02;
+
+/// Strength of the envelope's line at the symbol rate, as a part of the mean
+/// envelope. Measured: about 0.1 for clean PSK31 text, 0.05 for weak text
+/// that is still readable, 0.02 or less for a carrier or noise. Feed it the
+/// magnitude of every baseband sample.
+#[derive(Clone)]
+pub struct BaudLine {
+    /// Phase step per sample: one turn per symbol.
+    step: Complex32,
+    ph: Complex32,
+    mean: f32,
+    acc: Complex32,
+    /// Smoothing per sample.
+    a: f32,
+    n: u32,
+}
+
+impl BaudLine {
+    /// For a signal with `sps` samples per symbol.
+    pub fn new(sps: f32) -> Self {
+        let w = std::f32::consts::TAU / sps;
+        BaudLine {
+            step: Complex32::new(w.cos(), -w.sin()),
+            ph: Complex32::new(1.0, 0.0),
+            mean: 0.0,
+            acc: Complex32::new(0.0, 0.0),
+            a: 1.0 / (BAUD_SYMS * sps),
+            n: 0,
+        }
+    }
+
+    pub fn push(&mut self, mag: f32) {
+        self.mean += self.a * (mag - self.mean);
+        self.acc += self.a * ((mag - self.mean) * self.ph - self.acc);
+        self.ph *= self.step;
+        // Keep the phasor on the unit circle; rounding would shrink it.
+        self.n += 1;
+        if self.n.is_multiple_of(1024) {
+            self.ph /= self.ph.norm();
+        }
+    }
+
+    /// The line as a part of the mean envelope.
+    pub fn value(&self) -> f32 {
+        if self.mean > 1e-20 { self.acc.norm() / self.mean } else { 0.0 }
+    }
+}
+
 /// Streaming BPSK31 symbol decoder over *complex baseband* at `sps` samples per
 /// symbol: a matched filter collects the symbol energy, a Costas loop removes
 /// any residual carrier offset, a Gardner loop recovers symbol timing,
@@ -1052,6 +1116,12 @@ pub struct BpskCore {
     mag: f32,
     coherence: f32,
     gate: bool,
+    /// The envelope's line at the symbol rate; see [`BaudLine`].
+    baud: BaudLine,
+    /// Whether the symbol clock is there, with hysteresis.
+    baud_ok: bool,
+    /// Whether the gate also asks for the symbol clock.
+    baud_gate: bool,
     /// QPSK rather than BPSK: two channel bits per symbol, carried by a
     /// rate-1/2 convolutional code, so one *data* bit per symbol.
     qpsk: bool,
@@ -1112,6 +1182,9 @@ impl BpskCore {
             mag: 0.0,
             coherence: 1.0,
             gate: true,
+            baud: BaudLine::new(sps),
+            baud_ok: false,
+            baud_gate: true,
             qpsk: false,
             fec: ViterbiStream::new(ConvCode::PSK_QPSK),
             pskr: false,
@@ -1199,6 +1272,38 @@ impl BpskCore {
         self.coherence
     }
 
+    /// The envelope's line at the symbol rate, as a part of the mean envelope.
+    /// See [`BaudLine`].
+    pub fn baud_line(&self) -> f32 {
+        self.baud.value()
+    }
+
+    /// Let the gate ask for the symbol clock too (the default), or not.
+    pub fn set_baud_gate(&mut self, on: bool) {
+        self.baud_gate = on;
+    }
+
+    /// Whether the symbol clock is there: the line is above the gate's level.
+    pub fn has_symbol_clock(&self) -> bool {
+        self.baud_ok
+    }
+
+    /// Whether decoded text may pass: the gate is off, or the signal is both
+    /// coherent and has the symbol clock.
+    fn passes(&self) -> bool {
+        !self.gate || (self.coherence >= COHERENCE_GATE && (self.baud_ok || !self.baud_gate))
+    }
+
+    /// Update the symbol-clock flag, once per symbol.
+    fn update_baud(&mut self) {
+        let v = self.baud.value();
+        if v >= BAUD_OPEN {
+            self.baud_ok = true;
+        } else if v < BAUD_CLOSE {
+            self.baud_ok = false;
+        }
+    }
+
     pub fn magnitude(&self) -> f32 {
         self.mag
     }
@@ -1264,6 +1369,7 @@ impl BpskCore {
         }
         if self.bitclk >= steps as f32 {
             self.bitclk -= steps as f32;
+            self.update_baud();
             // The boundary: `raw` is the new point, `prev_raw` the previous one.
             let d = raw * self.prev_raw.conj();
             self.prev_raw = raw;
@@ -1286,7 +1392,7 @@ impl BpskCore {
                 for i in 0..3 {
                     let b = (idx >> i) & 1;
                     if let Some(c) = self.mfsk.push_bit(b)
-                        && (!self.gate || self.coherence >= COHERENCE_GATE)
+                        && self.passes()
                     {
                         out.push(c);
                     }
@@ -1312,6 +1418,7 @@ impl BpskCore {
         // lowpass, so the signal has to be centred before it is applied.
         let rot = Complex32::new(self.ph.cos(), -self.ph.sin());
         let raw = z * rot;
+        self.baud.push(raw.norm());
         if self.psk8 {
             self.push_psk8(raw, out);
             return;
@@ -1355,6 +1462,7 @@ impl BpskCore {
         self.acc += 1.0;
         if self.acc >= self.sps {
             self.acc -= self.sps;
+            self.update_baud();
             let curr = y;
             // Gardner timing (sample at symbol center + half-symbol prior),
             // again normalised so the correction is in symbol fractions.
@@ -1401,7 +1509,7 @@ impl BpskCore {
                 for i in 0..3 {
                     let b = (idx >> i) & 1;
                     if let Some(c) = self.mfsk.push_bit(b)
-                        && (!self.gate || self.coherence >= COHERENCE_GATE)
+                        && self.passes()
                     {
                         out.push(c);
                     }
@@ -1476,7 +1584,7 @@ impl BpskCore {
             };
             if let Some(bit) = bit
                 && let Some(c) = self.vrx.push_bit(bit)
-                && (!self.gate || self.coherence >= COHERENCE_GATE)
+                && self.passes()
             {
                 out.push(c);
             }
@@ -1599,6 +1707,16 @@ impl PskRx {
     /// Smoothed carrier coherence, 1 for a clean lock.
     pub fn coherence(&self) -> f32 {
         self.core.coherence()
+    }
+
+    /// The envelope's line at the symbol rate; see [`BaudLine`].
+    pub fn baud_line(&self) -> f32 {
+        self.core.baud_line()
+    }
+
+    /// See [`BpskCore::set_baud_gate`].
+    pub fn set_baud_gate(&mut self, on: bool) {
+        self.core.set_baud_gate(on);
     }
 
     /// Rough tuning/quality magnitude (average symbol amplitude).
@@ -1975,6 +2093,129 @@ mod tests {
             assert!(c.starts_with('1') && c.ends_with('1'), "{}: {c}", b as char);
             assert!(!c.contains("00"), "{}: {c} contains 00", b as char);
             assert!(seen.insert(c), "duplicate varicode {c} for {}", b as char);
+        }
+    }
+
+    /// Small random generator for noise, so the tests need no crate.
+    struct Noise(u64);
+    impl Noise {
+        fn gauss(&mut self) -> f32 {
+            let mut s = 0.0;
+            for _ in 0..12 {
+                self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                s += (self.0 >> 40) as f32 / (1u64 << 24) as f32;
+            }
+            s - 6.0
+        }
+    }
+
+    /// PSK31 text at `carrier`, `secs` long, peak 0.3.
+    fn psk31_text(rate: f64, carrier: f64, secs: f64) -> Vec<f32> {
+        let mut tx = PskTx::new(rate, carrier);
+        let mut audio = vec![0.0f32; (rate * 0.5) as usize];
+        tx.next_block(&mut audio);
+        while (audio.len() as f64) < rate * secs {
+            if tx.sent_chars() >= tx.total_chars() {
+                tx.push_text("CQ CQ DE AB1CD AB1CD PSE K THE QUICK BROWN FOX 73 ");
+            }
+            let mut b = [0.0f32; 800];
+            tx.next_block(&mut b);
+            audio.extend_from_slice(&b);
+        }
+        audio.iter().map(|s| s * 0.3).collect()
+    }
+
+    /// The line and the text for `audio`: (lowest line after 3 s, median, text).
+    fn baud_probe(rate: f64, carrier: f64, audio: &[f32]) -> (f32, f32, String) {
+        let mut rx = PskRx::new(rate, carrier);
+        let mut text = String::new();
+        let mut vals = Vec::new();
+        for (i, chunk) in audio.chunks(400).enumerate() {
+            text.push_str(&rx.process(chunk));
+            if (i * 400) as f64 > rate * 3.0 {
+                vals.push(rx.baud_line());
+            }
+        }
+        vals.sort_by(f32::total_cmp);
+        (vals[0], vals[vals.len() / 2], text)
+    }
+
+    /// Prints the symbol-rate line for signals, carriers and noise. Run with
+    /// `--ignored --nocapture` to see the numbers the gate levels come from.
+    #[test]
+    #[ignore]
+    fn baud_line_probe() {
+        let rate = 8000.0;
+        let secs = 20.0;
+        let n = (rate * secs) as usize;
+        // Noise power in 3 kHz relative to the signal: sigma for a given SNR.
+        let sigma = |snr_db: f32| {
+            let p_sig = 0.3f32 * 0.3 / 2.0;
+            (p_sig / 10f32.powf(snr_db / 10.0) * (rate as f32 / 2.0 / 3000.0)).sqrt()
+        };
+        let mut nz = Noise(1);
+        let psk = psk31_text(rate, 1000.0, secs);
+        for snr in [99.0f32, 0.0, -6.0, -10.0, -13.0] {
+            let sg = if snr > 90.0 { 0.0 } else { sigma(snr) };
+            let a: Vec<f32> = psk.iter().map(|s| s + sg * nz.gauss()).collect();
+            let (lo, med, text) = baud_probe(rate, 1000.0, &a);
+            println!(
+                "PSK31 text SNR {snr:5.1} dB: line min {lo:.3} median {med:.3}  text {:?}",
+                &text[..text.len().min(60)]
+            );
+        }
+        for snr in [99.0f32, 10.0, 0.0, -10.0] {
+            let sg = if snr > 90.0 { 0.0 } else { sigma(snr) };
+            let a: Vec<f32> = (0..n)
+                .map(|i| {
+                    0.3 * (std::f32::consts::TAU * 1003.0 * i as f32 / rate as f32).sin()
+                        + sg * nz.gauss()
+                })
+                .collect();
+            let (lo, med, text) = baud_probe(rate, 1000.0, &a);
+            println!(
+                "carrier   SNR {snr:5.1} dB: line median {med:.3} (min {lo:.3})  text {:?}",
+                &text[..text.len().min(60)]
+            );
+        }
+        let a: Vec<f32> = (0..n).map(|_| 0.1 * nz.gauss()).collect();
+        let (lo, med, text) = baud_probe(rate, 1000.0, &a);
+        println!(
+            "noise only:            line median {med:.3} (min {lo:.3})  text {:?}",
+            &text[..text.len().min(60)]
+        );
+    }
+
+    /// Compares the text read with and without the symbol-clock gate, at
+    /// falling SNR. Run with `--ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn baud_gate_cost_probe() {
+        let rate = 8000.0;
+        let secs = 30.0;
+        let sigma = |snr_db: f32| {
+            let p_sig = 0.3f32 * 0.3 / 2.0;
+            (p_sig / 10f32.powf(snr_db / 10.0) * (rate as f32 / 2.0 / 3000.0)).sqrt()
+        };
+        let psk = psk31_text(rate, 1000.0, secs);
+        for snr in [-4.0f32, -6.0, -8.0, -10.0, -12.0] {
+            let mut tot = [0usize; 2];
+            let mut chars = [0usize; 2];
+            for seed in 1..=4u64 {
+                let mut nz = Noise(seed);
+                let a: Vec<f32> = psk.iter().map(|s| s + sigma(snr) * nz.gauss()).collect();
+                for (k, gate) in [false, true].into_iter().enumerate() {
+                    let mut rx = PskRx::new(rate, 1000.0);
+                    rx.set_baud_gate(gate);
+                    let text: String = a.chunks(400).map(|c| rx.process(c)).collect();
+                    tot[k] += text.matches("AB1CD").count() + text.matches("QUICK").count();
+                    chars[k] += text.len();
+                }
+            }
+            println!(
+                "SNR {snr:5.1} dB: words read without gate {:3}, with gate {:3}; chars {} / {}",
+                tot[0], tot[1], chars[0], chars[1]
+            );
         }
     }
 
