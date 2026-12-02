@@ -2619,14 +2619,13 @@ impl SdroxideApp {
     }
 
     /// The band/mode selector docked as a column beside the panadapter: the
-    /// same [`band_mode_menu`] the popup draws, with its own UNDOCK and hide.
+    /// same [`band_mode_menu`] the popup draws, with its own window and close.
     pub(in crate::app) fn band_dock_panel(&mut self, ui: &mut egui::Ui, cmds: &mut Vec<Command>) {
         // No room this frame — a phone, or a window too narrow to spare the
         // waterfall its share. Hidden rather than undocked: the band chip
         // opens the popup meanwhile, and widening the window brings the column
         // back where it was.
         let Some(max_w) = self.band_dock_room else { return };
-        let mut visible = true;
         egui::Panel::right(crate::layout::salted_id(ui.ctx(), "band-dock"))
             .resizable(true)
             .default_size((ui.available_width() * 0.4).clamp(BAND_DOCK_MIN_W, 280.0))
@@ -2639,22 +2638,18 @@ impl SdroxideApp {
                     .inner_margin(egui::Margin::symmetric(9, 7)),
             )
             .show(ui, |ui| {
+                // Two buttons: out to a window of its own, and close — back
+                // into the band chip's popup, whose DOCK brings the column
+                // back. The title takes what is left, cut short rather than
+                // run under the buttons.
+                // Why: HDZ 2026-12-02: "der angedockte Dialog braucht nicht so
+                //      viele Schließfenster, die alle das gleiche machen, da
+                //      reicht doch nur der Pfeil zum Popout und Schließen,
+                //      außerdem Text überdeckt".
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(tr!("topbar-band-mode"))
-                            .size(11.0)
-                            .strong()
-                            .color(crate::theme::CYAN()),
-                    );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if crate::chrome::chip(ui, false, "×")
-                            .on_hover_text(tr!("topbar-hide-band-chip-brings-back"))
-                            .clicked()
-                        {
-                            visible = false;
-                        }
-                        if crate::chrome::chip(ui, false, tr!("topbar-undock"))
-                            .on_hover_text(tr!("topbar-return-selector-top-bar-popup"))
+                            .on_hover_text(tr!("topbar-close-band-dock"))
                             .clicked()
                         {
                             self.band_docked = false;
@@ -2673,6 +2668,17 @@ impl SdroxideApp {
                                 true,
                             );
                         }
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(tr!("topbar-band-mode"))
+                                        .size(11.0)
+                                        .strong()
+                                        .color(crate::theme::CYAN()),
+                                )
+                                .truncate(),
+                            );
+                        });
                     });
                 });
                 ui.separator();
@@ -2681,12 +2687,8 @@ impl SdroxideApp {
                     .id_salt("band-dock-scroll")
                     .show(ui, |ui| self.band_menu_body(ui, cmds));
             });
-        if !visible {
-            self.band_dock_visible = false;
-        }
-        // The column's own chips (hide, undock) write here, after the panel,
-        // because they cannot reach `self` while it draws.
-        if !visible || !self.band_docked {
+        // Closed or sent out to its window: remembered as undocked.
+        if !self.band_docked {
             self.remember_band_dock();
         }
     }
