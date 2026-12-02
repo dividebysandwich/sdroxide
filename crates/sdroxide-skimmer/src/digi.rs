@@ -1436,6 +1436,27 @@ mod tests {
         analytic(&real)
     }
 
+    /// An RTTY signal in the FT2 window on 20 m (14.084 to 14.087 MHz) is
+    /// spotted. This window is busy in RTTY contests.
+    #[test]
+    fn rtty_in_the_ft2_window_is_spotted() {
+        let rate = 192_000.0;
+        let center = 14_081_000.0;
+        let iq = rtty_burst("CQ TEST DL1ABC DL1ABC ", 4.0, rate);
+        let mut sk = DigiSkimmer::new(SkimmerKind::Rtty, rate, center);
+        let mut last = None;
+        for chunk in iq.chunks(8192) {
+            sk.process(chunk);
+            if let Some(s) =
+                sk.spots().into_iter().find(|s| (s.freq_hz - center - 5_000.0).abs() < 150.0)
+            {
+                last = Some(s.text);
+            }
+        }
+        let text = last.expect("no spot in the FT2 window");
+        assert!(text.contains("DL1ABC"), "read {text:?}");
+    }
+
     /// A short contest exchange is spotted, with its text from the first
     /// character. The track only starts after the signal has run for a
     /// while, so this needs the history ([`RttyHistory`]). And nothing is
