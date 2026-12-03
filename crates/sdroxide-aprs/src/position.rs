@@ -123,7 +123,9 @@ fn parse_uncompressed(rest: &[u8]) -> Result<Position> {
 /// south of where it said it was — silently, and only on the stations that
 /// deliberately fuzzed themselves.
 fn parse_lat(b: &[u8]) -> Result<(f64, u8)> {
-    let s = std::str::from_utf8(&b[..7]).map_err(|_| AprsError::Malformed("latitude"))?;
+    // ASCII first: the slices below are byte offsets, and a multi-byte UTF-8
+    // character across one of them would panic rather than fail to parse.
+    let s = ascii_field(&b[..7]).ok_or(AprsError::Malformed("latitude"))?;
     let deg: f64 = s[0..2].parse().map_err(|_| AprsError::Malformed("latitude degrees"))?;
     let (min, ambiguity) = parse_minutes(&s[2..7])?;
     let mut lat = deg + min / 60.0;
@@ -140,7 +142,7 @@ fn parse_lat(b: &[u8]) -> Result<(f64, u8)> {
 
 /// `DDDMM.hh` plus a hemisphere character.
 fn parse_lon(b: &[u8]) -> Result<f64> {
-    let s = std::str::from_utf8(&b[..8]).map_err(|_| AprsError::Malformed("longitude"))?;
+    let s = ascii_field(&b[..8]).ok_or(AprsError::Malformed("longitude"))?;
     let deg: f64 = s[0..3].parse().map_err(|_| AprsError::Malformed("longitude degrees"))?;
     let (min, _) = parse_minutes(&s[3..8])?;
     let mut lon = deg + min / 60.0;
@@ -153,6 +155,12 @@ fn parse_lon(b: &[u8]) -> Result<f64> {
         return Err(AprsError::Malformed("longitude out of range"));
     }
     Ok(lon)
+}
+
+/// The bytes as text when every one is ASCII, so byte offsets into it are
+/// character boundaries.
+fn ascii_field(b: &[u8]) -> Option<&str> {
+    if b.is_ascii() { std::str::from_utf8(b).ok() } else { None }
 }
 
 /// `MM.hh`, blanks allowed from the right. Returns the *centre* of the
@@ -574,6 +582,28 @@ mod tests {
         assert_eq!(p.symbol, AprsSymbol::new('/', '-'));
         assert_eq!(p.comment, "Test 001234");
         assert!(!p.messaging, "`!` says the station takes no messages");
+    }
+
+    /// A multi-byte character anywhere in a received frame is a parse error,
+    /// never a panic: the fields are sliced at byte offsets.
+    #[test]
+    fn non_ascii_bytes_in_any_position_field_do_not_panic() {
+        let frames: [&[u8]; 4] = [
+            b"!4903.50N/07201.75W-Test",
+            b"=4903.50N/07201.75W-Test",
+            b"@092345z4903.50N/07201.75W-Test",
+            b";LEADER   *092345z4903.50N/07201.75W>",
+        ];
+        for frame in frames {
+            for at in 1..frame.len() {
+                let mut f = frame.to_vec();
+                f.splice(at..at, [0xC3, 0xA9]);
+                let _ = crate::parse("APRS", &f);
+            }
+        }
+        assert!(crate::parse("APRS", b"!4\xC3\xA93.45N/07201.75W-").is_err());
+        assert!(crate::parse("APRS", "!4é3.45N/07201.75W-".as_bytes()).is_err());
+        assert!(crate::parse("APRS", "!4903.50N/0é201.75W-".as_bytes()).is_err());
     }
 
     /// Ambiguity is the field that goes wrong silently. Each blanked digit has
