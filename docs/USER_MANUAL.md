@@ -8161,7 +8161,7 @@ with its readings in real units.
 That button turns green while the decoder is *running*, not while the window is
 open — like SAT and SCAN, because it is spending a receiver on your behalf
 whether or not you are watching. Closing the window therefore leaves it lit. The
-switch is **DECODING** inside the window itself.
+switch is **DECODE** inside the window itself.
 
 There are two sets of decoders behind that window. SDRoxide's own read a handful
 of protocols on the European 868 MHz channels, in detail and with every checksum
@@ -8169,9 +8169,25 @@ verified — those are what the rest of this section describes first. The
 **rtl_433** decoders ([§5.4](#54-the-rtl_433-decoders)) add several hundred more
 across 315, 345, 433, 868 and 915 MHz. Most people will want both switched on.
 
-- **DECODING / OFF** switches the decoder on. It costs four downconverters and a
-  burst detector while it runs, so the ISM button stays lit — like SCAN and SAT —
-  whenever it is decoding, whether or not the window is open.
+The window reads top to bottom in the order the questions come:
+
+- **DECODE** switches the decoder on (lit while it runs). It costs four
+  downconverters and a burst detector while it runs, so the ISM button stays
+  lit — like SCAN and SAT — whenever it is decoding, whether or not the window
+  is open. **EVERY BURST** beside it, with its **min S/N**, finds every burst in
+  the window and files it under the device that sent it, read or not
+  ([§5.4](#54-the-rtl_433-decoders), *Every burst, and the book*).
+- The band buttons choose where the radio listens.
+- The book's line says since when it has been listening and what it has heard,
+  with **CLEAR BOOK**.
+- **decoders: families, channels, rtl_433** is folded away: the decoders'
+  own workings, which the list below does not need to be read. It holds the
+  family buttons and **sql** for SDRoxide's own decoders, their channel lamps,
+  and rtl_433's line with **RELOAD rtl433_flex.conf**.
+- Under it, **show** (KNOWN · PUTATIVE · UNREADABLE) and the device list.
+
+Inside the folded section:
+
 - **sql** is how far above the channel's own noise floor a transmission has to
   stand before it is decoded. The default `12 dB` is well below where these
   protocols stop working, so it is not what limits sensitivity: it is what stops
@@ -8436,6 +8452,12 @@ almost everywhere, and none of SDRoxide's own decoders reach it.
 
 #### Bandwidth
 
+With **EVERY BURST** on there is nothing to choose: each burst is cut to its own
+width before it is decoded, so a wider window costs no sensitivity, and the
+window opens as far as the receiver allows. The line under the band buttons
+says how wide it came out (`window 2000 kHz, chosen to fit`). The rest of this
+section is about **EVERY BURST** off.
+
 **bw** is how wide a window rtl_433 gets around the band centre.
 
 **AUTO** gives each band the width it normally needs: a quarter of a megahertz
@@ -8453,7 +8475,9 @@ Choose a width by hand for the two cases it is not:
   or **500k** and it will.
 - **The device you want is further off centre than AUTO reaches.** Widening to
   **1024k** or **2048k** covers more of the band at once, at the cost of more
-  work per second and a slightly higher noise floor per device.
+  work per second and — with EVERY BURST off — a higher noise floor per device.
+  With EVERY BURST on (below), AUTO already opens the window as wide as the
+  receiver allows.
 
 Narrowing has the opposite catch: **250k** on 868 MHz watches 868.525 to 868.775
 MHz and so hears neither of the two busy European sub-bands. The band row and
@@ -8466,6 +8490,160 @@ whole 2025 because half of it would be too little. It is never *narrower* than
 what you asked for — a lane given less than the band it was chosen for would be
 deaf at the band's edges, and rtl_433's own wireless M-Bus decoder wants at
 least 1.2 Msps whatever the band asks for.
+
+#### Every burst, and the book
+
+**EVERY BURST** (on by default) changes how rtl_433 is fed. Without it, rtl_433
+reads the whole window as one stream, as the command-line tool does, and judges
+every burst against the noise of the *whole* window: it wants 9 dB above it. A
+narrow sensor drowns there. One that is 5 kHz wide and 10 dB above the floor in
+its own few kilohertz sits about 7 dB *below* the noise of a 250 kHz window and
+is never decoded, however plainly it shows on the waterfall.
+
+With EVERY BURST on, a burst finder reads the window as a spectrogram (about
+1 kHz by 1 ms per cell) and measures every burst against the noise in its own
+bins. Each burst it finds is cut out at its own width and handed to rtl_433
+alone. Two things follow:
+
+- **Weak narrow sensors decode.** On three minutes of 433.92 MHz the decodes
+  went from 12 to 16; the new ones were a Nexus-TH thermometer and a Schrader
+  tyre sensor, both narrow, both 19–23 dB above the noise in their own bins.
+- **The window can be wide.** Width no longer costs sensitivity, so **AUTO**
+  opens it as far as the receiver allows, up to 2 MHz — the 433 MHz band alone is
+  1.74 MHz across, and a sensor 600 kHz off its centre is just as much there.
+
+**min S/N** is how far a burst must stand above the noise in its own bins before
+it is decoded (default 10 dB). Finding bursts costs the same at any setting;
+decoding them is what this limits. Raise it if the load figure climbs or the
+line says bursts were **not decoded: over the time budget**.
+
+The book's line says when the book was opened (its first burst), how many
+bursts the finder has seen, how many decoded, how many **sources** they came
+from and how many of those a decoder has named, and the load. **The book is
+kept** across retuning, changing band and switching **DECODE** off and on —
+only **CLEAR BOOK** empties it, together with the device list.
+
+**Sources.** Every burst is filed under the transmitter it came from. A burst
+that decodes names its source itself — model and ID out of its own frame. One
+that does not is filed by what stays the same from one transmission of a sender
+to the next:
+
+- frequency, within 5 kHz;
+- level, within 10 dB of the S/N range heard from that source so far — a 12 dB
+  burst is not the 42 dB weather station beside it;
+- occupied width, within a factor of 2.5;
+- keying, where it can be read (below): line code, and short and long pulse
+  within 15 %. A burst too weak for its keying to be read goes by the first
+  three alone. Frequency and level decide first: the same sender's keying is
+  read differently from one burst to the next often enough, so two keyings
+  inside 1.5 kHz and 4 dB of each other are one sender read two ways.
+
+**Weak bursts.** A cell of the spectrogram has to clear **min S/N** to start a
+burst. A burst none of whose cells does is still found when it is large and
+dense: at least 30 connected cells over 10 ms, filling at least a third of the
+bins it touched for its length, with every cell at least 5 dB under the
+threshold (never under 4 dB). Noise does not make such patches — five seconds
+of it at the lowest setting give none — and a sensor a few dB too weak for any
+one cell is found by its extent. Such bursts say *(weak: found by its extent)*
+in the list. On the 433.92 MHz capture this added 56 bursts at 10 dB, most of
+them repeats of sources already in the book.
+
+**Cadence.** Bursts of one source less than 3 s apart are one transmission (a
+sensor repeating its frame); the time between transmissions is its cadence,
+shown as soon as three intervals agree (`every 57 s`). A gap of two to four
+periods counts as a missed transmission, not as a new rhythm. The cadence is on
+the row, in the unfolded block, and on the waterfall label — named devices and
+putative ones alike.
+
+**One device, several sources.** Sources whose transmissions fall together
+again and again — at least three times, and for 70 % of the rarer one's
+transmissions — are one device: a sender keying two frequencies, a sensor with
+two frame types, the two tones of a wide FSK burst the finder split. The list
+shows them as one row (`putative P3 +1`), the others listed inside it.
+
+Bursts that fit no source open a **putative device**, `P1`, `P2` … in the order
+first heard. A putative device that later decodes keeps its number and becomes
+a named one; a named device keeps the bursts of its own that failed to decode
+(a repeat masked by a stronger one) instead of leaving them to open a putative
+device of their own. Sources are kept until the book is cleared, not aged out
+— a remote pressed once an hour is one source, not twenty-four.
+
+**The device list** shows the named devices first, as before, and then the
+putative ones: age, frequency, `putative P7`, its keying, its strongest S/N,
+how often it was heard, and the best guess at what it is. Which of these the
+list (and the waterfall) shows is the **show** row above it: **KNOWN**,
+**PUTATIVE** (a readable keying) and **UNREADABLE** (bursts too weak for a
+keying to be read — only a frequency and a level; off by default), each with
+how many devices it holds. A group of linked sources counts as one device. Click the **readings · fit**
+heading to sort the putative devices by how well a published decoder fits them,
+closest first. **Click a row** to unfold what that sender said:
+
+- where and how wide it sends, the spread of its frequency (a drifting sensor)
+  and of its level, how many bursts and how many decoded, and when it was first
+  heard;
+- its keying, read off its pulses: `OOK_PWM`, `OOK_PPM`, `OOK_PCM`,
+  `OOK_MC_ZEROBIT` for Manchester, or the `FSK_` equivalents, with the short and
+  long timing and how many rows of how many bits — `OOK_PWM 452/929 µs, 1×74
+  bits`. Bursts too weak to slice cleanly say `no clear pulses` instead of
+  guessing;
+- its **bits**, row by row in rtl_433's notation (`{24}38055f`: 24 bits, as
+  hex), read with rtl_433's conventions — PWM short pulse = 1, PPM long gap = 1,
+  PCM pulse = 1; a Manchester burst is shown as its raw half-bits;
+- **timing fits:** the published decoders whose modulation and pulse widths
+  fit, closest first, with how far off they are. They come from rtl_433's own
+  decoders (all of them, including the ones it ships switched off — marked so),
+  the community flex decoders rtl_433 ships in its `conf/` directory, Flipper
+  Zero's sub-GHz protocols and those Flipper-ARF adds (car keys, a few gate
+  and blind remotes), and the encoder-chip table of rc-switch (PT2262,
+  EV1527, HT6P20B, HT12E …). This is a hint, not an identification: every
+  EV1527 remote keys the same way, and many thermometers share a timing. It
+  narrows the search; a decoder is what names a device;
+- **Tune**, which puts it under the cursor;
+- its last bursts, newest first: age, frequency, S/N, length, and the decode or
+  its first bit row. Hover one for its width and for the rise of the noise
+  across the whole window while it was on: a strong transmitter nearby lifts it
+  everywhere (by splatter or by overloading the receiver), and for those seconds
+  the small bursts under it are masked.
+
+For a putative device whose keying could be read there is also **Make a decoder
+from this**: an rtl_433 **flex spec** read off its bursts is added to the end of
+`rtl433_flex.conf` (§5.5), with a comment saying where it came from, and the
+decoders reload. From then on the sender appears under its `P` name in the
+device list, with its bits. It is a guess read off one burst — right for the
+simple fixed-timing remotes and sensors this band is full of, worth checking
+against a few more bursts for anything else. **Copy the flex spec** puts it on
+the clipboard instead, to edit first.
+
+On the waterfall the same three chips decide the labels: the named devices as
+before, the putative ones in grey, one label per device with how often it was
+heard, its keying and its cadence, while heard in the last ten minutes.
+
+On three minutes of 433.92 MHz (180 s, 1 MS/s): 142 bursts, 16 decoded, filed
+under 28 sources of which 6 named — three Bresser 3CH thermometers, a LaCrosse,
+a Nexus-TH, and a Schrader tyre sensor under which 15 more bursts that did not
+decode were filed. Among the putative ones, an `OOK_PPM 1072/2052 µs` sender at
+433.860 MHz sending 13 rows of 36 bits fits the Nexus family's timing within
+7 %; an `OOK_PWM 452/929 µs` one with 74-bit rows fits both rc-switch protocol
+6 (HT6P20B) and a Govee water-leak sensor within 2 % — which is why the list
+is a hint.
+
+**Misreadings.** rtl_433 runs every decoder on every burst, and a decoder that
+checks nothing can read another device's burst as its own — its Nexus decoder
+"reads" every Bresser 3CH burst, with the Bresser's own ID and temperature.
+Where one decoder that verified an integrity check (CRC, checksum, parity) read
+a burst, the unchecked readings of the same burst are dropped from the device
+list and shown beside it: *(also read as Nexus-TH, unchecked: dropped)*.
+
+**868 MHz.** Wireless M-Bus (modes C and T at 868.95 MHz, 100 kchip/s FSK) is
+cut at 1.25 MS/s, which rtl_433's decoder for it asks for, and its keying is
+read down to 10 µs a chip. Its clear header names the maker and what the device
+is, so a meter whose readings are encrypted is still an identified device:
+`Wireless-MBus FAC Smoke detector #373899`. Three minutes at 868.95 MHz
+(2 MS/s) gave 425 bursts, 59 decoded, from 31 identified devices — all of them
+radio smoke detectors. Resampled to 1 MS/s the same capture decoded as well.
+Where several named devices share one channel and level, an undecoded burst
+there is not filed under any of them (it could be any) but among the putative
+ones.
 
 #### What it adds
 

@@ -4466,10 +4466,6 @@ ism-waiting-decoder = esperando al decodificador…
 ism-where-decoder-actually-listening-follows = Dónde está escuchando realmente el decodificador. Esto sigue el centro de hardware del receptor, no el VFO — en una etapa de entrada ancha los dos pueden estar muy separados, y es la ventana la que decide qué canales son alcanzables.
 ism-transmissions-gate-opened-how-many = Transmisiones en que se abrió la puerta, y cuántas produjeron una trama válida. Muchas ráfagas y ninguna decodificación significa que la banda está ocupada por dispositivos que sdroxide aún no sabe leer. Ninguna en absoluto significa que nada llega al umbral — bájalo, o comprueba que el dial está en la banda.
 ism-nothing-heard-yet = aún no se ha oído nada
-ism-click-tune-receiver =
-    {""}
-
-    Haz clic para sintonizar el receptor en él
 
 ## app (src/app/mod.rs)
 
@@ -4874,7 +4870,6 @@ ais-row-signal = señal
 ais-row-type = tipo
 ais-row-position = posición
 ais-row-messages = mensajes
-ism-off = OFF
 textmodem-frequency-shifted = desplazado en frecuencia
 winlink-to-heading = PARA
 

@@ -1364,4 +1364,22 @@ pub enum Command {
         rx: RxId,
         boost: f32,
     },
+
+    /// Append one flex spec to `rtl433_flex.conf` and reload the decoders on
+    /// it, as [`Command::ReloadIsmDecoders`] does. Appended: postcard numbers
+    /// variants by position.
+    ///
+    /// The receive ledger's "make a decoder" on an unknown sender (see
+    /// [`crate::IsmBurst::flex`]). A command rather than the window writing the
+    /// file, because the file is the engine's: a remote window has no path to
+    /// it. The line goes at the end with a comment saying where it came from,
+    /// and nothing else in the file is touched — it stays the operator's
+    /// document.
+    AddIsmFlexDecoder(String),
+
+    /// Empty the ISM receive ledger's book and the device table. The only
+    /// thing that does: retunes, band changes and the decoder being switched
+    /// off and on all keep them. Appended for the usual reason: postcard
+    /// numbers variants by position.
+    ClearIsmBook,
 }

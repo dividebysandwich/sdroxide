@@ -1820,7 +1820,15 @@ use sdroxide_types::{
 /// by the resolution shift. A v231 client draws its dB axis from its own
 /// levels and fits against the moved floor, so it mislabels the axis and
 /// compounds the shift.
-pub const PROTO_VERSION: u16 = 232;
+///
+/// v233: the ISM receive ledger. `Rtl433Settings` gains `per_burst` and
+/// `burst_snr_db` on its tail, and `IsmSettings` rides whole inside
+/// `RadioState`, so a v232 peer fails to decode every state. `Rtl433Status`
+/// gains `ledger` (`IsmLedger`, with its `IsmBurst` rows and `IsmSource`
+/// entries) on its tail, which changes `ServerMsg::IsmStatus`. `Command` gains
+/// a trailing `AddIsmFlexDecoder` and `ClearIsmBook`, which a v232 engine
+/// would answer with a protocol error.
+pub const PROTO_VERSION: u16 = 233;
 const VERSION_BYTE: u8 = 0x13;
 
 #[derive(Debug, thiserror::Error)]

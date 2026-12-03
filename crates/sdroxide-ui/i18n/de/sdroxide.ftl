@@ -4871,22 +4871,21 @@ spots-nothing-matches-search = nichts passt zur Suche
 ## ism (src/app/ism.rs)
 
 ism-ism-devices = ISM-GERÄTE
-ism-decoding = DEKODIERT
+ism-decoding = DEKODIEREN
 ism-needs-wideband-iq-source-cat = Braucht eine Breitband-IQ-Quelle; ein CAT-Gerät sendet nur Audio
 ism-how-far-burst-must-stand = Wie weit ein Burst über dem eigenen Rauschboden des Kanals stehen muss, bevor er dekodiert wird
 ism-give-each-band-width-normally = Jedem Band die Breite geben, die es normalerweise braucht — ein Viertel Megahertz für die OOK-Bänder bei 315, 345 und 433 MHz, eine volle für 868 und 915.
 ism-several-hundred-more-device-decoders = Mehrere hundert weitere Gerätedecoder aus dem Projekt rtl_433, eingebaut. Liest die OOK-Geräte bei 433 MHz, die die eigenen Decoder von sdroxide gar nicht erreichen. Wo beide ein Gerät lesen können, kennt rtl_433 weit mehr Varianten und übernimmt.
 ism-t-1-your-own = 1 eigener
 ism-device-decoders-registered-how-many = Registrierte Gerätedecoder, wie viele aus Ihrer rtl433_flex.conf stammen, und wie viele Übertragungen seit dem Start dekodiert wurden.
-ism-reload-decoders = DECODER NEU LADEN
-ism-re-read-rtl433-flex-conf = rtl433_flex.conf nach dem Bearbeiten erneut einlesen. Die bereits gehörten Geräte bleiben in der Liste.
+ism-reload-decoders = rtl433_flex.conf NEU LADEN
+ism-re-read-rtl433-flex-conf = Eigene Dekoder aus rtl433_flex.conf im Einstellungsordner neu einlesen, nach dem Bearbeiten. „Dekoder daraus machen“ schreibt ebenfalls dorthin. Buch und Geräte bleiben.
 ism-rtl-433-knows-more-variants = rtl_433 kennt mehr Varianten dieser Geräte, als die eigenen Decoder von sdroxide, daher liest es sie, während hier gehört wird. Ein anderes Band wählen, und die eigenen Decoder von sdroxide übernehmen wieder.
 ism-decoder-your-rtl433-flex-conf = Ein Decoder in Ihrer rtl433_flex.conf wurde abgelehnt. Die übrigen wurden geladen. Die Zeile korrigieren, dann DECODER NEU LADEN drücken.
 ism-waiting-decoder = warte auf den Decoder…
 ism-where-decoder-actually-listening-follows = Wo der Decoder tatsächlich hört. Das folgt der Hardware-Mitte des Empfängers, nicht dem VFO — bei einer breiten Frontstufe können beide weit auseinanderliegen, und das Fenster entscheidet, welche Kanäle erreichbar sind.
 ism-transmissions-gate-opened-how-many = Übertragungen, bei denen das Gate öffnete, und wie viele einen gültigen Rahmen ergaben. Viele Bursts und keine Dekodierungen heißt, dass das Band mit Geräten belegt ist, die sdroxide noch nicht lesen kann. Gar keine heißt, dass nichts die Schwelle erreicht — sie senken oder prüfen, ob die Skala auf dem Band steht.
 ism-nothing-heard-yet = noch nichts gehört
-ism-click-tune-receiver = Klicken, um den Empfänger darauf abzustimmen
 
 ## app (src/app/mod.rs)
 
@@ -5307,7 +5306,6 @@ ais-row-signal = Signal
 ais-row-type = Typ
 ais-row-position = Position
 ais-row-messages = Meldungen
-ism-off = AUS
 textmodem-frequency-shifted = frequenzverschoben
 winlink-to-heading = AN
 
@@ -6682,3 +6680,64 @@ settings-radio-perseus-below-1-5-mhz = Nur Empfang. Unterhalb von 1,5 MHz wird d
 settings-radio-dither-hover = Hardware-Dithering im ADC: etwas Rauschen, damit die untersten Bits linear bleiben. Aus für ein stilles Band, an für eine sauberere Messung.
 
 settings-radio-preamp-hover = Der Vorverstärker des ADC — die zweite Verstärkerstufe des Empfängers, etwa 10 dB. Aus, außer ein stilles Band braucht ihn: er hebt den Rauschteppich mit dem Signal.
+
+## Empfangsbuch (rtl_433 je Burst)
+ism-per-burst = ALLE BURSTS
+ism-per-burst-hover = Jeden Burst im Fenster finden und dem Gerät zuordnen, das ihn gesendet hat, gelesen oder nicht. Jeder Burst wird auf seine eigene Breite zugeschnitten dekodiert, das Fenster darf so breit sein, wie der Empfänger liefert.
+ism-min-snr = min S/N
+ism-min-snr-hover = Wie weit ein Burst in seinen eigenen Bins über dem Rauschen stehen muss, bevor er dekodiert wird. Höher kostet weniger Rechenzeit und lässt die schwächsten Bursts weg.
+ism-ledger-counts = Buch seit { $since } · { $seen } Bursts · { $decoded } dekodiert · { $sources } Quellen, { $identified } identifiziert · Last { $load } %
+ism-ledger-counts-hover = Seit dem Start der Spur. Jeder Burst kommt zu einer Quelle: einem Gerät, das ein Dekoder benannt hat, oder einem vermuteten — Bursts gleicher Frequenz, Stärke und Breite mit derselben Tastung. Last ist der Anteil der letzten Sekunde, den das Empfangsbuch gerechnet hat.
+ism-labels = zeigen
+ism-labels-known = BEKANNT { $n }
+ism-labels-known-hover = Geräte, die ein Dekoder benannt hat: in der Liste und im Wasserfall beschriftet.
+ism-show-unknown = VERMUTET { $n }
+ism-show-unknown-hover = Vermutete Geräte mit lesbarer Tastung: in der Liste und im Wasserfall grau beschriftet, solange in den letzten zehn Minuten gehört. Verknüpfte Quellen zählen als ein Gerät.
+ism-putative-heading = vermutete Geräte
+ism-putative-heading-hover = Bursts, die kein Dekoder lesen konnte, gruppiert nach dem, was von einer Sendung eines Senders zur nächsten gleich bleibt: Frequenz, Stärke, Breite und Tastung.
+ism-putative = vermutet { $name }
+ism-keying-unread = Tastung nicht lesbar
+ism-could-be-short = könnte sein { $more ->
+        [0] { $name }
+       *[other] { $name } +{ $more }
+    }
+ism-source-row-hover = Klick klappt auf: wo und wie er tastet, seine Bits, was er sein könnte, seine letzten Bursts
+ism-click-unfold =
+    {""}
+
+    Klick klappt seine Bursts auf
+ism-src-where = { $mhz } MHz ({ $lo }/{ $hi } kHz) · { $khz } kHz breit · S/N { $snr_lo }–{ $snr_hi } dB · { $n } Bursts, { $decoded } dekodiert · zuerst vor { $first }
+ism-src-keying = Tastung { $keying }
+ism-src-more-rows = … { $n } weitere Zeilen
+ism-src-could-be = Timing passt zu:
+ism-src-could-be-hover = Veröffentlichte Dekoder, deren Modulation und Pulsbreiten zu diesem Sender passen. Ein Hinweis, keine Erkennung: viele Geräte teilen ein Timing.
+ism-src-off-by-default = in rtl_433 standardmäßig aus
+ism-src-tune = Abstimmen
+ism-src-messages = letzte { $n } Bursts
+ism-msg-not-decoded = nicht dekodiert
+ism-ledger-row-hover = { $id } · { $mhz } MHz · { $khz } kHz breit · { $ms } ms · S/N { $snr } dB · Rauschen im Fenster +{ $rise } dB
+ism-unknown-label = { $name } ×{ $n }
+ism-unknown-label-keyed = { $name } ×{ $n } · { $keying }
+ism-ledger-flex-hover = Ein Dekoder, aus seinen Bursts gelesen (Vorschlag), für rtl433_flex.conf:
+ism-window-auto = Fenster { $khz } kHz, selbst gewählt
+ism-window-auto-hover = Jeder Burst wird auf seine eigene Breite zugeschnitten, ein breiteres Fenster kostet keine Empfindlichkeit: es öffnet so weit, wie der Empfänger liefert.
+ism-book-empty = Buch leer — noch nichts gehört
+ism-book-clear = BUCH LEEREN
+ism-book-clear-hover = Buch und Geräteliste leeren. Sonst leert sie nichts: Umstimmen, Bandwechsel oder Dekodieren aus und an behalten sie.
+ism-decoders-section = Dekoder: Familien, Kanäle, rtl_433
+ism-show-unread = UNLESBAR { $n }
+ism-show-unread-hover = Vermutete Geräte, deren Bursts zu schwach für eine Tastung waren — nur Frequenz und Pegel: in der Liste und im Wasserfall.
+ism-cadence = alle { $t }
+ism-src-transmissions = { $n } Sendungen
+ism-src-cadence-agree = { $cadence } ({ $n } Abstände passen)
+ism-src-no-cadence = noch kein fester Takt
+ism-src-cadence-hover = Bursts weniger als 3 s auseinander sind eine Sendung (ein Sensor wiederholt sein Telegramm). Der Takt braucht mindestens drei passende Abstände; eine Lücke von zwei bis vier Perioden zählt als verpasste Sendung.
+ism-src-linked = mit { $name }: { $mhz } MHz · { $khz } kHz · { $snr } dB · { $keying } · ×{ $n }
+ism-src-linked-hover = Sendet immer wieder im selben Moment wie dieser (mindestens 3-mal und bei 70 % der Sendungen des selteneren): ein Gerät, auf zwei Frequenzen oder mit zwei Telegrammarten gesehen.
+ism-msg-weak = (schwach: an seiner Ausdehnung gefunden)
+ism-msg-also = (auch gelesen als { $models }, ungeprüft: verworfen)
+ism-book-not-listening = hört nicht: { $why }
+ism-ledger-skipped = { $skipped } nicht dekodiert: Zeitbudget überschritten — min S/N anheben
+ism-ledger-truncated = (nur Anfang)
+ism-ledger-make-decoder = Dekoder daraus machen
+ism-ledger-copy-flex = Flex-Spec kopieren

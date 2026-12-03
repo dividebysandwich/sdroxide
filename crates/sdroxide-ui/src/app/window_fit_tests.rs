@@ -725,7 +725,7 @@ fn the_ways_into_the_new_windows_fit() {
             let mut t0 = 0.0;
             let shapes = run(&ctx, &mut app, &mut frame, screen, &mut t0, 30, |_| Vec::new());
             for (id, wants) in [
-                ("Ism", vec![tr!("ism-sonde-chip")]),
+                ("Ism", vec![tr!("ism-per-burst")]),
                 ("SATELLITE", vec![tr!("sat-wxsat"), tr!("sat-picture")]),
             ] {
                 let win_id = crate::layout::salted_id(&ctx, id);

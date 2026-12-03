@@ -4999,25 +4999,21 @@ spots-nothing-matches-search = nothing matches the search
 ## ism (src/app/ism.rs)
 
 ism-ism-devices = ISM DEVICES
-ism-decoding = DECODING
+ism-decoding = DECODE
 ism-needs-wideband-iq-source-cat = Needs a wideband IQ source; a CAT rig sends only audio
 ism-how-far-burst-must-stand = How far a burst must stand above the channel's own noise floor before it is decoded
 ism-give-each-band-width-normally = Give each band the width it normally needs — a quarter of a megahertz for the OOK bands at 315, 345 and 433 MHz, a full one for 868 and 915.
 ism-several-hundred-more-device-decoders = Several hundred more device decoders, from the rtl_433 project, built in. Reads the 433 MHz OOK devices sdroxide's own decoders do not reach at all. Where both can read a device, rtl_433 knows far more variants and takes over.
 ism-t-1-your-own = 1 of your own
 ism-device-decoders-registered-how-many = Device decoders registered, how many came from your rtl433_flex.conf, and how many transmissions have been decoded since it started.
-ism-reload-decoders = RELOAD DECODERS
-ism-re-read-rtl433-flex-conf = Re-read rtl433_flex.conf after editing it. The devices already heard stay in the list.
+ism-reload-decoders = RELOAD rtl433_flex.conf
+ism-re-read-rtl433-flex-conf = Re-read your own decoders from rtl433_flex.conf in the settings folder, after editing it. "Make a decoder from this" writes there too. The book and the devices stay.
 ism-rtl-433-knows-more-variants = rtl_433 knows more variants of these than sdroxide's own decoders do, so it reads them while it is listening here. Select another band and sdroxide's own take over again.
 ism-decoder-your-rtl433-flex-conf = A decoder in your rtl433_flex.conf was refused. The others still loaded. Fix the line, then press RELOAD DECODERS.
 ism-waiting-decoder = waiting for the decoder…
 ism-where-decoder-actually-listening-follows = Where the decoder is actually listening. This follows the receiver's hardware centre, not the VFO — on a wide front end the two can be a long way apart, and it is the window that decides which channels are reachable.
 ism-transmissions-gate-opened-how-many = Transmissions the gate opened on, and how many produced a valid frame. Many bursts and no decodes means the band is busy with devices sdroxide cannot read yet. None at all means nothing is reaching the threshold — lower it, or check that the dial is on the band.
 ism-nothing-heard-yet = nothing heard yet
-ism-click-tune-receiver =
-    {""}
-
-    Click to tune the receiver to it
 
 ## app (src/app/mod.rs)
 
@@ -5441,7 +5437,6 @@ ais-row-signal = signal
 ais-row-type = type
 ais-row-position = position
 ais-row-messages = messages
-ism-off = OFF
 textmodem-frequency-shifted = frequency-shifted
 winlink-to-heading = TO
 
@@ -6947,3 +6942,64 @@ settings-radio-perseus-below-1-5-mhz = Receive only. Below 1.5 MHz the preselect
 settings-radio-dither-hover = Hardware dithering in the ADC: a little noise added so its lowest bits behave linearly. Off is the quiet band; on is the cleaner measurement.
 
 settings-radio-preamp-hover = The ADC's preamplifier — the receiver's second gain stage, worth about 10 dB. Off unless a quiet band needs it: it raises the noise floor with the signal.
+
+## Receive ledger (per-burst rtl_433)
+ism-per-burst = EVERY BURST
+ism-per-burst-hover = Find every burst in the window and file it under the device that sent it, read or not. Each burst is decoded cut to its own width, so the window can be as wide as the receiver allows.
+ism-min-snr = min S/N
+ism-min-snr-hover = How far a burst must stand above the noise in its own bins before it is decoded. Higher costs less CPU and leaves out the weakest bursts.
+ism-ledger-counts = book since { $since } · { $seen } bursts · { $decoded } decoded · { $sources } sources, { $identified } identified · load { $load } %
+ism-ledger-counts-hover = Since the lane started. Each burst is filed under a source: a device a decoder named, or a putative one — bursts at one frequency, level and width with one keying. Load is the share of the last second the ledger spent working.
+ism-labels = show
+ism-labels-known = KNOWN { $n }
+ism-labels-known-hover = Devices a decoder named: in the list, and labelled on the waterfall.
+ism-show-unknown = PUTATIVE { $n }
+ism-show-unknown-hover = Putative devices with a readable keying: in the list, and labelled grey on the waterfall while heard in the last ten minutes. Linked sources count as one device.
+ism-putative-heading = putative devices
+ism-putative-heading-hover = Bursts no decoder could read, grouped by what stays the same from one transmission of a sender to the next: frequency, level, width and keying.
+ism-putative = putative { $name }
+ism-keying-unread = keying not readable
+ism-could-be-short = could be { $more ->
+        [0] { $name }
+       *[other] { $name } +{ $more }
+    }
+ism-source-row-hover = Click to unfold: where and how it keys, its bits, what it could be, its last bursts
+ism-click-unfold =
+    {""}
+
+    Click to unfold its bursts
+ism-src-where = { $mhz } MHz ({ $lo }/{ $hi } kHz) · { $khz } kHz wide · S/N { $snr_lo }–{ $snr_hi } dB · { $n } bursts, { $decoded } decoded · first heard { $first } ago
+ism-src-keying = keying { $keying }
+ism-src-more-rows = … { $n } more rows
+ism-src-could-be = timing fits:
+ism-src-could-be-hover = Published decoders whose modulation and pulse widths fit this sender. A hint, not an identification: many devices share a timing.
+ism-src-off-by-default = off by default in rtl_433
+ism-src-tune = Tune
+ism-src-messages = last { $n } bursts
+ism-msg-not-decoded = not decoded
+ism-ledger-row-hover = { $id } · { $mhz } MHz · { $khz } kHz wide · { $ms } ms · S/N { $snr } dB · noise across the window +{ $rise } dB
+ism-unknown-label = { $name } ×{ $n }
+ism-unknown-label-keyed = { $name } ×{ $n } · { $keying }
+ism-ledger-flex-hover = A decoder read off its bursts (a guess), for rtl433_flex.conf:
+ism-window-auto = window { $khz } kHz, chosen to fit
+ism-window-auto-hover = Every burst is cut to its own width, so a wider window costs no sensitivity: it opens as far as the receiver allows.
+ism-book-empty = book empty — nothing heard yet
+ism-book-clear = CLEAR BOOK
+ism-book-clear-hover = Empty the book and the device list. Nothing else does: retuning, changing band or switching decoding off and on keep them.
+ism-decoders-section = decoders: families, channels, rtl_433
+ism-show-unread = UNREADABLE { $n }
+ism-show-unread-hover = Putative devices whose bursts were too weak to read a keying from — only a frequency and a level: in the list and on the waterfall.
+ism-cadence = every { $t }
+ism-src-transmissions = { $n } transmissions
+ism-src-cadence-agree = { $cadence } ({ $n } intervals agree)
+ism-src-no-cadence = no steady cadence yet
+ism-src-cadence-hover = Bursts less than 3 s apart are one transmission (a sensor repeating its frame). The cadence needs at least three intervals that agree; a gap of two to four periods counts as a missed transmission.
+ism-src-linked = with { $name }: { $mhz } MHz · { $khz } kHz · { $snr } dB · { $keying } · ×{ $n }
+ism-src-linked-hover = Transmits at the same moments as this one, again and again (at least 3 times, and 70 % of the rarer one's transmissions): one device seen at two frequencies or with two frame types.
+ism-msg-weak = (weak: found by its extent)
+ism-msg-also = (also read as { $models }, unchecked: dropped)
+ism-book-not-listening = not listening: { $why }
+ism-ledger-skipped = { $skipped } not decoded: over the time budget — raise min S/N
+ism-ledger-truncated = (start only)
+ism-ledger-make-decoder = Make a decoder from this
+ism-ledger-copy-flex = Copy the flex spec

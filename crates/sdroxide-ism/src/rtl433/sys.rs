@@ -107,6 +107,23 @@ unsafe extern "C" fn on_event(user: *mut std::ffi::c_void, kv: *const ffi::sdrx_
     }
 }
 
+/// One built-in decoder's declared timing (its `r_device`), in microseconds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeviceInfo {
+    pub name: String,
+    /// rtl_433's `OOK_PULSE_*` / `FSK_PULSE_*` code.
+    pub modulation: i32,
+    pub short_us: f32,
+    pub long_us: f32,
+    pub reset_us: f32,
+    pub gap_us: f32,
+    pub sync_us: f32,
+    /// 0 when the decoder leaves it to rtl_433's default.
+    pub tolerance_us: f32,
+    /// 0 enabled by default, 1 off by default, 2 and 3 off.
+    pub disabled: i32,
+}
+
 /// A live rtl_433 instance.
 ///
 /// Owns its config, its decoders and the sink they report into. Single-threaded,
@@ -191,6 +208,35 @@ impl Instance {
 
     pub fn flex_count(&self) -> u32 {
         self.flex
+    }
+
+    /// Every built-in decoder's declared timing, registered or not — the
+    /// catalogue a burst nothing decoded is matched against.
+    pub fn device_table(&self) -> Vec<DeviceInfo> {
+        let n = unsafe { ffi::sdrx_rtl433_device_count(self.handle) };
+        let mut out = Vec::with_capacity(n.max(0) as usize);
+        for i in 0..n {
+            let mut d = std::mem::MaybeUninit::<ffi::sdrx_rtl433_device_info>::zeroed();
+            if unsafe { ffi::sdrx_rtl433_get_device_info(self.handle, i, d.as_mut_ptr()) } == 0 {
+                continue;
+            }
+            let d = unsafe { d.assume_init() };
+            if d.name.is_null() {
+                continue;
+            }
+            out.push(DeviceInfo {
+                name: unsafe { CStr::from_ptr(d.name) }.to_string_lossy().into_owned(),
+                modulation: d.modulation,
+                short_us: d.short_width,
+                long_us: d.long_width,
+                reset_us: d.reset_limit,
+                gap_us: d.gap_limit,
+                sync_us: d.sync_width,
+                tolerance_us: d.tolerance,
+                disabled: d.disabled,
+            });
+        }
+        out
     }
 
     /// True if a callback panicked. The instance should be rebuilt.

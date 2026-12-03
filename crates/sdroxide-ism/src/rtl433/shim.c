@@ -390,3 +390,28 @@ const char *sdrx_rtl433_version(void)
 {
     return version_string();
 }
+
+/* ---- the decoder table, for matching ---- */
+
+int sdrx_rtl433_device_count(const sdrx_rtl433 *h)
+{
+    return (h && h->cfg) ? (int)h->cfg->num_r_devices : 0;
+}
+
+int sdrx_rtl433_get_device_info(const sdrx_rtl433 *h, int i, sdrx_rtl433_device_info *out)
+{
+    if (!h || !h->cfg || !out || i < 0 || i >= (int)h->cfg->num_r_devices) {
+        return 0;
+    }
+    const r_device *d = &h->cfg->devices[i];
+    out->name        = d->name;
+    out->modulation  = (int)d->modulation;
+    out->short_width = d->short_width;
+    out->long_width  = d->long_width;
+    out->reset_limit = d->reset_limit;
+    out->gap_limit   = d->gap_limit;
+    out->sync_width  = d->sync_width;
+    out->tolerance   = d->tolerance;
+    out->disabled    = (int)d->disabled;
+    return 1;
+}

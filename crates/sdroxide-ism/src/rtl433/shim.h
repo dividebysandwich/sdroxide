@@ -84,4 +84,26 @@ void sdrx_rtl433_set_log_handler(sdrx_rtl433_log_cb cb, void *user);
 /* The vendored rtl_433 version string, e.g. "25.12-353-g8fa6364c". */
 const char *sdrx_rtl433_version(void);
 
+/* One built-in decoder's timing, as its r_device declares it. Read-only, for
+ * matching an undecoded burst against what each decoder expects. `name` is a
+ * string literal inside rtl_433 and lives as long as the process. */
+typedef struct {
+    const char *name;
+    int         modulation;   /* rtl_433's OOK_PULSE_* / FSK_PULSE_* code */
+    float       short_width;  /* us */
+    float       long_width;   /* us */
+    float       reset_limit;  /* us */
+    float       gap_limit;    /* us */
+    float       sync_width;   /* us */
+    float       tolerance;    /* us, 0 = rtl_433's default */
+    int         disabled;     /* 0 enabled by default, 1 off by default, 2/3 off */
+} sdrx_rtl433_device_info;
+
+/* How many built-in decoders the vendored rtl_433 carries, registered or not. */
+int sdrx_rtl433_device_count(const sdrx_rtl433 *h);
+
+/* Fill `out` for built-in decoder `i` (0-based). Returns 0 when `i` is out of
+ * range. */
+int sdrx_rtl433_get_device_info(const sdrx_rtl433 *h, int i, sdrx_rtl433_device_info *out);
+
 #endif /* SDROXIDE_RTL433_SHIM_H_ */

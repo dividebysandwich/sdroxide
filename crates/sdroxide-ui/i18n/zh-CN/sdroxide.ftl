@@ -4448,10 +4448,6 @@ ism-waiting-decoder = 正在等待解码器……
 ism-where-decoder-actually-listening-follows = 解码器实际在收听的位置。它跟随接收机的硬件中心，而不是 VFO——在宽幅前端上，两者可能相距甚远，而决定哪些信道可以到达的正是这个窗口。
 ism-transmissions-gate-opened-how-many = 闸门打开过的发射次数，以及其中产生有效帧的次数。突发很多而解码很少，说明频段上充斥着 sdroxide 尚无法读取的设备。完全没有，则说明没有任何东西达到阈值——请调低阈值，或检查表盘是否在该频段上。
 ism-nothing-heard-yet = 尚未听到任何内容
-ism-click-tune-receiver =
-    {""}
-
-    点击即可将接收机调谐到它
 
 ## 应用（src/app/mod.rs）
 
@@ -4840,7 +4836,6 @@ ais-row-signal = 信号
 ais-row-type = 类型
 ais-row-position = 位置
 ais-row-messages = 消息
-ism-off = 关
 textmodem-frequency-shifted = 频移
 winlink-to-heading = 收件人
 

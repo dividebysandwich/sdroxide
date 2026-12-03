@@ -4,10 +4,16 @@
 //! [`sdroxide_types::IsmReport`] for why — with the channels the decoder is
 //! listening on above them, because an empty list has two very different causes
 //! and only one of them is "there is nothing here".
+//!
+//! With PER BURST on, the list is a device hunter's book: the devices a decoder
+//! named, then the putative ones the receive ledger inferred from bursts
+//! nothing could read (`P7`). A row unfolds into what that sender said — where
+//! and how it keys, its bits, which published decoders its timing fits, and its
+//! last bursts — so the bursts themselves need no list of their own.
 
 use crate::i18n::{Tr, tr};
 use eframe::egui::{self, RichText};
-use sdroxide_types::{Command, IsmFamily, IsmReport, IsmSettings, Mode, Vfo};
+use sdroxide_types::{Command, IsmBurst, IsmFamily, IsmReport, IsmSettings, IsmSource, Mode, Vfo};
 
 use crate::app::SdroxideApp;
 use crate::app::panels::widgets::{row_cell, sort_head_cell};
@@ -25,6 +31,8 @@ pub(in crate::app) enum IsmSort {
     Count,
     Signal,
     Frequency,
+    /// Putative devices by how well a published decoder fits them.
+    Fit,
 }
 
 /// Least tall a device row may be. Rows grow past it: the readings column wraps,
@@ -47,6 +55,23 @@ const COL_GAP: f32 = 5.0;
 
 /// Below this the signal columns are dropped rather than squeezing the readings.
 const NARROW_W: f32 = 560.0;
+
+/// Bursts the window keeps per source: enough to see a sender's rhythm and its
+/// last frames. The book keeps every source regardless.
+pub(in crate::app) const MSGS_PER_SOURCE: usize = 40;
+/// How long a putative source keeps its waterfall label without being heard.
+const UNKNOWN_LABEL_MS: i64 = 600_000;
+/// Bit rows shown in an unfolded row.
+const BIT_ROWS_SHOWN: usize = 4;
+/// Message column width (burst length).
+const W_MS: f32 = 44.0;
+
+/// What a click inside the list asks for, staged out of the closures that
+/// borrow `self`.
+enum Act {
+    Tune(f64),
+    AddFlex(String),
+}
 
 impl SdroxideApp {
     pub(in crate::app) fn ism_window(&mut self, ctx: &egui::Context, cmds: &mut Vec<Command>) {
@@ -78,19 +103,19 @@ impl SdroxideApp {
         self.show_ism = open;
     }
 
+    /// The page, in the order the questions come: what do I want (decode, and
+    /// every burst?), where (band), what has been heard (the book), and only
+    /// then the decoder's own workings, folded away.
     fn ism_body(&mut self, ui: &mut egui::Ui, cfg: &mut IsmSettings, cmds: &mut Vec<Command>) {
         // Matching the skimmer popup: a radio whose capabilities have not
         // arrived yet is assumed wideband, so the controls are live from the
         // first frame rather than greyed until the first state message.
         let wideband = self.caps.as_ref().is_none_or(|c| !c.audio_mode);
 
+        // What the operator wants: decode, and whether every burst is found and
+        // filed — not only the ones a decoder reads.
         ui.horizontal(|ui| {
-            let run = crate::chrome::chip_enabled(
-                ui,
-                wideband,
-                cfg.enabled,
-                &if cfg.enabled { tr!("ism-decoding") } else { tr!("ism-off") },
-            );
+            let run = crate::chrome::chip_enabled(ui, wideband, cfg.enabled, &tr!("ism-decoding"));
             if run.clicked() {
                 cfg.enabled = !cfg.enabled;
             }
@@ -98,59 +123,164 @@ impl SdroxideApp {
                 run.on_hover_text(tr!("ism-needs-wideband-iq-source-cat"));
             }
 
-            ui.add_space(8.0);
-            ui.label(RichText::new("sql").size(10.0).color(crate::theme::CYAN_DIM()));
-            ui.add_enabled(
-                wideband,
-                egui::DragValue::new(&mut cfg.threshold_db).range(6..=30).suffix(" dB").speed(0.2),
-            )
-            .on_hover_text(tr!("ism-how-far-burst-must-stand"));
-
-            // The radiosonde window, a neighbour on 400–406 MHz. Lit while its
-            // decoder runs, which it does with the window closed too.
-            ui.add_space(8.0);
-            let on = self.sonde.show || self.state.sonde.enabled;
-            if crate::chrome::chip(ui, on, tr!("ism-sonde-chip"))
-                .on_hover_text(tr!("ism-sonde-chip-hover"))
-                .clicked()
-            {
-                self.sonde.show = !self.sonde.show;
+            let every = crate::chrome::chip_enabled(
+                ui,
+                wideband && cfg.enabled,
+                cfg.rtl433.per_burst,
+                &tr!("ism-per-burst"),
+            );
+            if every.clicked() {
+                cfg.rtl433.per_burst = !cfg.rtl433.per_burst;
             }
+            every.on_hover_text(tr!("ism-per-burst-hover"));
+
+            ui.add_space(6.0);
+            ui.label(RichText::new(tr!("ism-min-snr")).size(10.0).color(crate::theme::CYAN_DIM()));
+            let (lo, hi) = sdroxide_types::RTL433_BURST_SNR_RANGE_DB;
+            ui.add_enabled(
+                wideband && cfg.enabled && cfg.rtl433.per_burst,
+                egui::DragValue::new(&mut cfg.rtl433.burst_snr_db)
+                    .range(lo..=hi)
+                    .suffix(" dB")
+                    .speed(0.2),
+            )
+            .on_hover_text(tr!("ism-min-snr-hover"));
         });
 
         ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            for f in IsmFamily::ALL {
-                let usable = wideband && f.implemented();
-                let chip = crate::chrome::chip_enabled(ui, usable, cfg.family_enabled(f), &f.tr());
-                if chip.clicked() {
-                    let on = cfg.family_enabled(f);
-                    cfg.set_family(f, !on);
-                }
-                // A family with nothing behind it yet says so rather than
-                // looking like a switch that does not work. The devices are on
-                // the air either way, and an operator who knows meters are "not
-                // yet" is better informed than one who sees no mention of them.
-                chip.on_hover_text(if f.implemented() {
-                    f.hint().to_string()
-                } else {
-                    tr!("ism-not-decoded-yet", hint = f.hint())
-                });
-            }
-        });
-
-        ui.add_space(6.0);
         self.ism_bands(ui, cfg, cmds, wideband);
 
-        ui.add_space(6.0);
-        self.ism_channels(ui);
-        self.ism_rtl433(ui, cmds);
+        ui.add_space(4.0);
+        self.ism_book_line(ui, cmds);
 
-        ui.add_space(6.0);
+        ui.add_space(4.0);
+        egui::CollapsingHeader::new(
+            RichText::new(tr!("ism-decoders-section")).size(10.5).color(crate::theme::CYAN_DIM()),
+        )
+        .id_salt("ism-decoders-section")
+        .default_open(false)
+        .show(ui, |ui| {
+            // The native decoders' families and their squelch: what they read
+            // is filed in the same book, so these only choose which of
+            // sdroxide's own decoders run beside rtl_433.
+            ui.horizontal_wrapped(|ui| {
+                for f in IsmFamily::ALL {
+                    let usable = wideband && f.implemented();
+                    let chip =
+                        crate::chrome::chip_enabled(ui, usable, cfg.family_enabled(f), &f.tr());
+                    if chip.clicked() {
+                        let on = cfg.family_enabled(f);
+                        cfg.set_family(f, !on);
+                    }
+                    // A family with nothing behind it yet says so rather than
+                    // looking like a switch that does not work.
+                    chip.on_hover_text(if f.implemented() {
+                        f.hint().to_string()
+                    } else {
+                        tr!("ism-not-decoded-yet", hint = f.hint())
+                    });
+                }
+                ui.add_space(6.0);
+                ui.label(RichText::new("sql").size(10.0).color(crate::theme::CYAN_DIM()));
+                ui.add_enabled(
+                    wideband,
+                    egui::DragValue::new(&mut cfg.threshold_db)
+                        .range(6..=30)
+                        .suffix(" dB")
+                        .speed(0.2),
+                )
+                .on_hover_text(tr!("ism-how-far-burst-must-stand"));
+            });
+            ui.add_space(4.0);
+            self.ism_channels(ui);
+            self.ism_rtl433(ui, cmds);
+        });
+
+        ui.add_space(4.0);
         ui.separator();
-        self.ism_count(ui);
+        self.ism_view_row(ui);
         ui.add_space(2.0);
         self.ism_list(ui, cmds);
+    }
+
+    /// The book's line: since when, what was heard, how much of it was read,
+    /// and the one control that empties it.
+    fn ism_book_line(&self, ui: &mut egui::Ui, cmds: &mut Vec<Command>) {
+        let Some(rt) = self.ism_status.as_ref().and_then(|s| s.rtl433.as_ref()) else { return };
+        let l = &rt.ledger;
+        ui.horizontal_wrapped(|ui| {
+            // Not listening at all says why, here where the book is read —
+            // "book empty" over a lane that never started looked like a quiet
+            // band (the 868 MHz band selected, the radio on 433 MHz).
+            if !rt.running
+                && let Some(why) = &rt.unavailable
+            {
+                ui.label(
+                    RichText::new(tr!("ism-book-not-listening", why = why.clone()))
+                        .size(10.0)
+                        .color(crate::theme::YELLOW()),
+                );
+            }
+            let text = if l.started_ms == 0 {
+                tr!("ism-book-empty")
+            } else {
+                tr!(
+                    "ism-ledger-counts",
+                    since = local_hhmm(l.started_ms / 1000),
+                    seen = l.seen,
+                    decoded = l.decoded,
+                    sources = l.sources,
+                    identified = l.identified,
+                    load = format!("{:.0}", l.load * 100.0)
+                )
+            };
+            ui.label(RichText::new(text).size(10.0).color(crate::theme::CYAN_DIM()))
+                .on_hover_text(tr!("ism-ledger-counts-hover"));
+            if l.skipped > 0 {
+                ui.label(
+                    RichText::new(tr!("ism-ledger-skipped", skipped = l.skipped))
+                        .size(10.0)
+                        .color(crate::theme::YELLOW()),
+                );
+            }
+            if crate::chrome::chip(ui, false, tr!("ism-book-clear"))
+                .on_hover_text(tr!("ism-book-clear-hover"))
+                .clicked()
+            {
+                cmds.push(Command::ClearIsmBook);
+            }
+        });
+    }
+
+    /// Fold a status into the window: the status itself, and the ledger's
+    /// sources and bursts it carries as deltas.
+    pub(in crate::app) fn on_ism_status(&mut self, mut st: sdroxide_types::IsmStatus) {
+        if let Some(rt) = st.rtl433.as_mut() {
+            let l = &mut rt.ledger;
+            // The operator cleared the book (the only thing that empties it):
+            // the copy here goes too, and the numbering starts again at 1.
+            if self.ism_book_epoch != Some(l.epoch) {
+                if self.ism_book_epoch.is_some() {
+                    self.ism_sources.clear();
+                    self.ism_msgs.clear();
+                    self.ism_open.clear();
+                }
+                self.ism_book_epoch = Some(l.epoch);
+            }
+            for src in std::mem::take(&mut l.changed) {
+                self.ism_sources.insert(src.id, src);
+            }
+            for b in std::mem::take(&mut l.new) {
+                // Skipped over the time budget: counted, but not told apart.
+                if b.source == 0 {
+                    continue;
+                }
+                let q = self.ism_msgs.entry(b.source).or_default();
+                q.push_front(b);
+                q.truncate(MSGS_PER_SOURCE);
+            }
+        }
+        self.ism_status = Some(st);
     }
 
     /// Which band the decoder is on, and how wide a window it gets. One button
@@ -188,6 +318,21 @@ impl SdroxideApp {
             }
         });
 
+        // With every burst found and cut to its own width, the window's width
+        // costs no sensitivity, so it is chosen here — as wide as the receiver
+        // allows — and only said, not offered.
+        if cfg.rtl433.per_burst {
+            let rate = self.ism_status.as_ref().and_then(|s| s.rtl433.as_ref()).map(|r| r.rate_hz);
+            if let Some(rate) = rate.filter(|r| *r > 0.0) {
+                ui.label(
+                    RichText::new(tr!("ism-window-auto", khz = format!("{:.0}", rate / 1e3)))
+                        .size(10.0)
+                        .color(crate::theme::CYAN_DIM()),
+                )
+                .on_hover_text(tr!("ism-window-auto-hover"));
+            }
+            return;
+        }
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("bw").size(10.0).color(crate::theme::CYAN_DIM()));
             for (hz, label) in sdroxide_types::RTL433_BANDWIDTHS {
@@ -385,23 +530,146 @@ impl SdroxideApp {
         }
     }
 
-    /// How many devices are in the list. The ordering used to live here as a
-    /// row of chips and is now on the column headings themselves, where a table
-    /// is sorted everywhere else.
-    fn ism_count(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            crate::chrome::row_tail(ui, |ui| {
-                ui.label(
-                    RichText::new(tr!("ism-devices", ism_reports = self.ism_reports.len()))
-                        .size(10.0)
-                        .color(crate::theme::CYAN_DIM()),
-                );
-            });
+    /// What the list and the waterfall show, a row of its own: the devices a
+    /// decoder named, the putative ones with a readable keying, and the
+    /// putative ones without — each with how many there are. Counted as
+    /// devices, not sources: a group of linked sources is one.
+    fn ism_view_row(&mut self, ui: &mut egui::Ui) {
+        let (putative, unread) = self.ism_putative_counts();
+        let known = self.ism_reports.len();
+        // Wraps: three chips with their counts do not fit a phone in one line.
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(tr!("ism-labels")).size(10.0).color(crate::theme::CYAN_DIM()));
+            if crate::chrome::chip(ui, self.ism_show_known, tr!("ism-labels-known", n = known))
+                .on_hover_text(tr!("ism-labels-known-hover"))
+                .clicked()
+            {
+                self.ism_show_known = !self.ism_show_known;
+            }
+            if crate::chrome::chip(ui, self.ism_show_unknown, tr!("ism-show-unknown", n = putative))
+                .on_hover_text(tr!("ism-show-unknown-hover"))
+                .clicked()
+            {
+                self.ism_show_unknown = !self.ism_show_unknown;
+            }
+            // Bursts whose keying could not be read say nothing about what sent
+            // them beyond where and how loud: out of the way unless asked for.
+            if crate::chrome::chip(ui, self.ism_show_unread, tr!("ism-show-unread", n = unread))
+                .on_hover_text(tr!("ism-show-unread-hover"))
+                .clicked()
+            {
+                self.ism_show_unread = !self.ism_show_unread;
+            }
+            ui.label(
+                RichText::new(tr!("ism-devices", ism_reports = known + putative + unread))
+                    .size(10.0)
+                    .color(crate::theme::CYAN_DIM()),
+            );
         });
     }
 
+    /// Putative devices — groups of linked sources, by the source that speaks
+    /// for each — with a readable keying, and without.
+    fn ism_putative_counts(&self) -> (usize, usize) {
+        let primaries: Vec<&IsmSource> =
+            self.ism_putative().into_iter().filter(|s| self.ism_primary(s) == s.id).collect();
+        let unread = primaries.iter().filter(|s| s.modulation.is_empty()).count();
+        (primaries.len() - unread, unread)
+    }
+
+    /// Whether a putative source is listed and labelled, by the two chips.
+    fn ism_putative_shown(&self, s: &IsmSource) -> bool {
+        if s.modulation.is_empty() { self.ism_show_unread } else { self.ism_show_unknown }
+    }
+
+    /// The book's sources that have no device-table row: the putative ones,
+    /// and any a decoder named that the table does not hold.
+    fn ism_putative(&self) -> Vec<&IsmSource> {
+        self.ism_sources
+            .values()
+            .filter(|s| s.device_id.is_none_or(|d| !self.ism_reports.iter().any(|r| r.id == d)))
+            .collect()
+    }
+
+    /// Every source linked with `id`, directly or through another, `id`
+    /// included: one device seen as several (two frequencies, two frame types).
+    fn ism_group(&self, id: u32) -> Vec<&IsmSource> {
+        let mut seen = vec![id];
+        let mut i = 0;
+        while i < seen.len() {
+            if let Some(s) = self.ism_sources.get(&seen[i]) {
+                for &l in &s.linked {
+                    if !seen.contains(&l) {
+                        seen.push(l);
+                    }
+                }
+            }
+            i += 1;
+        }
+        seen.iter().filter_map(|i| self.ism_sources.get(i)).collect()
+    }
+
+    /// The source that speaks for `s`'s group in the list: the one a decoder
+    /// named, else the lowest number.
+    fn ism_primary(&self, s: &IsmSource) -> u32 {
+        let g = self.ism_group(s.id);
+        g.iter()
+            .find(|m| m.device_id.is_some())
+            .or_else(|| g.iter().min_by_key(|m| m.id))
+            .map_or(s.id, |m| m.id)
+    }
+
+    /// The cadence of a device-table row, from the source it is filed as.
+    pub(in crate::app) fn ism_cadence_of_device(&self, device_id: u64) -> f32 {
+        self.ism_sources
+            .values()
+            .find(|s| s.device_id == Some(device_id))
+            .map_or(0.0, |s| s.cadence_s)
+    }
+
+    /// One grey waterfall label per putative source heard in the last ten
+    /// minutes, at its frequency, with how often it has been heard.
+    pub(in crate::app) fn ism_unknown_labels(
+        &self,
+    ) -> Vec<crate::widgets::spectrum_view::IsmLabel> {
+        let now_ms = crate::time::now_unix() * 1000;
+        self.ism_putative()
+            .into_iter()
+            .filter(|s| now_ms - s.last_ms < UNKNOWN_LABEL_MS)
+            .filter(|s| self.ism_putative_shown(s))
+            .map(|s| crate::widgets::spectrum_view::IsmLabel {
+                freq_hz: s.freq_hz,
+                text: with_cadence(
+                    if s.modulation.is_empty() {
+                        tr!("ism-unknown-label", name = s.name(), n = s.count)
+                    } else {
+                        tr!(
+                            "ism-unknown-label-keyed",
+                            name = s.name(),
+                            n = s.count,
+                            keying = s.modulation.clone()
+                        )
+                    },
+                    s.cadence_s,
+                ),
+                encrypted: false,
+                unknown: true,
+            })
+            .collect()
+    }
+
+    /// The devices: first the ones a decoder named, then the putative ones.
+    /// A click unfolds a row into what that sender said.
     fn ism_list(&mut self, ui: &mut egui::Ui, cmds: &mut Vec<Command>) {
-        if self.ism_reports.is_empty() {
+        // A group of linked sources is one row, under the source that speaks
+        // for it; the others are listed inside it.
+        let putative: Vec<&IsmSource> = self
+            .ism_putative()
+            .into_iter()
+            .filter(|s| self.ism_putative_shown(s))
+            .filter(|s| self.ism_primary(s) == s.id)
+            .collect();
+        if self.ism_reports.is_empty() && putative.is_empty() {
             ui.add_space(6.0);
             ui.label(
                 RichText::new(tr!("ism-nothing-heard-yet"))
@@ -412,46 +680,343 @@ impl SdroxideApp {
         }
 
         let mut order: Vec<&IsmReport> = self.ism_reports.iter().collect();
+        let mut sources = putative;
         let desc = self.ism_sort_desc;
         match self.ism_sort {
-            IsmSort::Heard => order.sort_by_key(|r| r.last_at),
-            IsmSort::Count => order.sort_by_key(|r| r.count),
-            IsmSort::Signal => order.sort_by_key(|r| r.snr_db),
-            IsmSort::Frequency => order.sort_by(|a, b| a.freq_hz.total_cmp(&b.freq_hz)),
+            IsmSort::Heard => {
+                order.sort_by_key(|r| r.last_at);
+                sources.sort_by_key(|s| s.last_ms);
+            }
+            IsmSort::Count => {
+                order.sort_by_key(|r| r.count);
+                sources.sort_by_key(|s| s.count);
+            }
+            IsmSort::Signal => {
+                order.sort_by_key(|r| r.snr_db);
+                sources.sort_by(|a, b| a.snr_max_db.total_cmp(&b.snr_max_db));
+            }
+            IsmSort::Frequency => {
+                order.sort_by(|a, b| a.freq_hz.total_cmp(&b.freq_hz));
+                sources.sort_by(|a, b| a.freq_hz.total_cmp(&b.freq_hz));
+            }
+            // The putative ones a published decoder fits, closest fit first;
+            // then those with a readable keying; then the rest. Devices that
+            // decoded have nothing to fit and stay newest first.
+            IsmSort::Fit => {
+                order.sort_by_key(|r| std::cmp::Reverse(r.last_at));
+                sources.sort_by(|a, b| fit_key(a).total_cmp(&fit_key(b)));
+            }
         }
-        if desc {
+        if desc && self.ism_sort != IsmSort::Fit {
             order.reverse();
+            sources.reverse();
         }
 
         // Not `SystemTime::now()`: that panics in the browser build (#601).
         let now = crate::time::now_unix();
 
-        // Staged out of the closure: it borrows `self` and cannot also push a
-        // tune command through `cmds`.
-        let mut tune_to: Option<f64> = None;
+        // Staged out of the closure: it borrows `self` and cannot also push
+        // commands through `cmds` or fold rows.
+        let mut toggle: Option<String> = None;
+        let mut act: Option<Act> = None;
         let narrow = ui.available_width() < NARROW_W;
-        ism_header(ui, narrow, &mut self.ism_sort, &mut self.ism_sort_desc);
+        let mut sort = self.ism_sort;
+        let mut sort_desc = self.ism_sort_desc;
+        ism_header(ui, narrow, &mut sort, &mut sort_desc);
         egui::ScrollArea::vertical()
             .id_salt("ism-devices")
             .max_height(ui.available_height())
             .auto_shrink([false, false])
             .show_themed(ui, |ui| {
-                for r in order {
-                    if ism_row(ui, r, now, narrow).clicked() {
-                        tune_to = Some(r.freq_hz);
+                for r in order.into_iter().filter(|_| self.ism_show_known) {
+                    let key = format!("d{}", r.id);
+                    let open = self.ism_open.contains(&key);
+                    if ism_row(ui, r, now, narrow, open).clicked() {
+                        toggle = Some(key);
+                    }
+                    if open {
+                        let src = self.ism_sources.values().find(|s| s.device_id == Some(r.id));
+                        unfolded(ui, |ui| {
+                            if !r.raw_hex.is_empty() {
+                                ui.add(egui::Label::new(mono(&r.raw_hex)).wrap());
+                            }
+                            match src {
+                                Some(s) => {
+                                    self.linked_lines(ui, s);
+                                    source_body(ui, s, self.ism_msgs.get(&s.id), now, &mut act)
+                                }
+                                None => {
+                                    if ui.small_button(tr!("ism-src-tune")).clicked() {
+                                        act = Some(Act::Tune(r.freq_hz));
+                                    }
+                                }
+                            }
+                        });
+                    }
+                }
+                if !sources.is_empty() && self.ism_show_known && !self.ism_reports.is_empty() {
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(tr!("ism-putative-heading"))
+                            .size(10.0)
+                            .color(crate::theme::CYAN_DIM()),
+                    )
+                    .on_hover_text(tr!("ism-putative-heading-hover"));
+                }
+                for s in sources {
+                    let key = format!("s{}", s.id);
+                    let open = self.ism_open.contains(&key);
+                    let members = self.ism_group(s.id).len() - 1;
+                    if source_row(ui, s, now, narrow, open, members).clicked() {
+                        toggle = Some(key);
+                    }
+                    if open {
+                        unfolded(ui, |ui| {
+                            self.linked_lines(ui, s);
+                            source_body(ui, s, self.ism_msgs.get(&s.id), now, &mut act)
+                        });
                     }
                 }
             });
+        self.ism_sort = sort;
+        self.ism_sort_desc = sort_desc;
 
-        if let Some(hz) = tune_to {
-            // These are wideband FSK bursts, not something to listen to: tuning
-            // to one puts it under the cursor so the operator can watch it on
-            // the waterfall. NFM is the widest ordinary mode, which is as close
-            // as the receiver gets to the right shape.
-            cmds.push(Command::SetVfo { vfo: Vfo::A, hz });
-            cmds.push(Command::SetMode { rx: sdroxide_types::RxId::Main, mode: Mode::Nfm });
+        if let Some(k) = toggle
+            && !self.ism_open.remove(&k)
+        {
+            self.ism_open.insert(k);
+        }
+        match act {
+            // These are bursts, not something to listen to: tuning to one puts
+            // it under the cursor so the operator can watch it on the
+            // waterfall. NFM is the widest ordinary mode, which is as close as
+            // the receiver gets to the right shape.
+            Some(Act::Tune(hz)) => {
+                cmds.push(Command::SetVfo { vfo: Vfo::A, hz });
+                cmds.push(Command::SetMode { rx: sdroxide_types::RxId::Main, mode: Mode::Nfm });
+            }
+            // The suggestion goes into rtl433_flex.conf and the decoders reload
+            // on it.
+            Some(Act::AddFlex(spec)) => cmds.push(Command::AddIsmFlexDecoder(spec)),
+            None => {}
         }
     }
+}
+
+impl SdroxideApp {
+    /// The other sources of `s`'s device, one line each: where, how strong,
+    /// how keyed, and how often it was heard.
+    fn linked_lines(&self, ui: &mut egui::Ui, s: &IsmSource) {
+        for m in self.ism_group(s.id).into_iter().filter(|m| m.id != s.id) {
+            ui.label(small(tr!(
+                "ism-src-linked",
+                name = m.name(),
+                mhz = format!("{:.4}", m.freq_hz / 1e6),
+                khz = format!("{:.1}", m.width_hz / 1e3),
+                snr = format!("{:.0}", m.snr_max_db),
+                keying = if m.keying.is_empty() { "—".to_string() } else { m.keying.clone() },
+                n = m.count
+            )))
+            .on_hover_text(tr!("ism-src-linked-hover"));
+        }
+    }
+}
+
+/// The label with the cadence after it when there is one.
+fn with_cadence(text: String, cadence_s: f32) -> String {
+    if cadence_s > 0.0 { format!("{text} · {}", fmt_cadence(cadence_s)) } else { text }
+}
+
+/// `every 57 s`, `every 2.0 min`.
+pub(in crate::app) fn fmt_cadence(s: f32) -> String {
+    let t = if s < 90.0 { format!("{s:.0} s") } else { format!("{:.1} min", s / 60.0) };
+    tr!("ism-cadence", t = t)
+}
+
+/// Sort key for [`IsmSort::Fit`], smaller is better: the best candidate's
+/// distance in percent, else 1000 for a readable keying, else 2000.
+fn fit_key(s: &IsmSource) -> f32 {
+    match s.candidates.first() {
+        Some(c) => c.off_pct,
+        None if !s.modulation.is_empty() => 1000.0,
+        None => 2000.0,
+    }
+}
+
+/// `17:42`, local time, for the book's start.
+fn local_hhmm(unix: i64) -> String {
+    let t = (unix + crate::time::local_offset_at(unix)).rem_euclid(86_400);
+    format!("{:02}:{:02}", t / 3600, t / 60 % 60)
+}
+
+fn mono(text: &str) -> RichText {
+    RichText::new(text).size(10.5).monospace().color(crate::theme::TEXT())
+}
+
+fn small(text: String) -> RichText {
+    RichText::new(text).size(10.5).color(crate::theme::CYAN_DIM())
+}
+
+/// The indented block under an unfolded row.
+fn unfolded(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new().inner_margin(egui::Margin { left: 22, right: 6, top: 2, bottom: 6 }).show(
+        ui,
+        |ui| {
+            ui.set_min_width(ui.available_width());
+            body(ui);
+        },
+    );
+}
+
+/// What a source said: where and how it sends, its bits, what it could be, and
+/// its last bursts.
+fn source_body(
+    ui: &mut egui::Ui,
+    s: &IsmSource,
+    msgs: Option<&std::collections::VecDeque<IsmBurst>>,
+    now: i64,
+    act: &mut Option<Act>,
+) {
+    ui.label(small(tr!(
+        "ism-src-where",
+        mhz = format!("{:.4}", s.freq_hz / 1e6),
+        lo = format!("{:+.1}", (s.freq_min_hz - s.freq_hz) / 1e3),
+        hi = format!("{:+.1}", (s.freq_max_hz - s.freq_hz) / 1e3),
+        khz = format!("{:.1}", s.width_hz / 1e3),
+        snr_lo = format!("{:.0}", s.snr_min_db),
+        snr_hi = format!("{:.0}", s.snr_max_db),
+        n = s.count,
+        decoded = s.decoded,
+        first = fmt_age((now - s.first_ms / 1000).max(0))
+    )));
+    if s.transmissions > 1 {
+        let tx = tr!("ism-src-transmissions", n = s.transmissions);
+        let line = if s.cadence_s > 0.0 {
+            let c =
+                tr!("ism-src-cadence-agree", cadence = fmt_cadence(s.cadence_s), n = s.cadence_n);
+            format!("{tx} · {c}")
+        } else {
+            format!("{tx} · {}", tr!("ism-src-no-cadence"))
+        };
+        ui.label(small(line)).on_hover_text(tr!("ism-src-cadence-hover"));
+    }
+    if s.keying.is_empty() {
+        ui.label(small(tr!("ism-keying-unread")));
+    } else {
+        ui.label(small(tr!("ism-src-keying", keying = s.keying.clone())));
+        for row in s.bits.iter().take(BIT_ROWS_SHOWN) {
+            ui.add(egui::Label::new(mono(row)).wrap());
+        }
+        if s.bits.len() > BIT_ROWS_SHOWN {
+            ui.label(small(tr!("ism-src-more-rows", n = s.bits.len() - BIT_ROWS_SHOWN)));
+        }
+    }
+    if !s.candidates.is_empty() {
+        ui.add_space(2.0);
+        ui.label(small(tr!("ism-src-could-be"))).on_hover_text(tr!("ism-src-could-be-hover"));
+        for c in &s.candidates {
+            let mut line =
+                format!("  {} · {} · {} · ±{:.0} %", c.name, c.timing, c.origin, c.off_pct);
+            if c.off_by_default {
+                line.push_str(&format!(" · {}", tr!("ism-src-off-by-default")));
+            }
+            ui.add(
+                egui::Label::new(RichText::new(line).size(10.5).color(crate::theme::TEXT())).wrap(),
+            );
+        }
+    }
+    ui.add_space(2.0);
+    ui.horizontal(|ui| {
+        if ui.small_button(tr!("ism-src-tune")).clicked() {
+            *act = Some(Act::Tune(s.freq_hz));
+        }
+        // A sender nothing decodes, with a keying that could be read, can
+        // become a decoder: the suggestion is a guess read off its bursts.
+        if s.device_id.is_none() && !s.flex.is_empty() {
+            if ui
+                .small_button(tr!("ism-ledger-make-decoder"))
+                .on_hover_text(format!("{}\n{}", tr!("ism-ledger-flex-hover"), s.flex))
+                .clicked()
+            {
+                *act = Some(Act::AddFlex(s.flex.clone()));
+            }
+            if ui.small_button(tr!("ism-ledger-copy-flex")).clicked() {
+                ui.ctx().copy_text(format!("decoder {}", s.flex));
+            }
+        }
+    });
+    if let Some(msgs) = msgs.filter(|m| !m.is_empty()) {
+        ui.add_space(3.0);
+        ui.label(small(tr!("ism-src-messages", n = msgs.len())));
+        for b in msgs {
+            msg_row(ui, b, now);
+        }
+    }
+}
+
+/// One burst under its source: when, where, how strong and long, and what it
+/// said — the decode, or its first bit row.
+fn msg_row(ui: &mut egui::Ui, b: &IsmBurst, now: i64) {
+    let dim = crate::theme::CYAN_DIM();
+    let cell = |text: String, colour: egui::Color32| {
+        egui::Label::new(RichText::new(text).size(10.5).monospace().color(colour)).truncate()
+    };
+    let h = ROW_H - 4.0;
+    let resp = ui
+        .horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = COL_GAP;
+            row_cell(ui, W_AGE, h, true, cell(fmt_age((now - b.at_ms / 1000).max(0)), dim));
+            row_cell(
+                ui,
+                W_FREQ,
+                h,
+                true,
+                cell(format!("{:.4}", b.freq_hz / 1e6), crate::theme::TEXT()),
+            );
+            row_cell(ui, W_SNR, h, true, cell(format!("{:.0} dB", b.snr_db), dim));
+            row_cell(ui, W_MS, h, true, cell(format!("{:.0} ms", b.len_ms), dim));
+            let (text, colour) = if !b.decoded.is_empty() {
+                let mut t = b.decoded.clone();
+                if !b.also_read_as.is_empty() {
+                    t.push_str(&format!(
+                        " {}",
+                        tr!("ism-msg-also", models = b.also_read_as.clone())
+                    ));
+                }
+                (t, crate::theme::GREEN())
+            } else {
+                let first = b.bits.first().cloned().unwrap_or_default();
+                (format!("{} {first}", tr!("ism-msg-not-decoded")), dim)
+            };
+            let text = if b.truncated {
+                format!("{text} {}", tr!("ism-ledger-truncated"))
+            } else if b.weak {
+                format!("{text} {}", tr!("ism-msg-weak"))
+            } else {
+                text
+            };
+            ui.add(
+                egui::Label::new(RichText::new(text).size(10.5).monospace().color(colour))
+                    .truncate(),
+            );
+        })
+        .response;
+    let mut hover = tr!(
+        "ism-ledger-row-hover",
+        id = format!("B{:04}", b.id),
+        mhz = format!("{:.4}", b.freq_hz / 1e6),
+        khz = format!("{:.1}", b.width_hz / 1e3),
+        ms = format!("{:.0}", b.len_ms),
+        snr = format!("{:.1}", b.snr_db),
+        rise = format!("{:.1}", b.rise_db)
+    );
+    if !b.analysis.is_empty() {
+        hover.push_str(&format!("\n{}", b.analysis));
+    }
+    for row in b.bits.iter().take(BIT_ROWS_SHOWN) {
+        hover.push_str(&format!("\n{row}"));
+    }
+    resp.on_hover_text(hover);
 }
 
 /// The column headings, so the numbers in a row say what they are — and what
@@ -475,7 +1040,7 @@ fn ism_header(ui: &mut egui::Ui, narrow: bool, sort: &mut IsmSort, desc: &mut bo
             head(ui, W_SNR, true, "sig", Some(IsmSort::Signal));
             head(ui, W_COUNT, true, "n", Some(IsmSort::Count));
         }
-        head(ui, ui.available_width().max(40.0), false, "readings", None);
+        head(ui, ui.available_width().max(40.0), false, "readings · fit", Some(IsmSort::Fit));
     });
 }
 
@@ -486,7 +1051,7 @@ fn ism_header(ui: &mut egui::Ui, narrow: bool, sort: &mut IsmSort, desc: &mut bo
 /// are what keep a row inside the window: a long model name used to be painted
 /// straight over the device id beside it, and a weather station's eight readings
 /// used to force the whole window wider than the screen.
-fn ism_row(ui: &mut egui::Ui, r: &IsmReport, now: i64, narrow: bool) -> egui::Response {
+fn ism_row(ui: &mut egui::Ui, r: &IsmReport, now: i64, narrow: bool, open: bool) -> egui::Response {
     let inner = egui::Frame::new()
         .fill(crate::theme::ROW_BG())
         .inner_margin(egui::Margin { left: 6, right: 6, top: 3, bottom: 3 })
@@ -531,7 +1096,9 @@ fn ism_row(ui: &mut egui::Ui, r: &IsmReport, now: i64, narrow: bool) -> egui::Re
                     ROW_H,
                     false,
                     egui::Label::new(
-                        RichText::new(r.fmt_kind()).size(11.0).color(crate::theme::CYAN()),
+                        RichText::new(format!("{} {}", fold(open), r.fmt_kind()))
+                            .size(11.0)
+                            .color(crate::theme::CYAN()),
                     )
                     .truncate(),
                 );
@@ -599,6 +1166,109 @@ fn ism_row(ui: &mut egui::Ui, r: &IsmReport, now: i64, narrow: bool) -> egui::Re
     if !r.raw_hex.is_empty() {
         hover.push_str(&format!("\n\n{}", r.raw_hex));
     }
-    hover.push_str(&tr!("ism-click-tune-receiver"));
+    hover.push_str(&tr!("ism-click-unfold"));
     resp.on_hover_text(hover)
+}
+
+fn fold(open: bool) -> &'static str {
+    // The glyphs the recorder and ADS-B tabs fold with: ▸ and ▾ are not in
+    // the bundled font and come out as empty boxes.
+    if open { "▼" } else { "▶" }
+}
+
+/// A putative source, in the device list's columns: when, where, which, how
+/// it keys, how strong, how often, and the best guess at what it is.
+fn source_row(
+    ui: &mut egui::Ui,
+    s: &IsmSource,
+    now: i64,
+    narrow: bool,
+    open: bool,
+    members: usize,
+) -> egui::Response {
+    let dim = crate::theme::CYAN_DIM();
+    let cell = |text: String, size: f32, colour: egui::Color32| {
+        egui::Label::new(RichText::new(text).size(size).color(colour)).truncate()
+    };
+    let inner = egui::Frame::new()
+        .fill(crate::theme::ROW_BG())
+        .inner_margin(egui::Margin { left: 6, right: 6, top: 3, bottom: 3 })
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal_top(|ui| {
+                ui.set_min_height(ROW_H);
+                ui.spacing_mut().item_spacing.x = COL_GAP;
+                row_cell(
+                    ui,
+                    W_AGE,
+                    ROW_H,
+                    true,
+                    cell(fmt_age((now - s.last_ms / 1000).max(0)), 10.5, dim),
+                );
+                row_cell(
+                    ui,
+                    W_FREQ,
+                    ROW_H,
+                    true,
+                    egui::Label::new(
+                        RichText::new(format!("{:.4}", s.freq_hz / 1e6))
+                            .size(11.0)
+                            .monospace()
+                            .color(crate::theme::TEXT()),
+                    )
+                    .truncate(),
+                );
+                let mut kind = if s.label.is_empty() {
+                    tr!("ism-putative", name = s.name())
+                } else {
+                    s.label.clone()
+                };
+                if members > 0 {
+                    kind.push_str(&format!(" +{members}"));
+                }
+                row_cell(
+                    ui,
+                    W_KIND,
+                    ROW_H,
+                    false,
+                    cell(format!("{} {kind}", fold(open)), 11.0, dim),
+                );
+                let keying =
+                    if s.modulation.is_empty() { "—".to_string() } else { s.modulation.clone() };
+                row_cell(
+                    ui,
+                    W_DEVICE,
+                    ROW_H,
+                    false,
+                    egui::Label::new(RichText::new(keying).size(10.5).monospace().color(dim))
+                        .truncate(),
+                );
+                if !narrow {
+                    row_cell(
+                        ui,
+                        W_SNR,
+                        ROW_H,
+                        true,
+                        cell(format!("{:.0} dB", s.snr_max_db), 10.5, dim),
+                    );
+                    row_cell(ui, W_COUNT, ROW_H, true, cell(format!("×{}", s.count), 10.5, dim));
+                }
+                let guess = match s.candidates.first() {
+                    Some(c) => tr!(
+                        "ism-could-be-short",
+                        name = c.name.clone(),
+                        more = s.candidates.len() - 1
+                    ),
+                    None if !s.keying.is_empty() => s.keying.clone(),
+                    None => tr!("ism-keying-unread"),
+                };
+                let guess = with_cadence(guess, s.cadence_s);
+                ui.add(egui::Label::new(RichText::new(guess).size(11.0).color(dim)).truncate());
+            });
+        });
+    let resp = inner.response.interact(egui::Sense::click());
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp.on_hover_text(tr!("ism-source-row-hover"))
 }

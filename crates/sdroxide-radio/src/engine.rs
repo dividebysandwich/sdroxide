@@ -3417,6 +3417,10 @@ struct Engine {
     /// 1.5 MHz placed on 868.9 MHz.
     ism_ddc: Option<Ddc>,
     ism: Option<IsmController>,
+    /// The ISM receive ledger's book while no controller holds it: handed in
+    /// when one starts, handed back when it stops, so switching the decoder
+    /// off and on — or a front-end rate change — keeps every source.
+    ism_book: sdroxide_ism::Book,
     ism_buf: Vec<Complex32>,
     /// Where the ISM window is currently centred, so a retune can tell whether it
     /// has to move.
@@ -5089,6 +5093,7 @@ fn engine_thread(
         skim_cfg,
         ism_ddc: None,
         ism: None,
+        ism_book: sdroxide_ism::Book::default(),
         ism_buf: Vec::new(),
         ism_center_hz: 0.0,
         ism_in_rate: 0.0,
@@ -11044,6 +11049,36 @@ impl Engine {
                 self.sync_wxsat();
             }
 
+            ClearIsmBook => {
+                // The book outlives the controller, so it is emptied in
+                // whichever of the two holds it right now.
+                match self.ism.as_ref() {
+                    Some(d) => d.clear_book(),
+                    None => self.ism_book.clear(),
+                }
+            }
+            AddIsmFlexDecoder(spec) => {
+                // Only a spec the decoder would accept goes into the file: one
+                // it refuses would sit there as a line the operator has to find
+                // and delete.
+                let (ok, problems) = ism_flex_parse(&format!("decoder {spec}"));
+                if ok.is_empty() {
+                    let _ = self.event_tx.send(RadioEvent::Notice(Some(format!(
+                        "flex decoder not added — {}",
+                        problems.join("; ")
+                    ))));
+                    return;
+                }
+                let note = "added from the ISM receive ledger — a guess read off one burst; \
+                            check the timings against more of them";
+                if let Err(e) = sdroxide_config::append_rtl433_flex(&spec, note) {
+                    let _ = self.event_tx.send(RadioEvent::Notice(Some(format!(
+                        "could not write rtl433_flex.conf: {e}"
+                    ))));
+                    return;
+                }
+                return self.apply(Command::ReloadIsmDecoders);
+            }
             ReloadIsmDecoders => {
                 // Seeded here as well as at startup, so deleting the file to get
                 // the commented example back works without a restart.
@@ -12491,13 +12526,16 @@ impl Engine {
                 // Read from disk here rather than on the worker: the operator's
                 // decoder file is config, and config loading lives on this side.
                 let flex = sdroxide_config::load_rtl433_flex();
-                self.ism = Some(IsmController::new(center, out_rate, self.state.ism, flex));
+                let book = std::mem::take(&mut self.ism_book);
+                self.ism = Some(IsmController::new(center, out_rate, self.state.ism, flex, book));
                 self.ism_ddc = Some(ddc);
                 self.ism_center_hz = center;
                 info!(rate = out_rate, center, "ISM decoder started");
             }
             (false, true) => {
-                self.ism = None;
+                if let Some(c) = self.ism.take() {
+                    self.ism_book = c.stop();
+                }
                 self.ism_ddc = None;
                 self.ism_buf.clear();
                 info!("ISM decoder stopped");
@@ -18449,7 +18487,9 @@ impl Engine {
         // over the last few minutes is worth more than the rebuild costs, so
         // `sync_ism` is what puts it back rather than a teardown here.
         self.ism_ddc = None;
-        self.ism = None;
+        if let Some(c) = self.ism.take() {
+            self.ism_book = c.stop();
+        }
         self.ism_buf.clear();
         // The ADS-B lane goes the same way and for the same reason, except that
         // decimating the front end is the one thing most likely to take it below

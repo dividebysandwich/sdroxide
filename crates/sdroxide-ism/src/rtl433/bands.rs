@@ -55,6 +55,25 @@ pub fn rate_for(b: &Band, cfg: &Rtl433Settings) -> f64 {
     cfg.bandwidth_for(b.rate_hz)
 }
 
+/// How wide a window the lane wants on a receiver delivering `hw_rate_hz`.
+///
+/// [`rate_for`], except per burst at AUTO: there a wider window costs no
+/// sensitivity (each burst is cut to its own width before rtl_433 sees it), and
+/// a 433 MHz sensor 600 kHz off the band centre is just as much on the air as
+/// one on it. So the window is opened as wide as the receiver's usable span
+/// allows, up to 2 MHz, and never narrower than the band's own default.
+pub fn lane_width(b: &Band, cfg: &Rtl433Settings, hw_rate_hz: f64) -> f64 {
+    let own = rate_for(b, cfg);
+    if cfg.per_burst && cfg.bandwidth_hz == sdroxide_types::RTL433_BANDWIDTH_AUTO {
+        (hw_rate_hz * USABLE_FRACTION * 0.98).min(PER_BURST_MAX_HZ).max(own)
+    } else {
+        own
+    }
+}
+
+/// Widest window the per-burst lane asks for: the 433 MHz band is 1.74 MHz.
+pub const PER_BURST_MAX_HZ: f64 = 2_048_000.0;
+
 /// Every band, whether switched on or not — for drawing the settings chips.
 pub fn all() -> &'static [Band] {
     BANDS
@@ -133,6 +152,7 @@ mod tests {
         Rtl433Settings {
             bands: BANDS.iter().fold(0, |m, b| m | b.bit),
             bandwidth_hz: sdroxide_types::RTL433_BANDWIDTH_AUTO,
+            ..Default::default()
         }
     }
 
