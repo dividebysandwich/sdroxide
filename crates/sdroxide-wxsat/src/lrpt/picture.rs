@@ -120,8 +120,8 @@ impl LrptPicture {
                 }
             }
         }
-        // Rows long gone need not be remembered.
-        self.sent.retain(|&(_, r)| r + 64 >= newest);
+        // `sent` lives as long as the rows it marks: forgetting a row here while
+        // it is still in `ch.rows` would hand it out again on every later call.
         out.sort_by_key(|f| (f.row, f.apid));
         out
     }
@@ -228,6 +228,19 @@ mod tests {
         // The pass goes quiet: the last row is let go.
         let last = p.take_finished(true);
         assert_eq!(last.iter().map(|f| (f.apid, f.row)).collect::<Vec<_>>(), vec![(64, 1)]);
+    }
+
+    #[test]
+    fn a_long_pass_hands_out_every_row_exactly_once() {
+        let mut p = LrptPicture::new();
+        let mut seen = HashSet::new();
+        for i in 0..200u32 {
+            p.push(&seg(64, 1_000_000 + i * 1231, 0, 1));
+            for f in p.take_finished(false) {
+                assert!(seen.insert((f.apid, f.row)), "row {} handed out twice", f.row);
+            }
+        }
+        assert_eq!(seen.len(), 199, "every row but the newest is finished");
     }
 
     #[test]
