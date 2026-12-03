@@ -49,6 +49,33 @@ pub enum ServerError {
     /// this is a caller bug rather than something an operator can configure.
     #[error("the server was given no radios to serve")]
     NoRadios,
+    /// The bind address names no address this machine can listen on. Never
+    /// replaced by a default: an operator who wrote `localhost` to keep the
+    /// station private must not end up listening on every interface.
+    #[error(
+        "cannot listen on {0:?}: not an IP address or a resolvable host name \
+         (set server_bind to e.g. 127.0.0.1, ::1 or 0.0.0.0)"
+    )]
+    BadBind(String),
+}
+
+/// The socket address to listen on for `bind` and `port`. `bind` is an IPv4
+/// or IPv6 address, bracketed or not (`::1`, `[::1]`), or a host name such as
+/// `localhost`, which takes its first resolved address.
+async fn listen_addr(bind: &str, port: u16) -> Result<SocketAddr, ServerError> {
+    let host = bind.trim();
+    let host = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host);
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return Ok(SocketAddr::new(ip, port));
+    }
+    if host.is_empty() {
+        return Err(ServerError::BadBind(bind.to_string()));
+    }
+    tokio::net::lookup_host((host, port))
+        .await
+        .ok()
+        .and_then(|mut addrs| addrs.next())
+        .ok_or_else(|| ServerError::BadBind(bind.to_string()))
 }
 
 /// How the server finds out who may connect.
@@ -725,9 +752,7 @@ pub async fn serve(params: ServerParams) -> Result<(), ServerError> {
     // `strip_proxy_prefix`.
     let app = tower::Layer::layer(&axum::middleware::from_fn(strip_prefix_layer), app);
 
-    let addr: SocketAddr = format!("{}:{}", params.bind, params.port)
-        .parse()
-        .unwrap_or_else(|_| SocketAddr::from(([0, 0, 0, 0], params.port)));
+    let addr = listen_addr(&params.bind, params.port).await?;
     // TCP_NODELAY on every accepted connection. The sockets carry a steady
     // stream of small WebSocket messages (a 20 ms audio packet, meters, a
     // spectrum row), each flushed on its own; with Nagle's algorithm on, a
@@ -1605,5 +1630,40 @@ mod asset_name_tests {
         assert_eq!(asset_name("/index.html"), "index.html");
         assert_eq!(asset_name("/audio_bridge.js"), "audio_bridge.js");
         assert_eq!(asset_name("/sdroxide-web-abc_bg.wasm"), "sdroxide-web-abc_bg.wasm");
+    }
+}
+
+#[cfg(test)]
+mod listen_addr_tests {
+    use super::{ServerError, listen_addr};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+
+    #[tokio::test]
+    async fn ip_addresses_bracketed_or_not_are_taken_as_written() {
+        let v4 = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 4950);
+        let v6 = SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), 4950);
+        let any = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 4950);
+        assert_eq!(listen_addr("127.0.0.1", 4950).await.unwrap(), v4);
+        assert_eq!(listen_addr("::1", 4950).await.unwrap(), v6);
+        assert_eq!(listen_addr("[::1]", 4950).await.unwrap(), v6);
+        assert_eq!(listen_addr(" 0.0.0.0 ", 4950).await.unwrap(), any);
+    }
+
+    /// `localhost` used to fail to parse and fall back to every interface.
+    #[tokio::test]
+    async fn localhost_resolves_to_a_loopback_address() {
+        let addr = listen_addr("localhost", 4950).await.unwrap();
+        assert!(addr.ip().is_loopback(), "{addr}");
+        assert_eq!(addr.port(), 4950);
+    }
+
+    #[tokio::test]
+    async fn an_unusable_bind_is_an_error_not_every_interface() {
+        for bad in ["", "[]", "no such host.invalid", "1.2.3.4.5"] {
+            assert!(
+                matches!(listen_addr(bad, 4950).await, Err(ServerError::BadBind(_))),
+                "{bad:?}"
+            );
+        }
     }
 }
