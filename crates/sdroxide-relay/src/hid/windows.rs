@@ -47,11 +47,11 @@ struct HiddAttributes {
 #[link(name = "hid")]
 unsafe extern "system" {
     fn HidD_GetHidGuid(guid: *mut GUID);
-    fn HidD_GetAttributes(device: HANDLE, attributes: *mut HiddAttributes) -> i32;
-    fn HidD_GetProductString(device: HANDLE, buffer: *mut u16, len: u32) -> i32;
-    fn HidD_GetSerialNumberString(device: HANDLE, buffer: *mut u16, len: u32) -> i32;
-    fn HidD_SetFeature(device: HANDLE, buffer: *const u8, len: u32) -> i32;
-    fn HidD_GetFeature(device: HANDLE, buffer: *mut u8, len: u32) -> i32;
+    fn HidD_GetAttributes(device: HANDLE, attributes: *mut HiddAttributes) -> u8;
+    fn HidD_GetProductString(device: HANDLE, buffer: *mut u16, len: u32) -> u8;
+    fn HidD_GetSerialNumberString(device: HANDLE, buffer: *mut u16, len: u32) -> u8;
+    fn HidD_SetFeature(device: HANDLE, buffer: *const u8, len: u32) -> u8;
+    fn HidD_GetFeature(device: HANDLE, buffer: *mut u8, len: u32) -> u8;
 }
 
 /// An owned device handle. A `Drop` rather than a bare `HANDLE` because every
