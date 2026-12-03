@@ -1,0 +1,15 @@
+# Keeps the SHA-pinned actions in .github/workflows current: each pin carries
+# its version in a comment, which Dependabot updates along with the hash.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # A week's wait before proposing a new release, so a compromised or broken
+    # version has time to be noticed and pulled first.
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
