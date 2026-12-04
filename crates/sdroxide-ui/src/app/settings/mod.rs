@@ -560,6 +560,27 @@ fn transverter_table(ui: &mut egui::Ui, cfg: &mut sdroxide_types::RadioConfig) {
     });
 }
 
+/// Whether the radio's own settings block already ends in a Transmit
+/// section — the interfaces with a transmitter switch.
+fn has_own_transmit_block(cfg: &sdroxide_types::RadioConfig) -> bool {
+    use sdroxide_types::Backend;
+    matches!(cfg.backend, Backend::Pluto | Backend::Lime | Backend::HackRf)
+}
+
+/// Whether the radio being edited offers a transmitter at all, by the switch
+/// its own block carries: a Pluto's RX1 radio, a LimeSDR and a HackRF can be
+/// set to receive only. Read from the edited config, so the page follows the
+/// checkbox at once rather than after Apply.
+fn transmitter_offered(cfg: &sdroxide_types::RadioConfig) -> bool {
+    use sdroxide_types::Backend;
+    match cfg.backend {
+        Backend::Pluto => cfg.pluto.tx_enabled && cfg.pluto.rx == 0,
+        Backend::Lime => cfg.lime.tx_enabled,
+        Backend::HackRf => cfg.hackrf.tx_enabled,
+        _ => true,
+    }
+}
+
 /// The operator's hard ceiling on transmit drive (issue #504).
 ///
 /// Drawn above the band calibration because it is the other kind of thing: the
@@ -2415,42 +2436,6 @@ impl SdroxideApp {
 
                 self.settings_panadapter(ui, cfg);
 
-                // Transmit EQ: mic/modulator-path DSP, not a device feature.
-                // It applies the same way regardless of which interface is
-                // selected above, so it sits here rather than in one of the
-                // per-backend sections below.
-                if self.tx_capable() {
-                    let was = (cfg.tx_drive_max, cfg.tx_drive_trim.clone());
-                    drive_ceiling_row(ui, cfg);
-                    drive_trim_table(ui, cfg);
-                    cmds.extend(drive_limits_edit(&was, cfg));
-                    ui.separator();
-                    ui.label(
-                        RichText::new(tr!("settings-transmit-audio"))
-                            .size(14.0)
-                            .strong()
-                            .color(crate::theme::CYAN()),
-                    );
-                    ui.add_space(4.0);
-                    ui.horizontal_wrapped(|ui| {
-                        let voice = &self.state.tx.voice;
-                        let on = if voice.bypass {
-                            tr!("settings-bypassed")
-                        } else if voice.active() {
-                            tr!("settings-use")
-                        } else {
-                            tr!("settings-every-stage-off")
-                        };
-                        if ui
-                            .button(tr!("settings-open-tx-audio"))
-                            .on_hover_text(tr!("settings-microphone-processing-chain-gate-eq"))
-                            .clicked()
-                        {
-                            *io.open_tx_audio = true;
-                        }
-                        ui.label(RichText::new(tr!("settings-tx-audio-chain", state = on)).weak());
-                    });
-                }
                 ui.separator();
 
                 // Read out before the match: the arms below hand `io.radio_edit`
@@ -2711,6 +2696,59 @@ impl SdroxideApp {
                             .weak(),
                         );
                     }
+                }
+                // Transmit after the radio, not above it: the per-band drive and
+                // the transmit audio are settings for a transmitter the radio
+                // block above has to offer first — and on a Pluto, LimeSDR or
+                // HackRF has a switch for. Left out as soon as that switch is
+                // off, before Apply, so the page never shows drive tables for a
+                // transmitter that has just been switched away.
+                // Why: HDZ 2026-12-04: „oben noch etwas über die sendeempfindlichkeit
+                //      je band und weiter unten … den selektor … der darüber
+                //      entscheidet ob überhaupt gesendet werden soll, dass besser
+                //      aufräumen“.
+                if let Some(cfg) = io.radio_edit.as_mut()
+                    && self.tx_capable()
+                    && transmitter_offered(cfg)
+                {
+                    // A radio whose block ends in a Transmit section of its own
+                    // (the switch, gain, port) is continued, not headed twice.
+                    if has_own_transmit_block(cfg) {
+                        ui.add_space(6.0);
+                    } else {
+                        ui.separator();
+                        ui.label(
+                            RichText::new(tr!("settings-transmit"))
+                                .size(14.0)
+                                .strong()
+                                .color(crate::theme::CYAN()),
+                        );
+                        ui.add_space(4.0);
+                    }
+                    let was = (cfg.tx_drive_max, cfg.tx_drive_trim.clone());
+                    drive_ceiling_row(ui, cfg);
+                    drive_trim_table(ui, cfg);
+                    cmds.extend(drive_limits_edit(&was, cfg));
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(tr!("settings-transmit-audio")).strong());
+                    ui.horizontal_wrapped(|ui| {
+                        let voice = &self.state.tx.voice;
+                        let on = if voice.bypass {
+                            tr!("settings-bypassed")
+                        } else if voice.active() {
+                            tr!("settings-use")
+                        } else {
+                            tr!("settings-every-stage-off")
+                        };
+                        if ui
+                            .button(tr!("settings-open-tx-audio"))
+                            .on_hover_text(tr!("settings-microphone-processing-chain-gate-eq"))
+                            .clicked()
+                        {
+                            *io.open_tx_audio = true;
+                        }
+                        ui.label(RichText::new(tr!("settings-tx-audio-chain", state = on)).weak());
+                    });
                 }
                 ui.separator();
                 ui.horizontal(|ui| {
