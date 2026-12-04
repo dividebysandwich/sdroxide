@@ -581,6 +581,29 @@ fn transmitter_offered(cfg: &sdroxide_types::RadioConfig) -> bool {
     }
 }
 
+/// The radio's „Apply / reconnect“, orange while something set on this page
+/// has not reached the running radio yet.
+pub(super) fn apply_reconnect_button(
+    ui: &mut egui::Ui,
+    pending: bool,
+    local_engine: bool,
+) -> egui::Response {
+    const PENDING: egui::Color32 = egui::Color32::from_rgb(230, 140, 40);
+    let text = RichText::new(tr!("settings-apply-reconnect"));
+    let button = if pending {
+        egui::Button::new(text.strong().color(egui::Color32::BLACK)).fill(PENDING)
+    } else {
+        egui::Button::new(text)
+    };
+    ui.add(button).on_hover_text(if pending {
+        tr!("settings-apply-pending")
+    } else if local_engine {
+        tr!("settings-switch-interface-now-no-restart")
+    } else {
+        tr!("settings-switch-server-s-radio-interface")
+    })
+}
+
 /// The operator's hard ceiling on transmit drive (issue #504).
 ///
 /// Drawn above the band calibration because it is the other kind of thing: the
@@ -2118,6 +2141,19 @@ impl SdroxideApp {
                     )
                 });
                 let site = io.rx_site.get_or_insert_with(|| cfg.rx_site.clone());
+                // What is set here but not yet on the running radio: the fields
+                // only Apply writes (converter, ranges, antenna site), and a
+                // Pluto transmitter switch that differs from what the open
+                // interface publishes. Lights the Apply buttons orange.
+                let tx_pending = self.caps.is_some()
+                    && cfg.backend == Backend::Pluto
+                    && cfg.pluto.rx == 0
+                    && cfg.pluto.tx_enabled != self.tx_capable();
+                let pending = tx_pending
+                    || *converter != cfg.converter_offset_hz
+                    || ranges.0 != sdroxide_types::format_freq_ranges(&cfg.freq_ranges_rx)
+                    || ranges.1 != sdroxide_types::format_freq_ranges(&cfg.freq_ranges_tx)
+                    || *site != cfg.rx_site;
                 egui::Grid::new("iface-grid").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
                     ui.label(RichText::new(tr!("settings-radio-interface")).strong());
                     // Switching the far end's interface is allowed: the device
@@ -2158,6 +2194,19 @@ impl SdroxideApp {
                         ui.label(backend.tr()).on_hover_text(tr!(
                             "settings-waiting-machine-radio-attached-interface"
                         ));
+                    }
+                    ui.end_row();
+
+                    // Apply at the top as well as at the foot of the page: the
+                    // converter and the interface are chosen up here, and the
+                    // only other APPLY in sight at the foot is the relay's.
+                    // Why: HDZ 2026-12-04: „der übernehmen knopf unten an der
+                    //      seite übernimmt nichts“ (it was the relay's), then
+                    //      „der knopf muss oben … mit übernehmen oder wenigstens
+                    //      in orange oder deutlich werden, der nervt“.
+                    ui.label("");
+                    if apply_reconnect_button(ui, pending, io.local_engine).clicked() {
+                        *io.apply_iface = true;
                     }
                     ui.end_row();
 
@@ -2530,6 +2579,8 @@ impl SdroxideApp {
                         io.pluto_copy_report,
                         &self.pluto_test_result,
                         io.can_probe,
+                        tx_pending,
+                        io.apply_iface,
                         cmds,
                     ),
                     Backend::RtlSdr => settings_rtlsdr_tab(
@@ -2756,15 +2807,7 @@ impl SdroxideApp {
                     // the engine has, on the settings just edited — including a
                     // different interface, which from a remote client is how a
                     // headless station is moved from one device to another.
-                    if ui
-                        .button(tr!("settings-apply-reconnect"))
-                        .on_hover_text(if io.local_engine {
-                            tr!("settings-switch-interface-now-no-restart")
-                        } else {
-                            tr!("settings-switch-server-s-radio-interface")
-                        })
-                        .clicked()
-                    {
+                    if apply_reconnect_button(ui, pending, io.local_engine).clicked() {
                         *io.apply_iface = true;
                     }
                     // Labels in a horizontal row default to Extend; wrap so a

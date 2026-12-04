@@ -365,6 +365,7 @@ settings-configuration-used-removed-auto-detect = This configuration used the re
 settings-radio-has-no-interface-yet = This radio has no interface yet — pick one above and press Apply / reconnect.
 settings-radio-has-no-interface-yet-2 = This radio has no interface yet. One can be picked above once the machine the radio is attached to has answered.
 settings-apply-reconnect = Apply / reconnect
+settings-apply-pending = Changed here, not yet applied to the running radio.
 settings-switch-interface-now-no-restart = Switch to this interface now — no restart needed
 settings-switch-server-s-radio-interface = Switch the server's radio to this interface now — no restart needed. The old one keeps running if the new one cannot be opened.
 settings-switches-live-radio-without-restarting = Switches the live radio without restarting.
@@ -910,7 +911,7 @@ settings-relay-tx = TX
 settings-relay-outputs-asserted = Selected contacts
 settings-relay-other = Other
 settings-relay-everywhere-outside-amateur-bands-short = Everywhere outside the amateur bands — short-wave listening, and anything a transverter's dial lands on that no band covers.
-settings-relay-apply = {" "}APPLY{" "}
+settings-relay-apply = {" "}APPLY RELAY{" "}
 settings-relay-persist-re-open-switch = Persist and (re)open the switch
 
 ## Settings window, Remote (src/app/settings/remote.rs)

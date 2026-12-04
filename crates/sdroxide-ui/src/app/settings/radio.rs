@@ -2473,6 +2473,8 @@ pub(in crate::app) fn settings_pluto_tab(
     copy_report: &mut bool,
     test_result: &Option<crate::app::settings::TestOutcome>,
     can_probe: bool,
+    tx_pending: bool,
+    apply: &mut bool,
     cmds: &mut Vec<Command>,
 ) {
     use sdroxide_types::{
@@ -2745,12 +2747,19 @@ pub(in crate::app) fn settings_pluto_tab(
                 // strip and the PTT altogether. Takes effect on reconnect, like the
                 // LimeSDR's and HackRF's switch of the same name.
                 ui.label(tr!("settings-radio-transmitter"));
-                crate::chrome::checkbox(
-                    ui,
-                    &mut cfg.pluto.tx_enabled,
-                    tr!("settings-radio-enabled"),
-                )
-                .on_hover_text(tr!("settings-radio-off-interface-publishes-no-transmit"));
+                ui.horizontal(|ui| {
+                    crate::chrome::checkbox(
+                        ui,
+                        &mut cfg.pluto.tx_enabled,
+                        tr!("settings-radio-enabled"),
+                    )
+                    .on_hover_text(tr!("settings-radio-off-interface-publishes-no-transmit"));
+                    // The switch takes effect on reconnect; the button that
+                    // does it comes to the switch while the two disagree.
+                    if tx_pending && super::apply_reconnect_button(ui, true, true).clicked() {
+                        *apply = true;
+                    }
+                });
                 ui.end_row();
             });
         // Everything below the switch belongs to a transmitter that, when the

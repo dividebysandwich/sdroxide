@@ -357,6 +357,7 @@ settings-configuration-used-removed-auto-detect = Diese Konfiguration nutzte den
 settings-radio-has-no-interface-yet = Dieses Funkgerät hat noch keine Schnittstelle — oben eine wählen und Übernehmen / erneut verbinden drücken.
 settings-radio-has-no-interface-yet-2 = Dieses Funkgerät hat noch keine Schnittstelle. Oben kann eine gewählt werden, sobald der Rechner, an dem das Funkgerät angeschlossen ist, geantwortet hat.
 settings-apply-reconnect = Übernehmen / erneut verbinden
+settings-apply-pending = Hier geändert, am laufenden Funkgerät noch nicht übernommen.
 settings-switch-interface-now-no-restart = Jetzt auf diese Schnittstelle wechseln — kein Neustart nötig
 settings-switch-server-s-radio-interface = Das Funkgerät des Servers jetzt auf diese Schnittstelle umstellen — kein Neustart nötig. Die alte läuft weiter, falls die neue sich nicht öffnen lässt.
 settings-switches-live-radio-without-restarting = Schaltet das laufende Funkgerät ohne Neustart um.
@@ -877,7 +878,7 @@ settings-relay-tx = TX
 settings-relay-outputs-asserted = Ausgänge gesetzt
 settings-relay-other = Andere
 settings-relay-everywhere-outside-amateur-bands-short = Überall außerhalb der Amateurfunkbänder — Kurzwellenempfang und alles, worauf die Skala eines Transverters landet und das kein Band abdeckt.
-settings-relay-apply = {" "}ÜBERNEHMEN{" "}
+settings-relay-apply = {" "}RELAIS ÜBERNEHMEN{" "}
 settings-relay-persist-re-open-switch = Speichern und den Schalter (erneut) öffnen
 
 ## Settings window, Remote (src/app/settings/remote.rs)
