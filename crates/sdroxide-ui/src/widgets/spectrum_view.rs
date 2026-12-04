@@ -314,6 +314,139 @@ fn gesture_step(carried: Option<f64>, echoed: f64, dhz: f64) -> f64 {
     carried.unwrap_or(echoed) + dhz
 }
 
+/// How long a pan that has moved the captured window has to rest before the
+/// front end is retuned to it, in seconds.
+///
+/// Why: HDZ 2026-12-04, Pluto fully zoomed out: „das schieben flackert und
+/// wehrt sich“, „er muss nicht alle 2 ms einen update senden sondern es reicht
+/// wenn man im programm erstmal die bewegung quittiert, und kann gerne ein
+/// leeres spektrumbereich heranziehen, und dann wird nach 500 ms erst die neue
+/// acquisition gestartet“. Fully zoomed out every frame of a drag handed its
+/// whole step to the front end, so a Pluto was retuned sixty times a second and
+/// every frame arrived from a different centre.
+const HOLD_SETTLE_S: f64 = 0.5;
+/// How long a held window waits for the engine to report the centre it was
+/// sent, before letting the engine's word stand. A front end that clamps its
+/// centre (an RX-888 at the ends of its half-spectrum) never reports the one
+/// asked for.
+const HOLD_ECHO_TIMEOUT_S: f64 = 2.0;
+
+/// A window a pan has moved to that the front end has not been retuned to yet.
+///
+/// Invariant: while one is held, this screen's centre and dial are the held
+/// ones, whatever the engine's snapshots say — they are its answer to the
+/// window *before* the gesture, and taking them would pull the view back to
+/// it every frame (the clamp bounds the view by the centre).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct HeldWindow {
+    /// Centre the front end is to be retuned to.
+    center: f64,
+    /// Dial the gesture has turned to, sent after the centre.
+    vfo: Option<(Vfo, f64)>,
+    /// When the gesture last moved it (`egui` time, seconds).
+    moved_at: f64,
+    /// When it was sent; `None` while still waiting for the pan to rest.
+    sent_at: Option<f64>,
+}
+
+/// The centre this screen works with this frame: a held window's, written over
+/// the engine's snapshot together with its dial, or `None` when nothing is held.
+/// Drops the hold once the engine reports the centre it was sent, or after
+/// [`HOLD_ECHO_TIMEOUT_S`].
+fn held_center(held: &mut Option<HeldWindow>, state: &mut RadioState, now: f64) -> Option<f64> {
+    let h = (*held)?;
+    if let Some(t) = h.sent_at
+        && ((state.center_hz - h.center).abs() < 1.0 || now - t > HOLD_ECHO_TIMEOUT_S)
+    {
+        *held = None;
+        return None;
+    }
+    state.center_hz = h.center;
+    match h.vfo {
+        Some((Vfo::A, hz)) => state.vfo_a_hz = hz,
+        Some((Vfo::B, hz)) => state.vfo_b_hz = hz,
+        None => {}
+    }
+    Some(h.center)
+}
+
+/// Take the window moves and dial turns a gesture queued since `from` out of
+/// `cmds` and into the held window, once the gesture has moved the window
+/// (a `SetCenter` while `gesturing`) and for as long as the hold waits.
+///
+/// A drag inside a zoomed-in view never moves the window, queues no
+/// `SetCenter`, and goes out frame by frame exactly as before: there the dial
+/// is a DDC and turning it costs nothing.
+fn hold_gesture(
+    held: &mut Option<HeldWindow>,
+    cmds: &mut Vec<Command>,
+    from: usize,
+    gesturing: bool,
+    now: f64,
+) {
+    let from = from.min(cmds.len());
+    let waiting = held.is_some_and(|h| h.sent_at.is_none());
+    let moves = cmds[from..].iter().any(|c| matches!(c, Command::SetCenter(_)));
+    let engage = waiting || (gesturing && moves);
+    let Some(mut h) = (*held).or_else(|| {
+        engage.then_some(HeldWindow { center: f64::NAN, vfo: None, moved_at: now, sent_at: None })
+    }) else {
+        return;
+    };
+    let mut changed = false;
+    let mut i = from;
+    while i < cmds.len() {
+        match cmds[i] {
+            Command::SetCenter(hz) if engage => {
+                h.center = hz;
+                changed = true;
+                cmds.remove(i);
+                continue;
+            }
+            // While the sent hold waits for its echo a dial turned inside the
+            // new window goes straight out, and the hold shows it too, or the
+            // marker would be put back on the held dial every frame.
+            Command::SetVfo { vfo, hz } => {
+                h.vfo = Some((vfo, hz));
+                if engage {
+                    changed = true;
+                    cmds.remove(i);
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if engage && changed {
+        h.moved_at = now;
+        h.sent_at = None;
+    }
+    if h.center.is_finite() {
+        *held = Some(h);
+    }
+}
+
+/// Retune the front end to a held window that has rested [`HOLD_SETTLE_S`]:
+/// the centre, then the dial. Returns the seconds still to wait, so the caller
+/// can ask for a repaint then — nothing else may be drawing.
+fn settle_held(held: &mut Option<HeldWindow>, cmds: &mut Vec<Command>, now: f64) -> Option<f64> {
+    let h = held.as_mut()?;
+    if h.sent_at.is_some() {
+        return None;
+    }
+    let wait = HOLD_SETTLE_S - (now - h.moved_at);
+    if wait > 0.0 {
+        return Some(wait);
+    }
+    cmds.push(Command::SetCenter(h.center));
+    if let Some((vfo, hz)) = h.vfo {
+        cmds.push(Command::SetVfo { vfo, hz });
+    }
+    h.sent_at = Some(now);
+    None
+}
+
 /// Bring the receiver to a view that has been zoomed back in somewhere it is
 /// not listening.
 ///
@@ -1632,6 +1765,14 @@ pub fn show_ext(
     // the window moves the window — everything below has to be bounded by the
     // one being asked for, not the one being left.
     let mut dev_center = state.center_hz;
+    // A window a pan has moved to and the front end not yet been retuned to —
+    // see [`HeldWindow`]. Read before anything is bounded by the centre.
+    let held_id = ui.id().with("held-window");
+    let now = ui.input(|i| i.time);
+    let mut held: Option<HeldWindow> = ui.data(|d| d.get_temp(held_id)).unwrap_or(None);
+    if let Some(c) = held_center(&mut held, state, now) {
+        dev_center = c;
+    }
     let dev_span = state.sample_rate;
     // How far the view may zoom and pan: the full-band lane where the front end
     // has one, else the passband. Distinct from `dev_*` above, which stays the
@@ -1861,6 +2002,8 @@ pub fn show_ext(
     let gesture_dial_id = ui.id().with("gesture-dial");
     let mut gesture_dial: Option<f64> = ui.data(|d| d.get_temp(gesture_dial_id)).unwrap_or(None);
 
+    // Where this frame's gesture commands start, for [`hold_gesture`].
+    let gesture_from = cmds.len();
     if resp.drag_started_by(egui::PointerButton::Primary) {
         // Decide from the PRESS position, not the current pointer position —
         // by the time the drag threshold trips, the pointer may already have
@@ -2440,6 +2583,8 @@ pub fn show_ext(
     if fling.is_none() && !resp.dragged_by(egui::PointerButton::Primary) {
         gesture_dial = None;
     }
+    let gesturing =
+        resp.dragged_by(egui::PointerButton::Primary) || resp.drag_stopped() || fling.is_some();
     ui.data_mut(|d| {
         d.insert_temp(fling_id, fling);
         d.insert_temp(stop_click_id, stop_click);
@@ -2485,6 +2630,15 @@ pub fn show_ext(
     } else if centred_at.is_some() {
         ui.data_mut(|d| d.insert_temp(centring_id, None::<(f64, f64)>));
     }
+
+    // A pan that moved the window waits for rest before the front end hears
+    // of it — see [`HeldWindow`]. After the centring, so a CTR that follows
+    // the dragged dial is held with it rather than retuning past the hold.
+    hold_gesture(&mut held, cmds, gesture_from, gesturing, now);
+    if let Some(wait) = settle_held(&mut held, cmds, now) {
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(wait.max(0.0)));
+    }
+    ui.data_mut(|d| d.insert_temp(held_id, held));
 
     let view_log_id = ui.id().with("view-log");
 
@@ -4883,5 +5037,102 @@ mod click_tune_step_tests {
         wheel.click_tune_step_hz = 500.0;
         assert_eq!(click_tuned_dial(Mode::Cw, &wheel, 7_030_123.4, 700.0), 7_029_420.0);
         assert_eq!(click_tuned_dial(Mode::Usb, &wheel, 14_200_123.4, 0.0), 14_200_000.0);
+    }
+}
+
+#[cfg(test)]
+mod held_window_tests {
+    use super::*;
+
+    /// Fully zoomed out, a drag hands every step to the front end. Held, the
+    /// steps go nowhere until the pan has rested, and then once: the centre,
+    /// then the dial.
+    #[test]
+    fn a_window_moved_by_a_drag_is_retuned_once_after_rest() {
+        let other = Command::SetSubRxFreq(1.0);
+        let mut held = None;
+        for frame in 0..30 {
+            let now = frame as f64 / 60.0;
+            let hz = 433_000_000.0 + frame as f64 * 10_000.0;
+            let mut cmds = vec![
+                other.clone(),
+                Command::SetCenter(hz),
+                Command::SetVfo { vfo: Vfo::A, hz: hz + 600_000.0 },
+            ];
+            hold_gesture(&mut held, &mut cmds, 1, true, now);
+            assert!(settle_held(&mut held, &mut cmds, now).is_some());
+            assert_eq!(cmds, vec![other.clone()], "frame {frame} went out");
+        }
+        // Let go: nothing for half a second, then one retune.
+        let last = 29.0 / 60.0;
+        let mut sent = Vec::new();
+        for k in 1..40 {
+            let now = last + k as f64 / 60.0;
+            let mut cmds = Vec::new();
+            hold_gesture(&mut held, &mut cmds, 0, false, now);
+            settle_held(&mut held, &mut cmds, now);
+            if !cmds.is_empty() {
+                assert!(now - last >= HOLD_SETTLE_S - 1e-9, "sent after {:.3} s", now - last);
+            }
+            sent.extend(cmds);
+        }
+        assert_eq!(
+            sent,
+            vec![
+                Command::SetCenter(433_290_000.0),
+                Command::SetVfo { vfo: Vfo::A, hz: 433_890_000.0 }
+            ]
+        );
+    }
+
+    /// While a window is held the engine keeps describing the old one; the
+    /// screen keeps the held centre and dial until the engine reports the new
+    /// centre, and then lets go.
+    #[test]
+    fn a_held_window_wins_over_the_engine_until_it_answers() {
+        let mut state = RadioState { center_hz: 433_000_000.0, ..RadioState::default() };
+        let mut held = Some(HeldWindow {
+            center: 434_000_000.0,
+            vfo: Some((Vfo::A, 434_500_000.0)),
+            moved_at: 0.0,
+            sent_at: None,
+        });
+        assert_eq!(held_center(&mut held, &mut state, 0.1), Some(434_000_000.0));
+        assert_eq!(state.vfo_a_hz, 434_500_000.0);
+        let mut cmds = Vec::new();
+        settle_held(&mut held, &mut cmds, 0.6);
+        assert_eq!(cmds.len(), 2);
+        // An old snapshot still arriving: held.
+        state.center_hz = 433_000_000.0;
+        assert_eq!(held_center(&mut held, &mut state, 0.7), Some(434_000_000.0));
+        // The answer: released.
+        state.center_hz = 434_000_000.0;
+        assert_eq!(held_center(&mut held, &mut state, 0.8), None);
+        assert!(held.is_none());
+    }
+
+    /// A front end that never reaches the centre asked for is believed after
+    /// the timeout rather than overridden for good.
+    #[test]
+    fn a_hold_the_engine_never_answers_lapses() {
+        let mut state = RadioState { center_hz: 32_000_000.0, ..RadioState::default() };
+        let mut held =
+            Some(HeldWindow { center: 32_400_000.0, vfo: None, moved_at: 0.0, sent_at: Some(1.0) });
+        assert!(held_center(&mut held, &mut state, 2.0).is_some());
+        // The engine's next snapshot, still at the centre it could reach.
+        state.center_hz = 32_000_000.0;
+        assert!(held_center(&mut held, &mut state, 1.0 + HOLD_ECHO_TIMEOUT_S + 0.1).is_none());
+        assert_eq!(state.center_hz, 32_000_000.0);
+    }
+
+    /// Zoomed in, a drag never moves the window, and its dial goes out every
+    /// frame as it always did.
+    #[test]
+    fn a_drag_inside_the_window_is_not_held() {
+        let mut held = None;
+        let mut cmds = vec![Command::SetVfo { vfo: Vfo::A, hz: 7_100_000.0 }];
+        hold_gesture(&mut held, &mut cmds, 0, true, 0.0);
+        assert!(held.is_none());
+        assert_eq!(cmds.len(), 1);
     }
 }
