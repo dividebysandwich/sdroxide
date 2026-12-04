@@ -808,11 +808,32 @@ pub const RADIO_OFF_NOTICE: &str = "This radio is switched off — its interface
 /// when the engine has more than one thing to report at start-up (a settings
 /// file that failed to load rides in the same banner), and those stay.
 pub fn notice_to_show(notice: &str, quiet_off_radios: bool) -> Option<String> {
-    if !quiet_off_radios {
-        return Some(notice.to_string());
-    }
-    let kept: Vec<&str> = notice.lines().filter(|l| l.trim() != RADIO_OFF_NOTICE).collect();
+    let kept: Vec<&str> = notice
+        .lines()
+        .filter(|l| !(quiet_off_radios && l.trim() == RADIO_OFF_NOTICE))
+        .filter(|l| !is_rx_range_refusal(l))
+        .collect();
     (!kept.is_empty()).then(|| kept.join("\n"))
+}
+
+/// The words the engine says a dial outside the receive range with — both
+/// when it refuses a tune and puts the dial back ([`RX_RANGE_BACK_TO`]) and
+/// when a new front end moves a dial it cannot hear.
+pub const RX_RANGE_REFUSAL: &str = "is outside this radio's receive range";
+/// What a refused tune ends with: the dial it went back to.
+pub const RX_RANGE_BACK_TO: &str = " — back to ";
+
+/// Whether a banner line is a refused tune that put the dial back.
+///
+/// Why: kept off the banner and out of the speech. The dial jumping back is
+/// the answer on screen, and a banner that has to be closed after every
+/// mistyped digit is noise (HDZ 2026-12-04, Pluto from 70 MHz, „die
+/// grenzwarnung dass der pluto nicht unter 70 mhz kann bitte auch weg“). The
+/// engine still sends it — the log, a remote client and the tests have it —
+/// and the line for a front end that moved the dial on its own stays, because
+/// nothing on screen explains that one.
+pub fn is_rx_range_refusal(line: &str) -> bool {
+    line.contains(RX_RANGE_REFUSAL) && line.contains(RX_RANGE_BACK_TO)
 }
 
 /// User display preferences. All have defaults so a missing `[ui]` table loads.
@@ -1543,6 +1564,24 @@ mod off_radio_notice {
         assert_eq!(notice_to_show(&both, true).as_deref(), Some("radios.json could not be read"));
         let other = "Audio input unavailable";
         assert_eq!(notice_to_show(other, true).as_deref(), Some(other));
+    }
+
+    /// A refused tune is answered by the dial going back, not by a banner; a
+    /// dial a new front end moved on its own, and a failing tune, still say so.
+    #[test]
+    fn a_refused_tune_is_no_banner() {
+        let refused = format!(
+            "33.920000 MHz {RX_RANGE_REFUSAL} (70.000–6000.000 MHz){RX_RANGE_BACK_TO}133.920000 MHz"
+        );
+        assert_eq!(notice_to_show(&refused, false), None);
+        let moved = format!(
+            "1.000000 MHz {RX_RANGE_REFUSAL} (24.000–1766.000 MHz) — the dial moved to 24.000000 MHz"
+        );
+        assert_eq!(notice_to_show(&moved, false).as_deref(), Some(moved.as_str()));
+        let failed = "the radio refused to tune: timeout — back to 133.920000 MHz";
+        assert_eq!(notice_to_show(failed, false).as_deref(), Some(failed));
+        let both = format!("{refused}\nAudio input unavailable");
+        assert_eq!(notice_to_show(&both, false).as_deref(), Some("Audio input unavailable"));
     }
 
     /// An older settings file, written before the switch existed, still loads.

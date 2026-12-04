@@ -21648,8 +21648,9 @@ impl Engine {
     fn retune_named(&mut self, center_hz: f64, dial_hz: f64) -> bool {
         if !self.can_tune(center_hz) {
             self.tune_refused(format!(
-                "{:.6} MHz is outside this radio's receive range ({})",
+                "{:.6} MHz {} ({})",
                 dial_hz / 1e6,
+                sdroxide_types::RX_RANGE_REFUSAL,
                 describe_ranges(&self.caps.freq_ranges_rx)
             ));
             return false;
@@ -21700,9 +21701,11 @@ impl Engine {
         }
         self.state.band = Band::containing(good);
         self.update_tuning();
-        let _ = self
-            .event_tx
-            .send(RadioEvent::Notice(Some(format!("{why} — back to {:.6} MHz", good / 1e6))));
+        let _ = self.event_tx.send(RadioEvent::Notice(Some(format!(
+            "{why}{}{:.6} MHz",
+            sdroxide_types::RX_RANGE_BACK_TO,
+            good / 1e6
+        ))));
         let _ = self.event_tx.send(RadioEvent::State(self.state.clone()));
     }
 }
