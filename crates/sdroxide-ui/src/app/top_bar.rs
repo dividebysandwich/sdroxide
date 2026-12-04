@@ -8351,15 +8351,17 @@ impl FrontChip {
         element: sdroxide_types::Rx888Config::TUNER_AGC_ELEMENT,
         labels: &["AUTO", "AUTO"],
     };
-    /// The AD9361's gain control, one label per `PlutoAgc::code`: unlit AGC is
-    /// manual (the rail beside it is live), lit it names the attack mode that
-    /// owns the gain. A click walks off → slow → fast → off; hybrid, which
-    /// needs an external pin to do anything, is only shown, never stepped to.
+    /// The AD9361's gain control, one label per `PlutoAgc::code`, worded like
+    /// the RX-888 tuner's AUTO: unlit AUTO is manual (the rail beside it is
+    /// live), lit AUTO the slow-attack loop, FAST the fast one. A click walks
+    /// off → AUTO → FAST → off; hybrid, which needs an external pin to do
+    /// anything, is only shown, never stepped to.
     // Why: HDZ 2026-12-04: „er sollte in der oberfläche halt agc slow mid fast
-    //      und aus anbieten, das fehlt“ — the AD9361 has no middle speed.
+    //      und aus anbieten“, then „ja chip mit auto“ — the AD9361 has no middle
+    //      speed, so slow attack is the automatic setting.
     const PLUTO_AGC: FrontChip = FrontChip {
         element: sdroxide_types::PlutoConfig::AGC_ELEMENT,
-        labels: &["AGC", "SLOW", "FAST", "HYB"],
+        labels: &["AUTO", "AUTO", "FAST", "HYB"],
     };
 }
 
