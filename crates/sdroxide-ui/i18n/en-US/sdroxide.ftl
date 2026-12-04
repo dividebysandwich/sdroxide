@@ -2185,8 +2185,8 @@ topbar-counted-steps-not-decibels-what =
 topbar-gain = Gain
 topbar-tuner-agc-owns-gain = Tuner AGC sets this stage; Manual in Settings → Radio.
 topbar-hackrf-amp-hint = HackRF RF amplifier, about +11 dB. Lit = on.
-topbar-pluto-agc-hint = AD9361 AGC: unlit = manual gain, AUTO = slow loop, FAST = fast loop.
-    Click steps off → AUTO → FAST.
+topbar-pluto-agc-hint = AD9361 gain control: MAN = manual gain, SLOW = slow loop, FAST = fast loop.
+    Click steps MAN → SLOW → FAST.
 topbar-rx888-vga-range-hint = VGA range (AD8370): AUTO by request, LOW up to ~+17 dB, HIGH with pre-amp from ~−8 dB.
 topbar-rx888-tuner-hint =
     R828D tuner gain, dB; VHF input

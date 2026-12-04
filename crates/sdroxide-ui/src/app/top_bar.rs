@@ -8359,9 +8359,16 @@ impl FrontChip {
     // Why: HDZ 2026-12-04: „er sollte in der oberfläche halt agc slow mid fast
     //      und aus anbieten“, then „ja chip mit auto“ — the AD9361 has no middle
     //      speed, so slow attack is the automatic setting.
+    // Every state named, MAN included, and named for the hardware gain: the
+    // receive row also carries the demodulator's AGC (slow/med/fast), and a
+    // bare AUTO/FAST beside it read as the same control.
+    // Why: HDZ 2026-12-04: „der pluto toggel muss als chip zeigen slow … fast
+    //      und manuel nicht auto … agc und die stelle sind nicht wirklich klar
+    //      unterschieden, da muss dann stehen LNA: …“. The AD9361 has no
+    //      medium loop; HYB answers an external pin and is never stepped to.
     const PLUTO_AGC: FrontChip = FrontChip {
         element: sdroxide_types::PlutoConfig::AGC_ELEMENT,
-        labels: &["AUTO", "AUTO", "FAST", "HYB"],
+        labels: &["LNA MAN", "LNA SLOW", "LNA FAST", "LNA HYB"],
     };
 }
 
