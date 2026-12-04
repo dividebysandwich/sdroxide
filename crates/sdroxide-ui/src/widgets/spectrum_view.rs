@@ -395,8 +395,32 @@ fn hold_gesture(
     from: usize,
     gesturing: bool,
     now: f64,
+    engine_center: f64,
 ) {
     let from = from.min(cmds.len());
+    // A click, a recalled memory or a band change tunes on its own terms.
+    // While a hold still waits it goes out *now*, ahead of that command, so
+    // the tune lands in the window on screen rather than in the one the
+    // engine still has (where a click outside it moved the window, and the
+    // hold's centre moved it again half a second later); and from then on
+    // the dial is the engine's, not the held one.
+    // Why: HDZ 2026-12-04: „wenn ich am pluto mich so ca. einen cm durch
+    //      schieben bewegt habe, dann wird der nächste klick zu einem sprung
+    //      führen“; „wenn ctr nicht an ist, dann darf sich der bereich nicht
+    //      bewegen“.
+    if let Some(h) = held.as_mut()
+        && let Some(at) = cmds[from..].iter().position(|c| {
+            matches!(c, Command::TuneInSpan { .. } | Command::RecallMemory(_) | Command::SetBand(_))
+        })
+    {
+        if h.sent_at.is_none() {
+            cmds.insert(from + at, Command::SetCenter(h.center));
+            h.sent_at = Some(now);
+            h.was = engine_center;
+        }
+        h.vfo = None;
+        return;
+    }
     let waiting = held.is_some_and(|h| h.sent_at.is_none());
     let moves = cmds[from..].iter().any(|c| matches!(c, Command::SetCenter(_)));
     let engage = waiting || (gesturing && moves);
@@ -2667,7 +2691,14 @@ pub fn show_ext(
     // Why: HDZ 2026-12-04 on the NUC's SpyServer: „das panorama und die
     //      auswahl unten können bereichmässig auseinanderlaufen … der sender
     //      liegt links vom panorama“.
-    hold_gesture(&mut held, cmds, gesture_from, gesturing && pan.outer.is_none(), now);
+    hold_gesture(
+        &mut held,
+        cmds,
+        gesture_from,
+        gesturing && pan.outer.is_none(),
+        now,
+        engine_center,
+    );
     if let Some(wait) = settle_held(&mut held, cmds, now, engine_center) {
         ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(wait.max(0.0)));
     }
@@ -5092,7 +5123,7 @@ mod held_window_tests {
                 Command::SetCenter(hz),
                 Command::SetVfo { vfo: Vfo::A, hz: hz + 600_000.0 },
             ];
-            hold_gesture(&mut held, &mut cmds, 1, true, now);
+            hold_gesture(&mut held, &mut cmds, 1, true, now, 433_000_000.0);
             assert!(settle_held(&mut held, &mut cmds, now, 433_000_000.0).is_some());
             assert_eq!(cmds, vec![other.clone()], "frame {frame} went out");
         }
@@ -5102,7 +5133,7 @@ mod held_window_tests {
         for k in 1..40 {
             let now = last + k as f64 / 60.0;
             let mut cmds = Vec::new();
-            hold_gesture(&mut held, &mut cmds, 0, false, now);
+            hold_gesture(&mut held, &mut cmds, 0, false, now, 433_000_000.0);
             settle_held(&mut held, &mut cmds, now, 433_000_000.0);
             if !cmds.is_empty() {
                 assert!(now - last >= HOLD_SETTLE_S - 1e-9, "sent after {:.3} s", now - last);
@@ -5190,13 +5221,38 @@ mod held_window_tests {
         assert_eq!(state.center_hz, 7_412_000.0);
     }
 
+    /// A click while the hold waits: the held centre goes out first, in the
+    /// same frame and ahead of the click, so the click lands in the window on
+    /// screen; the dial is then the engine's.
+    #[test]
+    fn a_click_flushes_a_waiting_hold_ahead_of_itself() {
+        let mut held = Some(HeldWindow {
+            center: 434_000_000.0,
+            vfo: Some((Vfo::A, 434_600_000.0)),
+            moved_at: 0.0,
+            sent_at: None,
+            was: f64::NAN,
+        });
+        let click = Command::TuneInSpan { vfo: Vfo::A, hz: 434_200_000.0 };
+        let mut cmds = vec![click.clone()];
+        hold_gesture(&mut held, &mut cmds, 0, false, 0.2, 433_000_000.0);
+        assert_eq!(cmds, vec![Command::SetCenter(434_000_000.0), click]);
+        let h = held.expect("still held until the engine answers");
+        assert_eq!(h.sent_at, Some(0.2));
+        assert_eq!(h.vfo, None, "the dial is the engine's from here");
+        // Nothing more goes out at rest.
+        let mut later = Vec::new();
+        settle_held(&mut held, &mut later, 0.8, 433_000_000.0);
+        assert!(later.is_empty());
+    }
+
     /// Zoomed in, a drag never moves the window, and its dial goes out every
     /// frame as it always did.
     #[test]
     fn a_drag_inside_the_window_is_not_held() {
         let mut held = None;
         let mut cmds = vec![Command::SetVfo { vfo: Vfo::A, hz: 7_100_000.0 }];
-        hold_gesture(&mut held, &mut cmds, 0, true, 0.0);
+        hold_gesture(&mut held, &mut cmds, 0, true, 0.0, 7_000_000.0);
         assert!(held.is_none());
         assert_eq!(cmds.len(), 1);
     }
