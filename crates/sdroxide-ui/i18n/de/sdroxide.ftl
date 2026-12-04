@@ -1709,7 +1709,6 @@ settings-radio-how-much-device-holds-before =
 
     Wirkt nach Übernehmen.
 settings-radio-samples = {" "}Abtastwerte
-settings-radio-rx-tx-port = RX-/TX-Port
 settings-radio-ad9361-s-rf-port-select = Der rf_port_select des AD9361. Ein serienmäßiger Pluto verdrahtet je eines, daher diese leer lassen, sofern Sie keine Karte haben, die das nicht tut. Wirkt nach Übernehmen.
 settings-radio-opens-radio-reads-what-says = Öffnet das Funkgerät, liest, was es über sich selbst sagt, und meldet den Abstimmbereich, den genau diese Karte hat. Startet keinen Strom.
 settings-radio-copies-last-session-s-protocol = Kopiert die Protokollaufzeichnung der letzten Sitzung für einen Fehlerbericht in die Zwischenablage.
@@ -2129,6 +2128,8 @@ topbar-counted-steps-not-decibels-what =
 topbar-gain = Verstärkung
 topbar-tuner-agc-owns-gain = Tuner-AGC stellt Stufe; Manuell in Einstellungen → Radio.
 topbar-hackrf-amp-hint = HF-Verstärker HackRF, ca. +11 dB. Leuchtet = an.
+topbar-pluto-agc-hint = AD9361-AGC: unbeleuchtet = Verstärkung von Hand, SLOW/FAST = Regelung des Chips.
+    Klick schaltet aus → langsam → schnell.
 topbar-rx888-vga-range-hint = VGA-Bereich (AD8370): AUTO nach Sollwert, LOW bis ~+17 dB, HIGH mit Vorverstärker ab ~−8 dB.
 topbar-rx888-tuner-hint =
     R828D-Tunerverstärkung, dB; UKW-Eingang

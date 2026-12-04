@@ -11370,6 +11370,12 @@ configured in exactly the same way as one on your desk.
   found somewhere else — another program moved it, or a firmware boots one in an
   attack mode — the gain write is not simply lost: the mode is put back where
   you asked for it and the gain sent again.
+- **Transmitter** — **Enabled** by default, because a Pluto is a transceiver.
+  Untick it for a Pluto you only listen with — at a VHF aerial, or as an
+  ADS-B front end: the interface then publishes no transmit channel at all,
+  so the Transmit module, the PTT and the TX controls disappear and nothing
+  can key the radio. Takes effect on **Apply / reconnect**. Only the RX1 radio
+  has a transmitter to switch; an RX2 radio never has one.
 - **TX gain** — negative, because the AD9361 states transmit level as
   *attenuation*: `0 dB` is full output and `−89.75 dB` is as close to off as the
   part gets. Applied as you move it. On connect the transmitter is set to its

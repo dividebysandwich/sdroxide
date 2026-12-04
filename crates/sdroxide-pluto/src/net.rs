@@ -203,6 +203,10 @@ pub(crate) struct Shared {
     /// counted from whichever is later.
     pub last_tx_end_ms: AtomicU64,
     pub transmitting: AtomicBool,
+    /// The receive gain each chain's AGC is applying, as `f64` bits, read back
+    /// by the control thread while an attack mode runs; NaN in manual and
+    /// before the first reading. See [`PlutoRx::agc_gain_db`].
+    pub agc_gain_db: [AtomicU64; 2],
     /// Receive and transmit may hold the link at the same time — see this
     /// module's header. Fixed for the life of the connection: it describes the
     /// network the radio is on, which does not change under it.
@@ -680,6 +684,7 @@ impl PlutoRig {
             last_rx1_ms: AtomicU64::new(0),
             last_tx_end_ms: AtomicU64::new(0),
             transmitting: AtomicBool::new(false),
+            agc_gain_db: [AtomicU64::new(f64::NAN.to_bits()), AtomicU64::new(f64::NAN.to_bits())],
             full_duplex,
             tdd: tr.tdd,
             buffer_samples,
@@ -1078,6 +1083,16 @@ impl PlutoRx {
 
     pub fn rx_gain_db(&self) -> f64 {
         self.rx_gain_db
+    }
+
+    /// The gain this chain's AGC is applying, as last read back; `None` in
+    /// manual (the gain is then [`Self::rx_gain_db`]) and until the first
+    /// reading. Up to `AGC_POLL` old.
+    pub fn agc_gain_db(&self) -> Option<f64> {
+        let v = f64::from_bits(
+            self.rig.shared.agc_gain_db[self.chain as usize & 1].load(Ordering::Relaxed),
+        );
+        v.is_finite().then_some(v)
     }
 
     pub fn set_rx_gain_db(&mut self, db: f64) {
@@ -1503,6 +1518,37 @@ pub(crate) fn resolve(address: &str) -> Result<SocketAddr> {
         .ok_or_else(|| Error::Unreachable(format!("{host:?} resolved to no addresses")))
 }
 
+/// How often the control thread reads back the gain an attack-mode AGC has
+/// chosen. The slow-attack loop moves in steps over hundreds of milliseconds,
+/// so five readings a second keep a meter that takes the gain off honest
+/// without crowding the socket a retune needs.
+const AGC_POLL: Duration = Duration::from_millis(200);
+
+/// Read back what each chain's AGC is applying, into [`Shared::agc_gain_db`].
+///
+/// Why: the engine measures a level at the converter, and the level at the
+/// antenna is that minus the gain in front of it. Under an attack mode the
+/// gain is the AD9361's and moves on its own; without reading it back the
+/// S-meter showed the whole AGC range as signal (HDZ 2026-12-04: WDR 2 read
+/// −13 dBm, "S9+60", at 60 dB of AGC gain).
+/// A chain in manual is cleared rather than read: its gain is the operator's,
+/// which [`PlutoRx::rx_gain_db`] already knows without a round trip.
+fn poll_agc_gain(conn: &mut Connection, shared: &Shared, agc_mode: &[String; 2]) {
+    for (chain, mode) in agc_mode.iter().enumerate() {
+        let slot = &shared.agc_gain_db[chain];
+        if mode == Phy::MANUAL_AGC || (chain > 0 && !shared.phy.rx2_control) {
+            slot.store(f64::NAN.to_bits(), Ordering::Relaxed);
+            continue;
+        }
+        match shared.phy.rx_gain(conn, chain as u8) {
+            Ok(db) => slot.store(db.to_bits(), Ordering::Relaxed),
+            // Not worth more than a debug line: the reading is a refinement,
+            // and a stale one is still nearer the truth than none.
+            Err(e) => tracing::debug!("PlutoSDR: AGC gain of chain {chain} not read back: {e}"),
+        }
+    }
+}
+
 /// Owns the control connection and the AD9361.
 ///
 /// Everything that touches a front-end register happens here, on its own
@@ -1537,8 +1583,14 @@ fn control_thread(
     // Control sockets replaced with no command completing in between — see
     // [`MAX_BLIND_CTRL_REDIALS`].
     let mut blind_redials = 0u32;
+    // When the AGC's gain was last read back — see `poll_agc_gain`.
+    let mut agc_polled = Instant::now();
     'ctrl: while shared.alive.load(Ordering::Relaxed) {
-        let msg = match ctrl.recv_timeout(Duration::from_millis(200)) {
+        if agc_polled.elapsed() >= AGC_POLL {
+            agc_polled = Instant::now();
+            poll_agc_gain(&mut conn, &shared, &agc_mode);
+        }
+        let msg = match ctrl.recv_timeout(AGC_POLL) {
             Ok(m) => m,
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => continue,
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,

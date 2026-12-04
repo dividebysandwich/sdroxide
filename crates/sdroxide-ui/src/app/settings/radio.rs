@@ -2450,6 +2450,10 @@ fn test_result_line(ui: &mut egui::Ui, result: &Option<crate::app::settings::Tes
     }
 }
 
+/// Width of the label column in the Pluto tab's three grids, so the controls
+/// of the connection, receive and transmit blocks line up under each other.
+const PLUTO_LABEL_COL: f32 = 150.0;
+
 /// PlutoSDR interface: address, front-end settings, and the diagnostic report.
 ///
 /// Two things about the layout are deliberate. The gain, AGC and ppm controls
@@ -2479,285 +2483,345 @@ pub(in crate::app) fn settings_pluto_tab(
         return;
     };
 
-    egui::Grid::new("pluto-grid").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
-        ui.label(tr!("settings-radio-radios"))
-            .on_hover_text(tr!("settings-radio-asks-network-iio-devices-also"));
-        // The mDNS query and the USB-gadget probe both go out from here, and a
-        // Pluto on a USB cable is only reachable from the machine it is plugged
-        // into. The Address row below is typed, so it still works from here.
-        probe_only(ui, can_probe, |ui| {
-            ui.horizontal(|ui| {
-                if ui.button(tr!("settings-radio-discover")).clicked() {
-                    *discover = true;
-                }
-                let shown = cfg.pluto.selected_ip.clone().unwrap_or_else(|| "— none —".into());
-                ComboBox::from_id_salt("pluto_dev").width(340.0).selected_text(shown).show_styled(
-                    ui,
-                    |ui| {
-                        if devices.is_empty() {
-                            ui.label(
-                                RichText::new(tr!("settings-radio-no-radios-press-discover"))
-                                    .weak(),
-                            );
-                        }
-                        for d in devices {
-                            let sel = cfg.pluto.selected_ip.as_deref() == Some(d.ip.as_str());
-                            if ui.selectable_label(sel, d.label()).clicked() {
-                                cfg.pluto.selected_ip = Some(d.ip.clone());
-                                // The typed address wins over a selection, so a
-                                // click here has no visible effect until it is
-                                // cleared. Do that for the operator.
-                                cfg.pluto.address.clear();
+    // Three blocks, each under its own heading (HDZ 2026-12-04: „senden und
+    // empfangen sind ja thematisch zu trennen“). The board's own heading comes
+    // first so the block does not read as part of "Transmit audio" above it,
+    // which every transmit-capable interface shares.
+    ui.label(RichText::new("PlutoSDR").size(14.0).strong().color(crate::theme::CYAN()));
+    ui.add_space(4.0);
+    egui::Grid::new("pluto-grid")
+        .num_columns(2)
+        .min_col_width(PLUTO_LABEL_COL)
+        .spacing([12.0, 6.0])
+        .show(ui, |ui| {
+            ui.label(tr!("settings-radio-radios"))
+                .on_hover_text(tr!("settings-radio-asks-network-iio-devices-also"));
+            // The mDNS query and the USB-gadget probe both go out from here, and a
+            // Pluto on a USB cable is only reachable from the machine it is plugged
+            // into. The Address row below is typed, so it still works from here.
+            probe_only(ui, can_probe, |ui| {
+                ui.horizontal(|ui| {
+                    if ui.button(tr!("settings-radio-discover")).clicked() {
+                        *discover = true;
+                    }
+                    let shown = cfg.pluto.selected_ip.clone().unwrap_or_else(|| "— none —".into());
+                    ComboBox::from_id_salt("pluto_dev")
+                        .width(340.0)
+                        .selected_text(shown)
+                        .show_styled(ui, |ui| {
+                            if devices.is_empty() {
+                                ui.label(
+                                    RichText::new(tr!("settings-radio-no-radios-press-discover"))
+                                        .weak(),
+                                );
                             }
+                            for d in devices {
+                                let sel = cfg.pluto.selected_ip.as_deref() == Some(d.ip.as_str());
+                                if ui.selectable_label(sel, d.label()).clicked() {
+                                    cfg.pluto.selected_ip = Some(d.ip.clone());
+                                    // The typed address wins over a selection, so a
+                                    // click here has no visible effect until it is
+                                    // cleared. Do that for the operator.
+                                    cfg.pluto.address.clear();
+                                }
+                            }
+                        });
+                });
+            });
+            ui.end_row();
+
+            ui.label(tr!("settings-radio-address"))
+                .on_hover_text(tr!("settings-radio-overrides-selection-above-usb-cable"));
+            crate::chrome::field(
+                ui,
+                egui::TextEdit::singleline(&mut cfg.pluto.address)
+                    .desired_width(220.0)
+                    .hint_text(PlutoConfig::DEFAULT_ADDRESS),
+            );
+            ui.end_row();
+
+            // Which receive chain of the AD9361 this radio runs. Unlike TCI or
+            // HPSDR the chains are not independently tunable — one synthesiser
+            // serves both — so RX2 is a second *antenna*, not a second frequency.
+            ui.label(tr!("settings-radio-receiver"));
+            let shown = format!("RX{}", cfg.pluto.rx + 1);
+            ComboBox::from_id_salt("pluto_rx")
+                .selected_text(shown)
+                .show_styled(ui, |ui| {
+                    for rx in 0u8..2 {
+                        if ui
+                            .selectable_label(cfg.pluto.rx == rx, format!("RX{}", rx + 1))
+                            .clicked()
+                        {
+                            cfg.pluto.rx = rx;
                         }
-                    },
+                    }
+                })
+                .response
+                .on_hover_text(tr!("settings-radio-pluto-revision-c-pluto-unlocked"));
+            ui.end_row();
+
+            // In the connection block because, like Full duplex, it is about what
+            // the link between here and the board can carry, not about what the
+            // AD9361 can do. This one used to be reachable only by hand-
+            // editing radio.json, which is no use to the operator who needs it —
+            // the one whose log is reporting a replaced receive socket.
+            ui.label(tr!("settings-radio-buffer-size"))
+                .on_hover_text(tr!("settings-radio-how-much-device-holds-before"));
+            ui.horizontal(|ui| {
+                let mut samples = cfg.pluto.buffer_samples as i64;
+                if ui
+                    .add(
+                        DragValue::new(&mut samples)
+                            .range(1024..=1_048_576)
+                            .speed(256.0)
+                            .suffix(tr!("settings-radio-samples")),
+                    )
+                    .changed()
+                {
+                    // Kept a multiple of 1024, as the transmit buffer is, so the
+                    // byte count stays comfortably aligned for the device's DMA.
+                    cfg.pluto.buffer_samples =
+                        (samples.clamp(1024, 1_048_576) as usize / 1024 * 1024).max(1024);
+                }
+                // Samples are the unit the device takes; milliseconds are the unit
+                // the decision is made in. Worked out against the sample rate set
+                // in the receive block rather than left to the operator.
+                let rate = cfg.pluto.sample_rate_hz.max(1.0);
+                ui.label(
+                    RichText::new(tr!(
+                        "settings-radio-pluto-buffer",
+                        ms = format!("{:.1}", cfg.pluto.buffer_samples as f64 / rate * 1e3),
+                        kib = cfg.pluto.buffer_samples * 4 / 1024
+                    ))
+                    .weak(),
                 );
             });
-        });
-        ui.end_row();
+            ui.end_row();
 
-        ui.label(tr!("settings-radio-address"))
-            .on_hover_text(tr!("settings-radio-overrides-selection-above-usb-cable"));
-        crate::chrome::field(
-            ui,
-            egui::TextEdit::singleline(&mut cfg.pluto.address)
-                .desired_width(220.0)
-                .hint_text(PlutoConfig::DEFAULT_ADDRESS),
-        );
-        ui.end_row();
-
-        // Which receive chain of the AD9361 this radio runs. Unlike TCI or
-        // HPSDR the chains are not independently tunable — one synthesiser
-        // serves both — so RX2 is a second *antenna*, not a second frequency.
-        ui.label(tr!("settings-radio-receiver"));
-        let shown = format!("RX{}", cfg.pluto.rx + 1);
-        ComboBox::from_id_salt("pluto_rx")
-            .selected_text(shown)
-            .show_styled(ui, |ui| {
-                for rx in 0u8..2 {
-                    if ui.selectable_label(cfg.pluto.rx == rx, format!("RX{}", rx + 1)).clicked() {
-                        cfg.pluto.rx = rx;
-                    }
-                }
-            })
-            .response
-            .on_hover_text(tr!("settings-radio-pluto-revision-c-pluto-unlocked"));
-        ui.end_row();
-
-        ui.label(tr!("settings-radio-sample-rate"))
-            .on_hover_text(tr!("settings-radio-width-spectrum-sdroxide-receives-ad9361"));
-        let shown = format!("{:.3} Msps", cfg.pluto.sample_rate_hz / 1e6);
-        ComboBox::from_id_salt("pluto_rate").selected_text(shown).show_styled(ui, |ui| {
-            for &r in &PlutoConfig::SAMPLE_RATES {
-                let sel = (cfg.pluto.sample_rate_hz - r).abs() < 1.0;
-                let mut label = format!("{:.3} Msps", r / 1e6);
-                if r >= 3_840_000.0 {
-                    label.push_str(&tr!("settings-radio-more-than-usb-2-will"));
-                } else if r < PlutoConfig::NO_FIR_FLOOR_HZ {
-                    label.push_str(&tr!("settings-radio-stock-pluto-runs-2-084"));
-                }
-                if ui.selectable_label(sel, label).clicked() {
-                    cfg.pluto.sample_rate_hz = r;
-                }
-            }
-        });
-        ui.end_row();
-
-        ui.label(tr!("settings-radio-analog-filter"))
-            .on_hover_text(tr!("settings-radio-ad9361-s-baseband-filter-leave"));
-        let mut bw_khz = (cfg.pluto.rf_bandwidth_hz / 1000.0).round() as i64;
-        if ui
-            .add(DragValue::new(&mut bw_khz).range(0..=56_000).suffix(" kHz").custom_formatter(
-                |v, _| {
-                    if v <= 0.0 { "auto".to_string() } else { format!("{v:.0}") }
-                },
-            ))
-            .changed()
-        {
-            cfg.pluto.rf_bandwidth_hz = bw_khz.max(0) as f64 * 1000.0;
-        }
-        ui.end_row();
-
-        ui.label(tr!("settings-radio-agc"))
-            .on_hover_text(tr!("settings-radio-ad9361-has-four-modes-not"));
-        let mut agc = cfg.pluto.agc;
-        enum_combo(ui, "pluto_agc", &mut agc, &PlutoAgc::ALL, PlutoAgc::tr);
-        if agc != cfg.pluto.agc {
-            cfg.pluto.agc = agc;
-            cmds.push(Command::SetGain {
-                dir: Direction::Rx,
-                element: PlutoConfig::AGC_ELEMENT.to_string(),
-                db: agc.code(),
-            });
-        }
-        ui.end_row();
-
-        ui.label(tr!("settings-radio-rx-gain"))
-            .on_hover_text(tr!("settings-radio-applies-immediately-no-reconnect-ignored"));
-        ui.add_enabled_ui(cfg.pluto.agc == PlutoAgc::Manual, |ui| {
-            if crate::chrome::slider(
-                ui,
-                Slider::new(&mut cfg.pluto.rx_gain_db, 0.0..=71.0).step_by(1.0).suffix(" dB"),
-            )
-            .changed()
-            {
-                cmds.push(Command::SetGain {
-                    dir: Direction::Rx,
-                    element: PlutoConfig::RF_GAIN_ELEMENT.to_string(),
-                    db: cfg.pluto.rx_gain_db,
-                });
-            }
-        });
-        ui.end_row();
-
-        ui.label(tr!("settings-radio-tx-gain"))
-            .on_hover_text(tr!("settings-radio-negative-because-ad9361-expresses-transmit"));
-        if crate::chrome::slider(
-            ui,
-            Slider::new(&mut cfg.pluto.tx_gain_db, -89.75..=0.0).step_by(0.25).suffix(" dB"),
-        )
-        .changed()
-        {
-            cmds.push(Command::SetGain {
-                dir: Direction::Tx,
-                element: PlutoConfig::TX_GAIN_ELEMENT.to_string(),
-                db: cfg.pluto.tx_gain_db,
-            });
-        }
-        ui.end_row();
-
-        ui.label(tr!("settings-radio-frequency-correction"))
-            .on_hover_text(tr!("settings-radio-reference-error-parts-per-million"));
-        let mut ppm = cfg.pluto.ppm;
-        if ui
-            .add(
-                DragValue::new(&mut ppm)
-                    .range(-200.0..=200.0)
-                    .speed(0.1)
-                    .suffix(tr!("settings-radio-ppm")),
-            )
-            .changed()
-        {
-            cfg.pluto.ppm = ppm;
-            cmds.push(Command::SetGain {
-                dir: Direction::Rx,
-                element: PlutoConfig::PPM_ELEMENT.to_string(),
-                db: ppm,
-            });
-        }
-        ui.end_row();
-
-        // Not a property of the board — the AD9361 does this natively — but of
-        // the network it is on, which is why it is asked rather than detected:
-        // the failure mode is a starved transmit buffer, heard on the air as a
-        // chopped envelope rather than reported as an error.
-        ui.label(tr!("settings-radio-full-duplex"));
-        crate::chrome::checkbox(
-            ui,
-            &mut cfg.pluto.full_duplex,
-            tr!("settings-radio-keep-receiving-while-transmitting"),
-        )
-        .on_hover_text(tr!("settings-radio-leave-off-pluto-reached-over"));
-        ui.end_row();
-
-        // Below Full duplex because the two argue: TDD is one direction at a
-        // time in the silicon, so it settles the question the checkbox above
-        // asks about the link.
-        ui.label(tr!("settings-radio-duplex"))
-            .on_hover_text(tr!("settings-radio-whether-ad9361-runs-both-directions"));
-        let mut duplex = cfg.pluto.duplex;
-        enum_combo(ui, "pluto_duplex", &mut duplex, &PlutoDuplex::ALL, PlutoDuplex::tr);
-        cfg.pluto.duplex = duplex;
-        ui.end_row();
-
-        ui.label(tr!("settings-radio-ptt-pins"))
-            .on_hover_text(tr!("settings-radio-pluto-s-four-gpo-test"));
-        let mut ptt = cfg.pluto.ptt_gpo;
-        enum_combo(ui, "pluto_ptt", &mut ptt, &PlutoPtt::ALL, PlutoPtt::tr);
-        cfg.pluto.ptt_gpo = ptt;
-        ui.end_row();
-
-        // Next to Full duplex because it belongs to the same subject: both are
-        // about what the link between here and the board can carry, not about
-        // what the AD9361 can do. This one used to be reachable only by hand-
-        // editing radio.json, which is no use to the operator who needs it —
-        // the one whose log is reporting a replaced receive socket.
-        ui.label(tr!("settings-radio-buffer-size"))
-            .on_hover_text(tr!("settings-radio-how-much-device-holds-before"));
-        ui.horizontal(|ui| {
-            let mut samples = cfg.pluto.buffer_samples as i64;
+            ui.label(tr!("settings-radio-frequency-correction"))
+                .on_hover_text(tr!("settings-radio-reference-error-parts-per-million"));
+            let mut ppm = cfg.pluto.ppm;
             if ui
                 .add(
-                    DragValue::new(&mut samples)
-                        .range(1024..=1_048_576)
-                        .speed(256.0)
-                        .suffix(tr!("settings-radio-samples")),
+                    DragValue::new(&mut ppm)
+                        .range(-200.0..=200.0)
+                        .speed(0.1)
+                        .suffix(tr!("settings-radio-ppm")),
                 )
                 .changed()
             {
-                // Kept a multiple of 1024, as the transmit buffer is, so the
-                // byte count stays comfortably aligned for the device's DMA.
-                cfg.pluto.buffer_samples =
-                    (samples.clamp(1024, 1_048_576) as usize / 1024 * 1024).max(1024);
+                cfg.pluto.ppm = ppm;
+                cmds.push(Command::SetGain {
+                    dir: Direction::Rx,
+                    element: PlutoConfig::PPM_ELEMENT.to_string(),
+                    db: ppm,
+                });
             }
-            // Samples are the unit the device takes; milliseconds are the unit
-            // the decision is made in. Worked out against the rate set two rows
-            // up rather than left to the operator.
-            let rate = cfg.pluto.sample_rate_hz.max(1.0);
-            ui.label(
-                RichText::new(tr!(
-                    "settings-radio-pluto-buffer",
-                    ms = format!("{:.1}", cfg.pluto.buffer_samples as f64 / rate * 1e3),
-                    kib = cfg.pluto.buffer_samples * 4 / 1024
-                ))
-                .weak(),
-            );
-        });
-        ui.end_row();
+            ui.end_row();
 
-        ui.label(tr!("settings-radio-rx-tx-port"))
-            .on_hover_text(tr!("settings-radio-ad9361-s-rf-port-select"));
-        ui.horizontal(|ui| {
+            ui.label("");
+            // Both run here: the test opens the radio from this machine, and the
+            // trace is of this process's own session.
+            probe_only(ui, can_probe, |ui| {
+                ui.horizontal(|ui| {
+                    if ui
+                        .button(tr!("settings-radio-test-connection"))
+                        .on_hover_text(tr!("settings-radio-opens-radio-reads-what-says"))
+                        .clicked()
+                    {
+                        *test = true;
+                    }
+                    if ui
+                        .button(tr!("settings-radio-copy-diagnostic-report"))
+                        .on_hover_text(tr!("settings-radio-copies-last-session-s-protocol"))
+                        .clicked()
+                    {
+                        *copy_report = true;
+                    }
+                });
+            });
+            ui.end_row();
+        });
+    test_result_line(ui, test_result);
+
+    ui.add_space(6.0);
+    ui.separator();
+    ui.label(RichText::new(tr!("settings-radio-receive-chain")).strong());
+    egui::Grid::new("pluto-rx-grid")
+        .num_columns(2)
+        .min_col_width(PLUTO_LABEL_COL)
+        .spacing([12.0, 6.0])
+        .show(ui, |ui| {
+            ui.label(tr!("settings-radio-sample-rate"))
+                .on_hover_text(tr!("settings-radio-width-spectrum-sdroxide-receives-ad9361"));
+            let shown = format!("{:.3} Msps", cfg.pluto.sample_rate_hz / 1e6);
+            ComboBox::from_id_salt("pluto_rate").selected_text(shown).show_styled(ui, |ui| {
+                for &r in &PlutoConfig::SAMPLE_RATES {
+                    let sel = (cfg.pluto.sample_rate_hz - r).abs() < 1.0;
+                    let mut label = format!("{:.3} Msps", r / 1e6);
+                    if r >= 3_840_000.0 {
+                        label.push_str(&tr!("settings-radio-more-than-usb-2-will"));
+                    } else if r < PlutoConfig::NO_FIR_FLOOR_HZ {
+                        label.push_str(&tr!("settings-radio-stock-pluto-runs-2-084"));
+                    }
+                    if ui.selectable_label(sel, label).clicked() {
+                        cfg.pluto.sample_rate_hz = r;
+                    }
+                }
+            });
+            ui.end_row();
+
+            ui.label(tr!("settings-radio-analog-filter"))
+                .on_hover_text(tr!("settings-radio-ad9361-s-baseband-filter-leave"));
+            let mut bw_khz = (cfg.pluto.rf_bandwidth_hz / 1000.0).round() as i64;
+            if ui
+                .add(DragValue::new(&mut bw_khz).range(0..=56_000).suffix(" kHz").custom_formatter(
+                    |v, _| {
+                        if v <= 0.0 { "auto".to_string() } else { format!("{v:.0}") }
+                    },
+                ))
+                .changed()
+            {
+                cfg.pluto.rf_bandwidth_hz = bw_khz.max(0) as f64 * 1000.0;
+            }
+            ui.end_row();
+
+            ui.label(tr!("settings-radio-agc"))
+                .on_hover_text(tr!("settings-radio-ad9361-has-four-modes-not"));
+            let mut agc = cfg.pluto.agc;
+            enum_combo(ui, "pluto_agc", &mut agc, &PlutoAgc::ALL, PlutoAgc::tr);
+            if agc != cfg.pluto.agc {
+                cfg.pluto.agc = agc;
+                cmds.push(Command::SetGain {
+                    dir: Direction::Rx,
+                    element: PlutoConfig::AGC_ELEMENT.to_string(),
+                    db: agc.code(),
+                });
+            }
+            ui.end_row();
+
+            ui.label(tr!("settings-radio-rx-gain"))
+                .on_hover_text(tr!("settings-radio-applies-immediately-no-reconnect-ignored"));
+            ui.add_enabled_ui(cfg.pluto.agc == PlutoAgc::Manual, |ui| {
+                if crate::chrome::slider(
+                    ui,
+                    Slider::new(&mut cfg.pluto.rx_gain_db, 0.0..=71.0).step_by(1.0).suffix(" dB"),
+                )
+                .changed()
+                {
+                    cmds.push(Command::SetGain {
+                        dir: Direction::Rx,
+                        element: PlutoConfig::RF_GAIN_ELEMENT.to_string(),
+                        db: cfg.pluto.rx_gain_db,
+                    });
+                }
+            });
+            ui.end_row();
+            ui.label(tr!("settings-radio-receive-port"))
+                .on_hover_text(tr!("settings-radio-ad9361-s-rf-port-select"));
             crate::chrome::field(
                 ui,
                 egui::TextEdit::singleline(&mut cfg.pluto.rx_port)
                     .desired_width(120.0)
                     .hint_text("A_BALANCED"),
             );
-            crate::chrome::field(
-                ui,
-                egui::TextEdit::singleline(&mut cfg.pluto.tx_port)
-                    .desired_width(80.0)
-                    .hint_text("A"),
-            );
+            ui.end_row();
         });
-        ui.end_row();
 
-        ui.label("");
-        // Both run here: the test opens the radio from this machine, and the
-        // trace is of this process's own session.
-        probe_only(ui, can_probe, |ui| {
-            ui.horizontal(|ui| {
-                if ui
-                    .button(tr!("settings-radio-test-connection"))
-                    .on_hover_text(tr!("settings-radio-opens-radio-reads-what-says"))
-                    .clicked()
-                {
-                    *test = true;
-                }
-                if ui
-                    .button(tr!("settings-radio-copy-diagnostic-report"))
-                    .on_hover_text(tr!("settings-radio-copies-last-session-s-protocol"))
-                    .clicked()
-                {
-                    *copy_report = true;
-                }
+    // Only the RX1 radio owns the transmitter; an RX2 radio has nothing to
+    // switch, so the block is left out rather than shown dead.
+    if cfg.pluto.rx == 0 {
+        ui.add_space(6.0);
+        ui.separator();
+        ui.label(RichText::new(tr!("settings-radio-transmit")).strong());
+        egui::Grid::new("pluto-tx-switch-grid")
+            .num_columns(2)
+            .min_col_width(PLUTO_LABEL_COL)
+            .spacing([12.0, 6.0])
+            .show(ui, |ui| {
+                // On by default — a Pluto is a transceiver — but a receive-only Pluto
+                // (VHF aerial, ADS-B front end) should be able to drop the transmit
+                // strip and the PTT altogether. Takes effect on reconnect, like the
+                // LimeSDR's and HackRF's switch of the same name.
+                ui.label(tr!("settings-radio-transmitter"));
+                crate::chrome::checkbox(
+                    ui,
+                    &mut cfg.pluto.tx_enabled,
+                    tr!("settings-radio-enabled"),
+                )
+                .on_hover_text(tr!("settings-radio-off-interface-publishes-no-transmit"));
+                ui.end_row();
             });
-        });
-        ui.end_row();
-    });
+        // Everything below the switch belongs to a transmitter that, when the
+        // switch is off, the interface does not publish: greyed, not hidden,
+        // so the values the operator set are still there to see.
+        ui.add_enabled_ui(cfg.pluto.tx_enabled, |ui| {
+            egui::Grid::new("pluto-tx-grid")
+                .num_columns(2)
+                .min_col_width(PLUTO_LABEL_COL)
+                .spacing([12.0, 6.0])
+                .show(ui, |ui| {
+                    ui.label(tr!("settings-radio-tx-gain")).on_hover_text(tr!(
+                        "settings-radio-negative-because-ad9361-expresses-transmit"
+                    ));
+                    if crate::chrome::slider(
+                        ui,
+                        Slider::new(&mut cfg.pluto.tx_gain_db, -89.75..=0.0)
+                            .step_by(0.25)
+                            .suffix(" dB"),
+                    )
+                    .changed()
+                    {
+                        cmds.push(Command::SetGain {
+                            dir: Direction::Tx,
+                            element: PlutoConfig::TX_GAIN_ELEMENT.to_string(),
+                            db: cfg.pluto.tx_gain_db,
+                        });
+                    }
+                    ui.end_row();
+                    ui.label(tr!("settings-radio-transmit-port"))
+                        .on_hover_text(tr!("settings-radio-ad9361-s-rf-port-select"));
+                    crate::chrome::field(
+                        ui,
+                        egui::TextEdit::singleline(&mut cfg.pluto.tx_port)
+                            .desired_width(80.0)
+                            .hint_text("A"),
+                    );
+                    ui.end_row();
 
-    test_result_line(ui, test_result);
+                    // Not a property of the board — the AD9361 does this natively — but of
+                    // the network it is on, which is why it is asked rather than detected:
+                    // the failure mode is a starved transmit buffer, heard on the air as a
+                    // chopped envelope rather than reported as an error.
+                    ui.label(tr!("settings-radio-full-duplex"));
+                    crate::chrome::checkbox(
+                        ui,
+                        &mut cfg.pluto.full_duplex,
+                        tr!("settings-radio-keep-receiving-while-transmitting"),
+                    )
+                    .on_hover_text(tr!("settings-radio-leave-off-pluto-reached-over"));
+                    ui.end_row();
+
+                    // Below Full duplex because the two argue: TDD is one direction at a
+                    // time in the silicon, so it settles the question the checkbox above
+                    // asks about the link.
+                    ui.label(tr!("settings-radio-duplex"))
+                        .on_hover_text(tr!("settings-radio-whether-ad9361-runs-both-directions"));
+                    let mut duplex = cfg.pluto.duplex;
+                    enum_combo(ui, "pluto_duplex", &mut duplex, &PlutoDuplex::ALL, PlutoDuplex::tr);
+                    cfg.pluto.duplex = duplex;
+                    ui.end_row();
+
+                    ui.label(tr!("settings-radio-ptt-pins"))
+                        .on_hover_text(tr!("settings-radio-pluto-s-four-gpo-test"));
+                    let mut ptt = cfg.pluto.ptt_gpo;
+                    enum_combo(ui, "pluto_ptt", &mut ptt, &PlutoPtt::ALL, PlutoPtt::tr);
+                    cfg.pluto.ptt_gpo = ptt;
+                    ui.end_row();
+                });
+        });
+    }
 
     // ---- RX2 as this radio's own second chain (issue #525) -----------------
     // The same controls, words and pseudo-gain elements as the LimeSDR's second

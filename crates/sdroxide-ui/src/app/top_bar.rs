@@ -2860,6 +2860,7 @@ impl SdroxideApp {
         }
         match self.caps.as_ref().map(|c| c.driver.as_str()) {
             Some("hackrf") => vec![FrontChip::HACKRF_AMP],
+            Some("pluto") => vec![FrontChip::PLUTO_AGC],
             _ => Vec::new(),
         }
     }
@@ -2956,10 +2957,16 @@ impl SdroxideApp {
         let hint = match c.element {
             sdroxide_types::Rx888Config::VGA_RANGE_ELEMENT => tr!("topbar-rx888-vga-range-hint"),
             sdroxide_types::Rx888Config::TUNER_AGC_ELEMENT => tr!("topbar-rx888-tuner-agc-hint"),
+            sdroxide_types::PlutoConfig::AGC_ELEMENT => tr!("topbar-pluto-agc-hint"),
             _ => tr!("topbar-hackrf-amp-hint"),
         };
         if crate::chrome::chip(ui, i != 0, c.labels[i]).on_hover_text(hint).clicked() {
-            let next = ((i + 1) % c.labels.len()) as f64;
+            let mut next = ((i + 1) % c.labels.len()) as f64;
+            if c.element == sdroxide_types::PlutoConfig::AGC_ELEMENT {
+                // Off → slow → fast → off; hybrid (3) is never stepped to.
+                next = if i >= 2 { 0.0 } else { (i + 1) as f64 };
+                self.set_pluto_agc_config(next);
+            }
             if tuner {
                 self.set_rx888_tuner(cmds, c.element, next);
                 return;
@@ -2969,6 +2976,19 @@ impl SdroxideApp {
                 None => self.state.gains.push((c.element.to_string(), next)),
             }
             cmds.push(Command::SetGain { dir: Direction::Rx, element: c.element.into(), db: next });
+        }
+    }
+
+    /// Keep the radio's config in step with an AGC chosen on the bar, the way
+    /// [`Self::set_sdrplay_auto_lna`] does for an RSP: Settings → Radio shows
+    /// the same mode, and it is still in force after a reconnect.
+    fn set_pluto_agc_config(&mut self, code: f64) {
+        if self.radio_cfg.is_none() {
+            self.radio_cfg = self.ctrl.radio_config();
+        }
+        if let Some(cfg) = self.radio_cfg.as_mut() {
+            cfg.pluto.agc = sdroxide_types::PlutoAgc::from_code(code);
+            self.ctrl.set_radio_config(cfg.clone());
         }
     }
 
@@ -8330,6 +8350,16 @@ impl FrontChip {
     const RX888_TUNER_AGC: FrontChip = FrontChip {
         element: sdroxide_types::Rx888Config::TUNER_AGC_ELEMENT,
         labels: &["AUTO", "AUTO"],
+    };
+    /// The AD9361's gain control, one label per `PlutoAgc::code`: unlit AGC is
+    /// manual (the rail beside it is live), lit it names the attack mode that
+    /// owns the gain. A click walks off → slow → fast → off; hybrid, which
+    /// needs an external pin to do anything, is only shown, never stepped to.
+    // Why: HDZ 2026-12-04: „er sollte in der oberfläche halt agc slow mid fast
+    //      und aus anbieten, das fehlt“ — the AD9361 has no middle speed.
+    const PLUTO_AGC: FrontChip = FrontChip {
+        element: sdroxide_types::PlutoConfig::AGC_ELEMENT,
+        labels: &["AGC", "SLOW", "FAST", "HYB"],
     };
 }
 

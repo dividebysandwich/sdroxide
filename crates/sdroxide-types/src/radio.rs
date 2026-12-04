@@ -5457,6 +5457,17 @@ pub struct PlutoConfig {
     /// attenuation. `0` is full output. The default is well down: this is a
     /// transmitter, and a first key-up should not be a surprise.
     pub tx_gain_db: f64,
+    /// Offer the transmitter at all.
+    ///
+    /// On by default, unlike [`HackRfConfig::tx_enabled`]: a Pluto is a
+    /// transceiver by design and every existing `radio.json` has been
+    /// transmit-capable, so a missing field must keep it that way. Off is for a
+    /// Pluto used as a receiver — at a VHF aerial, or as an ADS-B front end —
+    /// where the transmit strip is clutter and a stray PTT a risk. With this off
+    /// the backend publishes no transmit channel, so the engine's own
+    /// capability check refuses to key and the window shows no transmit
+    /// controls. Applies on reconnect.
+    pub tx_enabled: bool,
     /// `rf_port_select` for receive; empty leaves the device's own choice. A
     /// Pluto wires only `A_BALANCED`, but the AD9361 has nine and a custom
     /// board may use another.
@@ -5533,6 +5544,7 @@ impl Default for PlutoConfig {
             rx_gain_db: 40.0,
             agc: PlutoAgc::SlowAttack,
             tx_gain_db: -20.0,
+            tx_enabled: true,
             rx_port: String::new(),
             tx_port: String::new(),
             ppm: 0.0,
@@ -8421,7 +8433,18 @@ mod tests {
             let cfg: RadioConfig = serde_json::from_str(json).expect("parses");
             assert_eq!(cfg.pluto.target(), PlutoConfig::DEFAULT_ADDRESS, "after loading {json}");
             assert_eq!(cfg.pluto.agc, PlutoAgc::SlowAttack);
+            // Written before the transmitter could be switched off: it stays on.
+            assert!(cfg.pluto.tx_enabled, "a Pluto keeps its transmitter after loading {json}");
         }
+        // A Pluto block that predates the switch keeps it on too, and one that
+        // switches it off reads back off.
+        let older: RadioConfig =
+            serde_json::from_str(r#"{"pluto": {"tx_gain_db": -30.0}}"#).expect("parses");
+        assert!(older.pluto.tx_enabled);
+        let rx_only: RadioConfig =
+            serde_json::from_str(r#"{"pluto": {"tx_enabled": false}}"#).expect("parses");
+        assert!(!rx_only.pluto.tx_enabled);
+        assert_eq!(rx_only.pluto.tx_gain_db, -20.0, "the rest of the block keeps its defaults");
         // And the new variant round-trips by name, which is how `Backend` is
         // stored — appending it must not have renumbered anything.
         let pluto: RadioConfig = serde_json::from_str(r#"{"backend": "Pluto"}"#).expect("parses");

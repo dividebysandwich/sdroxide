@@ -1752,7 +1752,6 @@ settings-radio-how-much-device-holds-before =
 
     Takes effect on Apply.
 settings-radio-samples = {" "}samples
-settings-radio-rx-tx-port = RX / TX port
 settings-radio-ad9361-s-rf-port-select = The AD9361's rf_port_select. A stock Pluto wires one of each, so leave these empty unless you have a board that does not. Takes effect on Apply.
 settings-radio-opens-radio-reads-what-says = Opens the radio, reads what it says about itself, and reports the tuning range this particular board has. Does not start a stream.
 settings-radio-copies-last-session-s-protocol = Copies the last session's protocol trace to the clipboard, for a bug report.
@@ -2186,6 +2185,8 @@ topbar-counted-steps-not-decibels-what =
 topbar-gain = Gain
 topbar-tuner-agc-owns-gain = Tuner AGC sets this stage; Manual in Settings → Radio.
 topbar-hackrf-amp-hint = HackRF RF amplifier, about +11 dB. Lit = on.
+topbar-pluto-agc-hint = AD9361 AGC: unlit = manual gain, SLOW/FAST = the chip's own loop.
+    Click steps off → slow → fast.
 topbar-rx888-vga-range-hint = VGA range (AD8370): AUTO by request, LOW up to ~+17 dB, HIGH with pre-amp from ~−8 dB.
 topbar-rx888-tuner-hint =
     R828D tuner gain, dB; VHF input

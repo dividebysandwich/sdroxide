@@ -56,6 +56,17 @@ const EOPNOTSUPP: i64 = -95;
 /// outside the range the part it bound as is allowed — see [`reaches`].
 const EINVAL: i64 = -22;
 
+/// `hardwaregain` as the driver prints it — `"66.000000 dB"`, a trailing NUL
+/// on some firmwares — to a number of decibels.
+fn parse_gain_db(raw: &str) -> Option<f64> {
+    raw.trim_matches(|c: char| c.is_whitespace() || c == '\0')
+        .split_whitespace()
+        .next()?
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite())
+}
+
 fn rx_chan(chain: u8) -> (bool, &'static str) {
     if chain == 0 { RX_CHAN } else { RX2_CHAN }
 }
@@ -665,6 +676,16 @@ impl Phy {
             }
             other => other,
         }
+    }
+
+    /// The receive gain the AD9361 is applying now, in dB — under an attack
+    /// mode the AGC's own choice, which is what a meter has to take off the
+    /// level it measures. `hardwaregain` reads back as `"66.000000 dB"`.
+    pub fn rx_gain(&self, conn: &mut Connection, chain: u8) -> Result<f64> {
+        let raw = conn.read_attr(&self.phy_id, Some(rx_chan(chain)), "hardwaregain")?;
+        parse_gain_db(&raw).ok_or_else(|| {
+            Error::Unsupported(format!("hardwaregain read back as {raw:?}, not a number"))
+        })
     }
 
     fn write_rx_gain(&self, conn: &mut Connection, chain: u8, db: f64) -> Result<()> {
@@ -1460,6 +1481,18 @@ fn parse_range(text: &str) -> Option<(f64, f64, f64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `hardwaregain` as firmwares print it, with and without the NUL some
+    /// leave on, and the gibberish a reading must not turn into a gain.
+    #[test]
+    fn hardwaregain_reads_back_as_decibels() {
+        assert_eq!(parse_gain_db("66.000000 dB"), Some(66.0));
+        assert_eq!(parse_gain_db("71.000000 dB\0"), Some(71.0));
+        assert_eq!(parse_gain_db(" -1.000000 dB\n"), Some(-1.0));
+        assert_eq!(parse_gain_db("dB"), None);
+        assert_eq!(parse_gain_db(""), None);
+        assert_eq!(parse_gain_db("NaN dB"), None);
+    }
 
     /// |H(f)| of `taps` relative to DC, `f` in cycles per input sample.
     fn response_db(taps: &[i16], f: f64) -> f64 {

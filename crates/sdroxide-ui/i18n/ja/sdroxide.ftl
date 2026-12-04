@@ -1650,7 +1650,6 @@ settings-radio-how-much-device-holds-before =
 
     適用で有効になります。
 settings-radio-samples = {" "}サンプル
-settings-radio-rx-tx-port = RX / TX ポート
 settings-radio-ad9361-s-rf-port-select = AD9361 の rf_port_select です。標準の Pluto は、それぞれ 1 つずつ配線されているため、そうでないボードを使う場合を除き、ここは空欄のままにしてください。適用で有効になります。
 settings-radio-opens-radio-reads-what-says = 無線機を開き、自身について言うことを読み取り、この特定のボードが持つ同調範囲を報告します。ストリームは開始しません。
 settings-radio-copies-last-session-s-protocol = 直前のセッションのプロトコルトレースをクリップボードにコピーし、バグ報告に使えるようにします。
