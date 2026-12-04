@@ -308,6 +308,12 @@ The smaller grey number below the readout is the *inactive* VFO's frequency.
   (a transceiver on a sound card, an Icom sending its 12 kHz IF) has one
   synthesiser for both, so there the drag moves the window by moving the dial,
   as it always has.
+  While the window is being moved the receiver is not retuned frame by frame:
+  the picture slides on at once, the part nobody has captured yet comes in
+  empty, and the dial goes with it. Half a second after the drag or the coast
+  comes to rest the receiver is retuned once — to the window and the dial you
+  left — and the empty part fills in. Inside a zoomed-in view, where the drag
+  never moves the window, the dial follows the hand frame by frame as before.
   Let go while the pointer is still moving and the dial keeps turning,
   coasting to a stop like a weighted VFO knob — the faster the flick, the further
   it runs. A slow, careful drag lands exactly where you release it, and pressing
