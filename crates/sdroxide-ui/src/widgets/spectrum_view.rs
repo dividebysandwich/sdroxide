@@ -347,6 +347,12 @@ struct HeldWindow {
     moved_at: f64,
     /// When it was sent; `None` while still waiting for the pan to rest.
     sent_at: Option<f64>,
+    /// The engine's centre when it was sent. Any move away from it is the
+    /// engine's answer, whether or not it landed on [`HeldWindow::center`]
+    /// to the hertz — a SpyServer or an RX-888 puts its centre on its own
+    /// grid, and waiting for the exact one held the screen against the
+    /// engine for the whole timeout.
+    was: f64,
 }
 
 /// The centre this screen works with this frame: a held window's, written over
@@ -355,8 +361,14 @@ struct HeldWindow {
 /// [`HOLD_ECHO_TIMEOUT_S`].
 fn held_center(held: &mut Option<HeldWindow>, state: &mut RadioState, now: f64) -> Option<f64> {
     let h = (*held)?;
+    // Released on the engine's answer: a centre that is neither the one it
+    // had when the hold was sent nor the held one itself — the held value is
+    // what this screen wrote over the state last frame, so reading it back is
+    // no answer, and an engine that lands on it exactly changes nothing by
+    // being held a moment longer. Or at the timeout, whatever the engine says.
     if let Some(t) = h.sent_at
-        && ((state.center_hz - h.center).abs() < 1.0 || now - t > HOLD_ECHO_TIMEOUT_S)
+        && (((state.center_hz - h.was).abs() >= 0.5 && (state.center_hz - h.center).abs() >= 0.5)
+            || now - t > HOLD_ECHO_TIMEOUT_S)
     {
         *held = None;
         return None;
@@ -389,7 +401,13 @@ fn hold_gesture(
     let moves = cmds[from..].iter().any(|c| matches!(c, Command::SetCenter(_)));
     let engage = waiting || (gesturing && moves);
     let Some(mut h) = (*held).or_else(|| {
-        engage.then_some(HeldWindow { center: f64::NAN, vfo: None, moved_at: now, sent_at: None })
+        engage.then_some(HeldWindow {
+            center: f64::NAN,
+            vfo: None,
+            moved_at: now,
+            sent_at: None,
+            was: f64::NAN,
+        })
     }) else {
         return;
     };
@@ -430,7 +448,12 @@ fn hold_gesture(
 /// Retune the front end to a held window that has rested [`HOLD_SETTLE_S`]:
 /// the centre, then the dial. Returns the seconds still to wait, so the caller
 /// can ask for a repaint then — nothing else may be drawing.
-fn settle_held(held: &mut Option<HeldWindow>, cmds: &mut Vec<Command>, now: f64) -> Option<f64> {
+fn settle_held(
+    held: &mut Option<HeldWindow>,
+    cmds: &mut Vec<Command>,
+    now: f64,
+    engine_center: f64,
+) -> Option<f64> {
     let h = held.as_mut()?;
     if h.sent_at.is_some() {
         return None;
@@ -444,6 +467,7 @@ fn settle_held(held: &mut Option<HeldWindow>, cmds: &mut Vec<Command>, now: f64)
         cmds.push(Command::SetVfo { vfo, hz });
     }
     h.sent_at = Some(now);
+    h.was = engine_center;
     None
 }
 
@@ -1770,6 +1794,8 @@ pub fn show_ext(
     let held_id = ui.id().with("held-window");
     let now = ui.input(|i| i.time);
     let mut held: Option<HeldWindow> = ui.data(|d| d.get_temp(held_id)).unwrap_or(None);
+    // What the engine says before a hold writes over it — see `HeldWindow::was`.
+    let engine_center = state.center_hz;
     if let Some(c) = held_center(&mut held, state, now) {
         dev_center = c;
     }
@@ -2634,8 +2660,15 @@ pub fn show_ext(
     // A pan that moved the window waits for rest before the front end hears
     // of it — see [`HeldWindow`]. After the centring, so a CTR that follows
     // the dragged dial is held with it rather than retuning past the hold.
-    hold_gesture(&mut held, cmds, gesture_from, gesturing, now);
-    if let Some(wait) = settle_held(&mut held, cmds, now) {
+    // Only where the I/Q is all the front end gives. With a full-band lane
+    // (a SpyServer, a KiwiSDR) a zoomed-out view is drawn from that lane, the
+    // I/Q window is a selection inside it, and that pairing has its own rules
+    // (`follow_view_into_the_band`) the hold must not step between.
+    // Why: HDZ 2026-12-04 on the NUC's SpyServer: „das panorama und die
+    //      auswahl unten können bereichmässig auseinanderlaufen … der sender
+    //      liegt links vom panorama“.
+    hold_gesture(&mut held, cmds, gesture_from, gesturing && pan.outer.is_none(), now);
+    if let Some(wait) = settle_held(&mut held, cmds, now, engine_center) {
         ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(wait.max(0.0)));
     }
     ui.data_mut(|d| d.insert_temp(held_id, held));
@@ -5060,7 +5093,7 @@ mod held_window_tests {
                 Command::SetVfo { vfo: Vfo::A, hz: hz + 600_000.0 },
             ];
             hold_gesture(&mut held, &mut cmds, 1, true, now);
-            assert!(settle_held(&mut held, &mut cmds, now).is_some());
+            assert!(settle_held(&mut held, &mut cmds, now, 433_000_000.0).is_some());
             assert_eq!(cmds, vec![other.clone()], "frame {frame} went out");
         }
         // Let go: nothing for half a second, then one retune.
@@ -5070,7 +5103,7 @@ mod held_window_tests {
             let now = last + k as f64 / 60.0;
             let mut cmds = Vec::new();
             hold_gesture(&mut held, &mut cmds, 0, false, now);
-            settle_held(&mut held, &mut cmds, now);
+            settle_held(&mut held, &mut cmds, now, 433_000_000.0);
             if !cmds.is_empty() {
                 assert!(now - last >= HOLD_SETTLE_S - 1e-9, "sent after {:.3} s", now - last);
             }
@@ -5096,18 +5129,22 @@ mod held_window_tests {
             vfo: Some((Vfo::A, 434_500_000.0)),
             moved_at: 0.0,
             sent_at: None,
+            was: 433_000_000.0,
         });
         assert_eq!(held_center(&mut held, &mut state, 0.1), Some(434_000_000.0));
         assert_eq!(state.vfo_a_hz, 434_500_000.0);
         let mut cmds = Vec::new();
-        settle_held(&mut held, &mut cmds, 0.6);
+        settle_held(&mut held, &mut cmds, 0.6, 433_000_000.0);
         assert_eq!(cmds.len(), 2);
         // An old snapshot still arriving: held.
         state.center_hz = 433_000_000.0;
         assert_eq!(held_center(&mut held, &mut state, 0.7), Some(434_000_000.0));
-        // The answer: released.
+        // The held value read back (this screen's own write, or an engine on
+        // it exactly): still held, which changes nothing on screen...
         state.center_hz = 434_000_000.0;
-        assert_eq!(held_center(&mut held, &mut state, 0.8), None);
+        assert_eq!(held_center(&mut held, &mut state, 0.8), Some(434_000_000.0));
+        // ...until the timeout.
+        assert_eq!(held_center(&mut held, &mut state, 0.6 + HOLD_ECHO_TIMEOUT_S + 0.1), None);
         assert!(held.is_none());
     }
 
@@ -5116,13 +5153,41 @@ mod held_window_tests {
     #[test]
     fn a_hold_the_engine_never_answers_lapses() {
         let mut state = RadioState { center_hz: 32_000_000.0, ..RadioState::default() };
-        let mut held =
-            Some(HeldWindow { center: 32_400_000.0, vfo: None, moved_at: 0.0, sent_at: Some(1.0) });
+        let mut held = Some(HeldWindow {
+            center: 32_400_000.0,
+            vfo: None,
+            moved_at: 0.0,
+            sent_at: Some(1.0),
+            was: 32_000_000.0,
+        });
         assert!(held_center(&mut held, &mut state, 2.0).is_some());
         // The engine's next snapshot, still at the centre it could reach.
         state.center_hz = 32_000_000.0;
         assert!(held_center(&mut held, &mut state, 1.0 + HOLD_ECHO_TIMEOUT_S + 0.1).is_none());
         assert_eq!(state.center_hz, 32_000_000.0);
+    }
+
+    /// A front end that puts its centre on its own grid answers with a centre
+    /// a few hertz off the one asked for; the move is the answer, and the
+    /// screen lets go at once instead of holding out for the timeout.
+    #[test]
+    fn a_hold_lets_go_when_the_engine_moves_off_grid() {
+        let mut state = RadioState { center_hz: 7_000_000.0, ..RadioState::default() };
+        let mut held = Some(HeldWindow {
+            center: 7_412_345.0,
+            vfo: None,
+            moved_at: 0.0,
+            sent_at: None,
+            was: f64::NAN,
+        });
+        let mut cmds = Vec::new();
+        settle_held(&mut held, &mut cmds, 0.6, 7_000_000.0);
+        // Still the old centre in the next snapshot: held.
+        assert!(held_center(&mut held, &mut state, 0.7).is_some());
+        // The engine moved, to its own grid: released.
+        state.center_hz = 7_412_000.0;
+        assert!(held_center(&mut held, &mut state, 0.8).is_none());
+        assert_eq!(state.center_hz, 7_412_000.0);
     }
 
     /// Zoomed in, a drag never moves the window, and its dial goes out every
