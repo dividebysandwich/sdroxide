@@ -315,7 +315,15 @@ impl Phy {
         if let Some(r) = read_range(conn, &phy_id, phy, TX_CHAN, "hardwaregain_available")? {
             limits.tx_gain_db = (r.0, r.2, r.1);
         } else {
-            missing.push("a transmit attenuation range");
+            // Not an assumption worth a banner: 0 to −89.75 dB in 0.25 dB steps
+            // is the AD936x's transmit attenuator on every board, from the
+            // datasheet, not a figure a clone can change. Shown on every
+            // connect it only taught the operator to ignore the banner (HDZ
+            // 2026-12-04: „diese meldung bitte weg oder nur einmal“).
+            tracing::debug!(
+                "PlutoSDR: no transmit attenuation range published; using the AD936x's own \
+                 0 to -89.75 dB"
+            );
         }
         let rx_ports = read_list(conn, &phy_id, phy, RX_CHAN, "rf_port_select_available")?;
         limits.rx_ports = usable_ports(conn, &phy_id, phy, RX_CHAN, rx_ports)?;

@@ -578,7 +578,13 @@ impl PlutoRig {
         let rx_port = phy.rx_port(&mut control).unwrap_or_default();
         let tx_port = phy.tx_port(&mut control).unwrap_or_default();
 
-        if let Some(n) = phy.limits.assumption_notice() {
+        // Once per board, address and run: the same board answers the same way
+        // on every reconnect, and a banner that comes back each time is one the
+        // operator learns to close unread. The log keeps it every time
+        // (`Phy::probe`).
+        if let Some(n) = phy.limits.assumption_notice()
+            && first_notice(&format!("{}@{address}", phy.serial), &n)
+        {
             warnings.push(n);
         }
         if full_duplex {
@@ -1518,6 +1524,19 @@ pub(crate) fn resolve(address: &str) -> Result<SocketAddr> {
         .ok_or_else(|| Error::Unreachable(format!("{host:?} resolved to no addresses")))
 }
 
+/// Whether `notice` is new for `board` (serial and address) in this run — see
+/// the call in [`PlutoRig::open`].
+fn first_notice(board: &str, notice: &str) -> bool {
+    use std::collections::HashSet;
+    use std::sync::OnceLock;
+    static SHOWN: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    SHOWN
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(format!("{board}\u{1f}{notice}"))
+}
+
 /// How often the control thread reads back the gain an attack-mode AGC has
 /// chosen. The slow-attack loop moves in steps over hundreds of milliseconds,
 /// so five readings a second keep a meter that takes the gain off honest
@@ -1952,6 +1971,16 @@ fn key_down(conn: &mut Connection, shared: &Shared, rx_hz: f64, ppm: f64) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A board's notice reaches the banner once per run; another board, or
+    /// another notice from the same board, still gets its own first showing.
+    #[test]
+    fn an_assumption_notice_is_shown_once_per_board_and_run() {
+        assert!(first_notice("test-serial-a", "notice one"));
+        assert!(!first_notice("test-serial-a", "notice one"), "second connect: log only");
+        assert!(first_notice("test-serial-b", "notice one"));
+        assert!(first_notice("test-serial-a", "notice two"));
+    }
 
     /// A Pluto's gadget interface is IPv4-only. On a host where `pluto.local`
     /// also resolves to a link-local IPv6 address, picking that one produces a
