@@ -885,6 +885,9 @@ pub const OVERLOAD_HOLD: Duration = Duration::from_millis(1500);
 /// status byte received from the Pico.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HpsdrTunerStatus {
+    /// The IO board itself answered its version probe, independently of
+    /// whether a tuner is attached to it.
+    pub io_board_present: bool,
     pub present: Option<bool>,
     pub raw_status: Option<u8>,
     pub updated_at: Option<Instant>,
