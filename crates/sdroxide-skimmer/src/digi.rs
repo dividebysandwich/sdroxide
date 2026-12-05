@@ -178,8 +178,10 @@ impl RttyDemod {
     fn push(&mut self, mark_pow: f32, space_pow: f32, floor: f32, out: &mut String) {
         // When both tones are gone, the signal has stopped. Deciding mark or
         // space on the noise that is left only makes up characters.
+        // `floor` is one bin's noise and the level two bins' worth, so noise
+        // alone sits near twice the floor.
         self.level = 0.9 * self.level + 0.1 * (mark_pow + space_pow);
-        if self.level < floor * 1.5 {
+        if self.level < 2.0 * floor * 1.5 {
             self.frame = Frame::Hunt;
             self.last_mark = true;
             return;
@@ -922,7 +924,7 @@ fn append_capped(buf: &mut String, s: &str) {
     }
     for c in s.chars() {
         let c = if c.is_control() { ' ' } else { c };
-        if c == ' ' && buf.ends_with(' ') {
+        if c == ' ' && (buf.is_empty() || buf.ends_with(' ')) {
             continue;
         }
         buf.push(c);

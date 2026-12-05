@@ -1056,7 +1056,7 @@ impl BaudLine {
         self.acc += self.a * ((mag - self.mean) * self.ph - self.acc);
         self.ph *= self.step;
         // Keep the phasor on the unit circle; rounding would shrink it.
-        self.n += 1;
+        self.n = self.n.wrapping_add(1);
         if self.n.is_multiple_of(1024) {
             self.ph /= self.ph.norm();
         }
@@ -1290,8 +1290,14 @@ impl BpskCore {
 
     /// Whether decoded text may pass: the gate is off, or the signal is both
     /// coherent and has the symbol clock.
+    ///
+    /// The symbol-clock half applies to BPSK only. Its levels were measured on
+    /// BPSK31, whose phase reversals dip the envelope to nothing; a QPSK or
+    /// 8PSK transition dips it far less, and no off-air recording has checked
+    /// those against the gate yet.
     fn passes(&self) -> bool {
-        !self.gate || (self.coherence >= COHERENCE_GATE && (self.baud_ok || !self.baud_gate))
+        let clocked = self.baud_ok || !self.baud_gate || self.qpsk || self.psk8;
+        !self.gate || (self.coherence >= COHERENCE_GATE && clocked)
     }
 
     /// Update the symbol-clock flag, once per symbol.
