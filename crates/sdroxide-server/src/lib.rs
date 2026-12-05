@@ -290,6 +290,13 @@ pub(crate) struct Latest {
     /// again when it changes, and a logger may not re-send one for minutes.
     pub tci_spots: Vec<sdroxide_types::Spot>,
     pub ism_status: Option<sdroxide_types::IsmStatus>,
+    /// The ISM receive ledger's book as the statuses have built it up, by
+    /// source id, with the clear count it belongs to. A status carries only
+    /// the sources that changed since the one before, so the last status alone
+    /// would show a client that attaches late only what changes after it
+    /// joined; [`Latest::ism_status_replay`] hands it the whole book.
+    pub ism_book: std::collections::BTreeMap<u32, sdroxide_types::IsmSource>,
+    pub ism_book_epoch: u32,
     /// The aircraft the ADS-B decoder is tracking. Replayed on connect for the
     /// same reason the ISM table is: a target that has been overhead for five
     /// minutes is a standing condition, and a client that attaches without it
@@ -330,6 +337,45 @@ pub(crate) struct Latest {
     /// every change, and replayed on connect for the same reason as
     /// `memories`: a client that attaches later would otherwise offer nothing.
     pub profiles: Vec<String>,
+}
+
+/// As many sources as the engine's book keeps; past that it drops the one
+/// heard from longest ago, and so does this copy.
+const ISM_BOOK_MAX: usize = 2000;
+
+impl Latest {
+    /// Fold a status's changed sources into the book, starting it afresh when
+    /// the operator has cleared it.
+    fn note_ism_book(&mut self, st: &sdroxide_types::IsmStatus) {
+        let Some(l) = st.rtl433.as_ref().map(|r| &r.ledger) else { return };
+        if l.epoch != self.ism_book_epoch {
+            self.ism_book.clear();
+            self.ism_book_epoch = l.epoch;
+        }
+        for s in &l.changed {
+            self.ism_book.insert(s.id, s.clone());
+        }
+        while self.ism_book.len() > ISM_BOOK_MAX {
+            let Some(oldest) =
+                self.ism_book.values().min_by_key(|s| s.last_ms).map(|s| s.id)
+            else {
+                break;
+            };
+            self.ism_book.remove(&oldest);
+        }
+    }
+
+    /// The last ISM status with the whole book as its changed sources: what a
+    /// client attaching now needs to draw the book the others already have.
+    pub(crate) fn ism_status_replay(&self) -> Option<sdroxide_types::IsmStatus> {
+        let mut st = self.ism_status.clone()?;
+        if let Some(r) = st.rtl433.as_mut()
+            && r.ledger.epoch == self.ism_book_epoch
+        {
+            r.ledger.changed = self.ism_book.values().cloned().collect();
+        }
+        Some(st)
+    }
 }
 
 /// Everything the routes are served out of: the station's radios and the
@@ -1214,6 +1260,7 @@ fn handle_event(shared: &Shared, ev: RadioEvent) {
                 Some(ServerMsg::IsmReports(r))
             }
             RadioEvent::IsmStatus(st) => {
+                latest.note_ism_book(&st);
                 latest.ism_status = Some(st.clone());
                 Some(ServerMsg::IsmStatus(st))
             }

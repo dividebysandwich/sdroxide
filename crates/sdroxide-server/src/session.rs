@@ -285,7 +285,7 @@ async fn run_session(
             latest.rds.clone(),
             latest.ism_reports.clone(),
             latest.tci_spots.clone(),
-            latest.ism_status.clone(),
+            latest.ism_status_replay(),
             latest.adsb_status.clone(),
             latest.vdl2_status.clone(),
             latest.ais_status.clone(),

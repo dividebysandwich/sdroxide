@@ -59,6 +59,9 @@ const NARROW_W: f32 = 560.0;
 /// Bursts the window keeps per source: enough to see a sender's rhythm and its
 /// last frames. The book keeps every source regardless.
 pub(in crate::app) const MSGS_PER_SOURCE: usize = 40;
+
+/// Sources the window keeps, as many as the engine's book holds.
+const ISM_SOURCES_MAX: usize = 2000;
 /// How long a putative source keeps its waterfall label without being heard.
 const UNKNOWN_LABEL_MS: i64 = 600_000;
 /// Bit rows shown in an unfolded row.
@@ -269,6 +272,18 @@ impl SdroxideApp {
             }
             for src in std::mem::take(&mut l.changed) {
                 self.ism_sources.insert(src.id, src);
+            }
+            // The engine keeps this many and drops the one heard from longest
+            // ago; so does the copy here, or a week on a busy band would grow
+            // it (and the overlay that walks it every frame) without end.
+            while self.ism_sources.len() > ISM_SOURCES_MAX {
+                let Some(oldest) =
+                    self.ism_sources.values().min_by_key(|s| s.last_ms).map(|s| s.id)
+                else {
+                    break;
+                };
+                self.ism_sources.remove(&oldest);
+                self.ism_msgs.remove(&oldest);
             }
             for b in std::mem::take(&mut l.new) {
                 // Skipped over the time budget: counted, but not told apart.

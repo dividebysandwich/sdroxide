@@ -461,7 +461,7 @@ const RTL433_FLEX_SEED: &str = "\
 #   https://github.com/merbanan/rtl_433/tree/master/conf
 #
 # sdroxide reads this file when the ISM decoder starts. After editing it, press
-# RELOAD DECODERS in the ISM window — the devices already heard stay in the list.
+# RELOAD rtl433_flex.conf in the ISM window — the devices already heard stay in the list.
 # This file is never rewritten, so anything you put here stays as you wrote it.
 #
 # Every spec is checked before it is handed to rtl_433, and one that does not

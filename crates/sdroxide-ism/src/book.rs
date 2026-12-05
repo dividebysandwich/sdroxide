@@ -228,7 +228,11 @@ impl Book {
                 let oldest = (0..self.sources.len())
                     .min_by_key(|&i| self.sources[i].pub_.last_ms)
                     .expect("full, so not empty");
-                self.sources.remove(oldest);
+                let gone = self.sources.remove(oldest).pub_.id;
+                // Its co-transmission counts go with it, or `co` would grow
+                // for the whole session and keep linking to an id no longer
+                // in the book.
+                self.co.retain(|k, _| k.0 != gone && k.1 != gone);
             }
             self.next_source += 1;
             let id = self.next_source;

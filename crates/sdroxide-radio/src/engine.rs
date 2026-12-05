@@ -11055,8 +11055,25 @@ impl Engine {
                 // Only a spec the decoder would accept goes into the file: one
                 // it refuses would sit there as a line the operator has to find
                 // and delete.
+                // One line, one decoder: a spec carrying a line break would
+                // add lines of its own to the operator's file.
+                if spec.contains(['\n', '\r']) {
+                    let _ = self.event_tx.send(RadioEvent::Notice(Some(
+                        "flex decoder not added — a spec is one line".into(),
+                    )));
+                    return;
+                }
+                if sdroxide_config::load_rtl433_flex()
+                    .lines()
+                    .any(|l| l.trim() == format!("decoder {}", spec.trim()))
+                {
+                    let _ = self.event_tx.send(RadioEvent::Notice(Some(
+                        "flex decoder already in rtl433_flex.conf".into(),
+                    )));
+                    return;
+                }
                 let (ok, problems) = ism_flex_parse(&format!("decoder {spec}"));
-                if ok.is_empty() {
+                if ok.len() != 1 || !problems.is_empty() {
                     let _ = self.event_tx.send(RadioEvent::Notice(Some(format!(
                         "flex decoder not added — {}",
                         problems.join("; ")
