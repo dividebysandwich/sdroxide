@@ -114,6 +114,25 @@ pub struct IfkVariant {
     pub k15: bool,
 }
 
+/// Idle characters sent after the last real one. Enough to push it through the
+/// interleaver — its latency is `(size - 1) × depth` symbols and a character
+/// is about four symbols here — and never fewer than fldigi's own
+/// `flushlength` for the submode (thor.cxx), whose receiver expects them.
+/// DominoEX has no interleaver: it needs one idle character to hand the last
+/// real one to a receiver at all.
+fn tx_drain(v: IfkVariant) -> usize {
+    if !v.thor {
+        return 3;
+    }
+    let fldigi = match v.name {
+        "THOR22" => 16,
+        "THOR25" | "THOR32" | "THOR56" => 20,
+        "THOR25x4" | "THOR50x1" | "THOR50x2" | "THOR100" => 40,
+        _ => 8,
+    };
+    (3 * v.depth.max(1) / 4).max(8).max(fldigi)
+}
+
 pub const THOR: [IfkVariant; 15] = [
     IfkVariant {
         name: "THOR4",
@@ -1113,11 +1132,7 @@ impl IfkTx {
             q: VecDeque::new(),
             total: 0,
             sent: 0,
-            // Enough idle characters to push the last one through the interleaver:
-            // its latency is `(size - 1) × depth` symbols and a character is about
-            // four symbols here. DominoEX has no interleaver — it needs one idle
-            // character to hand the last real one to a receiver at all.
-            drain: if variant.thor { (3 * variant.depth.max(1) / 4).max(8) } else { 3 },
+            drain: tx_drain(variant),
             finishing: false,
             mirror: false,
         }
@@ -1193,7 +1208,7 @@ impl IfkTx {
     fn restart(&mut self) {
         self.pre = 16;
         self.stage = TxStage::Preamble;
-        self.drain = if self.variant.thor { (3 * self.variant.depth.max(1) / 4).max(8) } else { 3 };
+        self.drain = tx_drain(self.variant);
         self.filled = 0;
         self.sh = [0; 4];
         self.enc = ConvEncoder::new(Self::code(self.variant));
