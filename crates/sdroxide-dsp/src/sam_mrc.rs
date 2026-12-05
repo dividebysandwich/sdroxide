@@ -229,6 +229,8 @@ pub struct SidebandMrc {
     mem_rho: Vec<f32>,
     mem_noise: Vec<f32>,
     mem_out: Vec<Complex32>,
+    /// The common phase each bin's pair was turned by the frame before.
+    rot_prev: Vec<Complex32>,
     alpha: f32,
     tau_s: f32,
     rate: f64,
@@ -294,6 +296,7 @@ impl SidebandMrc {
             mem_rho: vec![0.0; n / 2],
             mem_noise: vec![0.0; n / 2],
             mem_out: vec![Complex32::new(0.0, 0.0); n / 2],
+            rot_prev: vec![Complex32::new(1.0, 0.0); half],
             alpha: (1.0 - (-(hop as f64) / (rate * COV_TAU_S)).exp()) as f32,
             tau_s: COV_TAU_S as f32,
             rate,
@@ -528,13 +531,28 @@ impl SidebandMrc {
             if nrm > 1e-20 && nrm.is_finite() {
                 w1 /= nrm;
                 w2 /= nrm;
-                let p = w1 + w2;
-                let pn = p.norm();
-                if pn > 1e-12 {
-                    let rot = p.conj() / pn;
-                    w1 *= rot;
-                    w2 *= rot;
+                // The pair's common phase: half-way between the two sidebands
+                // (w2 is real, w1 carries their difference Δ), on a flat
+                // channel 0 — plain SAM's — and turned by π where that keeps
+                // the bin's phase from the frame before. Independent of the
+                // weights' ratio, so it holds still where the sidebands stand
+                // opposite.
+                // Why: HDZ 2026-12-02: "der Klang klingt etwas metallen",
+                //      "drehst du die Phase des rechten und linken Kanals
+                //      richtig um?" Making w1 + w2 real, as before, is
+                //      undefined at Δ = 180° (w1 + w2 → 0): the phase was
+                //      drawn from the noise, jumped frame to frame and the
+                //      overlap-add cancelled — 0.43 of the tone's power
+                //      instead of 0.5 (test a_turned_sideband…), and in
+                //      fading Δ sweeps through 180° all the time.
+                let half_d = 0.5 * w1.arg();
+                let mut rot = Complex32::new(half_d.cos(), -half_d.sin());
+                if (rot * self.rot_prev[k].conj()).re < 0.0 {
+                    rot = -rot;
                 }
+                self.rot_prev[k] = rot;
+                w1 *= rot;
+                w2 *= rot;
             } else {
                 w1 = Complex32::new(inv_sqrt2, 0.0);
                 w2 = Complex32::new(inv_sqrt2, 0.0);
@@ -683,6 +701,34 @@ mod tests {
         // Plain SAM: Re{v} − carrier = cos(ωt), power 0.5.
         assert!((tone - 0.5).abs() < 0.03, "tone power {tone}");
         assert!(rest < 1e-3 * tone, "residue {rest}");
+    }
+
+    /// The sidebands are lined up in phase before they are added: with the
+    /// upper one turned against the lower (selective phase in a fade), plain
+    /// SAM loses level — at 180° all of it — and MRC keeps the full tone.
+    // Why: HDZ 2026-12-02: "wenn du rekombinierst, drehst du die Phase des
+    //      rechten und linken Kanals richtig um?"
+    #[test]
+    fn a_turned_sideband_is_turned_back() {
+        for deg in [90.0f64, 180.0] {
+            let rot = Complex32::new(deg.to_radians().cos() as f32, deg.to_radians().sin() as f32);
+            let f = 1200.0;
+            let x: Vec<Complex32> = (0..3 * RATE as usize)
+                .map(|i| {
+                    let ph = std::f64::consts::TAU * f * i as f64 / RATE;
+                    let u = Complex32::new(ph.cos() as f32, ph.sin() as f32) * 0.5 * rot;
+                    let l = Complex32::new(ph.cos() as f32, -(ph.sin() as f32)) * 0.5;
+                    Complex32::new(1.0, 0.0) + u + l
+                })
+                .collect();
+            let y = run(&x);
+            let (tone, _) = tone_and_rest(&y, f);
+            let sam: Vec<f32> = x[RATE as usize..].iter().map(|z| z.re - 1.0).collect();
+            let (t_sam, _) = tone_and_rest(&sam, f);
+            assert!((tone - 0.5).abs() < 0.03, "{deg}°: MRC tone power {tone}");
+            assert!(t_sam < 0.55 * tone, "{deg}°: plain SAM {t_sam} against MRC {tone}");
+            eprintln!("{deg}°: MRC {tone:.3}, plain SAM {t_sam:.3}");
+        }
     }
 
     #[test]
