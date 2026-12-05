@@ -248,7 +248,6 @@ impl SdroxideApp {
                 .iter()
                 .flat_map(|w| w.iter())
                 .chain(aoki.iter().flat_map(|a| a.iter().filter(|e| !e.off).map(|e| &e.st)));
-            let mut strict = std::collections::HashSet::new();
             for st in more {
                 if !st.on_air_at(now_utc) {
                     continue;
@@ -257,11 +256,8 @@ impl SdroxideApp {
                 if self.broadcast_spots.iter().any(|s| (s.freq_hz - hz).abs() < 3_000.0) {
                     continue;
                 }
-                let spot = st.to_spot(now_utc);
-                strict.insert(spot.id);
-                self.broadcast_spots.push(spot);
+                self.broadcast_spots.push(st.to_spot(now_utc));
             }
-            self.snr_labels.borrow_mut().strict = strict;
         }
     }
 

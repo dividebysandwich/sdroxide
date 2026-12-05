@@ -1255,9 +1255,8 @@ them all at once.
   - **LABELS** — the master switch for every label on the waterfall (lit
     while on). Off, there are none at all — the spot labels (broadcast, DX
     cluster, POTA, SOTA, PSK Reporter, FreeDV) and the decoded calls — and the
-    switches that refine them grey out: **BY S/N**, **WITH PEAKS** and
-    **IGNORE FLANKS** beside it in the same row, **S/N MIN** and **DECODE
-    LABELS** under it. Which kinds are shown is still chosen in the **SPOTS**
+    switches that refine them grey out: **BY S/N** beside it in the same row,
+    **S/N MIN** and **DECODE LABELS** under it. Which kinds are shown is still chosen in the **SPOTS**
     window, and that choice is kept; the spot lists and the maps are not
     touched.
   - **BY S/N** (LABELS BY S/N) — on its own switch (the S/N mean runs for it whether
@@ -1274,27 +1273,27 @@ them all at once.
     fax, DRM and the rest the broadcast list leaves out, from the season file
     the schedule download keeps) and, once imported, Aoki's list — each
     transmission on the air now with no other candidate within 3 kHz. Only
-    those that come in get a label; catalogue candidates of AM and CW stations
-    always have to pass the **WITH PEAKS** test, whether it is on or not, since
-    a listed transmission is a guess until a peak of its own shows it is
-    there. Greyed while S/N is off.
+    those that come in get a label. Two more tests always apply while BY S/N
+    is on:
+    - **Peak** — the label of an AM or CW station also needs a peak of its
+      own, its S/N at least 2 dB over the median of the band 0.6 to 2 kHz
+      either side of it. Height over the floor alone lets a broad hump
+      through — strong interference over part of the band, a station's
+      sideband — and with it every station listed there; a carrier of its own
+      stands out of its surroundings. SSB, DRM, FAX and the digital modes
+      spread over their channel and have no peak, so they are left to the
+      height test.
+    - **Flanks** — a station 15 dB or more over the noise keeps every other
+      label off ±10 kHz around it, its sidebands and splatter, unless that
+      label's own S/N is within 6 dB of the strong one — a station of its own.
+      The strong station keeps its label.
+
+    Greyed while S/N is off.
   - **S/N MIN** — the rail in the row under LABELS BY S/N: how far over the noise a
     frequency must stand on the S/N line for a label or a candidate, 0 to 6 dB,
     2 dB to start with. 2 dB is where a weak steady station such as the
     Shannon VOLMET stands once the line has averaged it; 0 dB shows whatever
     the line has not ruled out. Live while S/N is on.
-  - **WITH PEAKS** — beside LABELS BY S/N: the label of an AM or CW station also
-    needs a peak of its own, its S/N at least 3 dB over the median of the band
-    0.6 to 2 kHz either side of it. Height over the floor alone lets a broad
-    hump through — strong interference over part of the band, a station's
-    sideband — and with it every station listed there; a carrier of its own
-    stands out of its surroundings. SSB, DRM, FAX and the digital modes spread
-    over their channel and have no peak, so WITH PEAKS leaves them to the height
-    test. Off to start with.
-  - **IGNORE FLANKS** — beside WITH PEAKS: a station 15 dB or more over the noise keeps
-    every other label off ±10 kHz around it, its sidebands and splatter,
-    unless that label's own S/N is within 6 dB of the strong one — a station
-    of its own. Off to start with. The strong station keeps its label.
   - In the SPOTS window, **S/N** beside **IN VIEW** narrows what IN VIEW shows
     to the spots the S/N line sees a signal at: S/N MIN or more within 2 kHz
     of the spot's frequency. It works with IN VIEW only, because the line

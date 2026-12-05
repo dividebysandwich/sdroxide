@@ -2322,10 +2322,7 @@ topbar-spot-labels = Hauptschalter: aus, gar keine Labels (Spots und decodierte 
 topbar-caption-tempo = Tempo
 topbar-snr-label-filter = NACH S/N
 topbar-snr-label-filter-tip = Spot-Labels nur bei S/N ≥ S/N MIN (±2 kHz), alle 2 s, mit Einblenden
-topbar-snr-label-peak = MIT SPITZEN
-topbar-snr-label-peak-tip = Labels von AM- und CW-Sendern nur an einer Spitze 3 dB über der Umgebung (0,6–2 kHz): keine auf Störern oder Seitenbändern
-topbar-snr-label-flanks = IGNORIERE FLANKEN
-topbar-snr-label-flanks-tip = Keine Labels ±10 kHz um einen Sender 15 dB über Rauschboden; sein eigenes Label bleibt
+    AM/CW nur auf Spitze 2 dB über Umgebung; keine ±10 kHz neben Sender 15 dB darüber
 topbar-trace-highest-level-each-column = Den höchsten Pegel, den jede Spalte erreicht hat, über der Live-Linie nachzeichnen, der dann wieder abklingt — was das Band getan hat, während Sie woanders hingesehen haben
 topbar-draw-spectrum-receding-surface-instead = Das Spektrum als zurückweichende Fläche statt als flache Linie zeichnen: das neueste Spektrum vorn, die davor fließen von Ihnen weg. Die letzten zwei Sekunden des Bandes als Landschaft — ein Träger, der kommt und geht, ist ein Grat statt einer zuckenden Linie. Das Raster und der Spitzenwert-Halt gehören zur flachen Linie und werden darauf nicht gezeichnet.
 topbar-how-quickly-spectrum-line-follows = Wie schnell die Spektrumlinie dem Band folgt. Langsamer mittelt mehr Bilder ineinander: eine ruhigere Linie und ein schwacher Träger, der still genug steht, um ihn abzulesen. Der Wasserfall wird davon nicht berührt — diese Zeilen bekommen ohnehin jedes Bild.

@@ -2381,10 +2381,7 @@ topbar-spot-labels = Master switch: off, no labels at all (spots and decoded cal
 topbar-caption-tempo = Tempo
 topbar-snr-label-filter = BY S/N
 topbar-snr-label-filter-tip = Spot labels only at S/N ≥ S/N MIN (±2 kHz), every 2 s, faded
-topbar-snr-label-peak = WITH PEAKS
-topbar-snr-label-peak-tip = Labels of AM and CW stations only at a peak 3 dB over its surroundings (0.6–2 kHz): none on interference or sidebands
-topbar-snr-label-flanks = IGNORE FLANKS
-topbar-snr-label-flanks-tip = No labels within ±10 kHz of a station 15 dB over noise floor; its own label stays
+    AM/CW only on a peak 2 dB over its surroundings; none within ±10 kHz of a station 15 dB up
 topbar-trace-highest-level-each-column = Trace the highest level each column has reached over the live line, decaying back down — what the band did while you were looking elsewhere
 topbar-draw-spectrum-receding-surface-instead = Draw the spectrum as a receding surface instead of a flat line: the newest spectrum across the front, the ones before it flowing away from you. The last couple of seconds of the band as a landscape — a carrier that comes and goes is a ridge rather than a line that twitches. The grid and the peak hold belong to the flat line and are not drawn on it.
 topbar-how-quickly-spectrum-line-follows = How quickly the spectrum line follows the band. Slower averages more frames into each other: a steadier line, and a weak carrier that stands still long enough to read. The waterfall is not touched by it — those rows get every frame either way.

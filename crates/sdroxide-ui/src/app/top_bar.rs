@@ -7112,11 +7112,13 @@ impl SdroxideApp {
             {
                 self.view.set_levels_by_hand(self.view.db_floor, ceil);
             }
-            // One row: LABELS BY S/N, WITH PEAKS, IGNORE FLANKS side by side
-            // (wrapping on a narrow screen); the S/N MIN rail on the next.
-            // Why: HDZ 2026-11-11: "räume den Dialog auf, nebeneinander (Labels
-            //      nach S/N) (mit Peaks) (ignoriere Flanken), dann nächste Reihe
-            //      mit dem S/N-Schieberegler".
+            // One row: LABELS and LABELS BY S/N; the S/N MIN rail on the next.
+            // PEAK (2 dB) and FLANKS run whenever BY S/N does, with no switches
+            // of their own.
+            // Why: HDZ 2026-11-11: "räume den Dialog auf … dann nächste Reihe
+            //      mit dem S/N-Schieberegler"; 2026-12-02: "vereinfach mal den
+            //      Labels-Chip, zu viele Optionen — lass nur mit/ohne S/N übrig
+            //      und den Schieberegler".
             ui.horizontal_wrapped(|ui| {
                 // LABELS: the master switch. Off, no label at all — spots and
                 // decoded calls — and the switches that refine them grey out;
@@ -7145,37 +7147,6 @@ impl SdroxideApp {
                     self.view.snr_label_filter = !self.view.snr_label_filter;
                     // Rebuild the candidates now rather than at the next minute.
                     self.broadcast_minute = -1;
-                }
-                // PEAK: a label needs a peak of its own, not just height over the
-                // band's floor, so a broad hump (interference, a sideband) lifts
-                // none.
-                // Why: HDZ 2026-11-11, strong QRM: "sind die Label in der Lage,
-                //      einen Peak im S/N zu sehen?" — "ja bitte hänge die
-                //      Spitzen-Algorithmik mit rein".
-                if crate::chrome::chip_enabled(
-                    ui,
-                    self.view.spot_labels,
-                    self.view.snr_label_peak,
-                    &tr!("topbar-snr-label-peak"),
-                )
-                .on_hover_text(tr!("topbar-snr-label-peak-tip"))
-                .clicked()
-                {
-                    self.view.snr_label_peak = !self.view.snr_label_peak;
-                }
-                // FLANKS: a station 15 dB up keeps other labels off its sidebands.
-                // Why: HDZ 2026-11-11: "keine Labels an Sendergrenzen"; "Flanke
-                //      bitte doch an/aus, Schwelle 15 dB".
-                if crate::chrome::chip_enabled(
-                    ui,
-                    self.view.spot_labels,
-                    self.view.snr_label_flanks,
-                    &tr!("topbar-snr-label-flanks"),
-                )
-                .on_hover_text(tr!("topbar-snr-label-flanks-tip"))
-                .clicked()
-                {
-                    self.view.snr_label_flanks = !self.view.snr_label_flanks;
                 }
             });
             // The S/N threshold for labels and candidates, on a rail under
