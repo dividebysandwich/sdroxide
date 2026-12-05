@@ -34,13 +34,15 @@ pub fn plausible_freq_payload(data: &[u8]) -> bool {
     matches!(data.len(), 5 | 6) && !data.iter().any(|&b| b == 0xFC || b == PREAMBLE)
 }
 
-/// Decode 5 little-endian BCD bytes back to a frequency in Hz.
+/// Decode little-endian BCD back to a frequency in Hz: five bytes, or six
+/// when the slice holds six (a radio reporting 10 GHz and up, e.g. IC-905).
 pub fn decode_freq(bytes: &[u8]) -> Option<f64> {
     if bytes.len() < 5 {
         return None;
     }
+    let n = if bytes.len() == 6 { 6 } else { 5 };
     let mut hz: u64 = 0;
-    for &b in bytes[..5].iter().rev() {
+    for &b in bytes[..n].iter().rev() {
         let hi = (b >> 4) as u64;
         let lo = (b & 0x0f) as u64;
         if hi > 9 || lo > 9 {
@@ -142,8 +144,19 @@ pub fn frame(radio: u8, cmd: u8, data: &[u8]) -> Vec<u8> {
     f
 }
 
+/// The data of a set-frequency command: five BCD bytes, or six from 10 GHz
+/// up, where five bytes would drop the 10 GHz digit (10.368 GHz → 368 MHz).
+pub fn encode_dial_freq(hz: f64) -> Vec<u8> {
+    let mut out = encode_freq(hz).to_vec();
+    if hz.round() >= 10e9 {
+        let v = hz.round() as u64 / 10_000_000_000;
+        out.push(((((v / 10) % 10) as u8) << 4) | (v % 10) as u8);
+    }
+    out
+}
+
 pub fn set_freq_frame(radio: u8, hz: f64) -> Vec<u8> {
-    frame(radio, 0x05, &encode_freq(hz))
+    frame(radio, 0x05, &encode_dial_freq(hz))
 }
 pub fn read_freq_frame(radio: u8) -> Vec<u8> {
     frame(radio, 0x03, &[])
@@ -1232,6 +1245,18 @@ mod tests {
             let b = encode_freq(hz);
             assert_eq!(decode_freq(&b), Some(hz), "freq {hz}");
         }
+    }
+
+    #[test]
+    fn microwave_freqs_use_six_bytes_and_roundtrip() {
+        for hz in [10_368_100_000.0, 24_048_200_000.0, 10_000_000_000.0] {
+            let b = encode_dial_freq(hz);
+            assert_eq!(b.len(), 6, "freq {hz}");
+            assert_eq!(decode_freq(&b), Some(hz), "freq {hz}");
+        }
+        assert_eq!(encode_dial_freq(5_760_100_000.0).len(), 5);
+        // 10.368100000 GHz, little-endian BCD, the 10 GHz digit in byte six.
+        assert_eq!(encode_dial_freq(10_368_100_000.0), [0x00, 0x00, 0x10, 0x68, 0x03, 0x01]);
     }
 
     #[test]

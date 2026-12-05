@@ -427,7 +427,11 @@ impl Packet {
                     ret.push(CONTROL_REJ);
                     ret.push((s.nr << 1) & 0xFE | u8::from(s.poll));
                 } else {
-                    ret.push(CONTROL_REJ | if s.poll { CONTROL_POLL } else { 0 });
+                    ret.push(
+                        CONTROL_REJ
+                            | if s.poll { CONTROL_POLL } else { 0 }
+                            | ((s.nr << 5) & NR_MASK),
+                    );
                 }
             }
             PacketType::Srej(s) => {
@@ -435,7 +439,11 @@ impl Packet {
                     ret.push(CONTROL_SREJ);
                     ret.push((s.nr << 1) & 0xFE | u8::from(s.poll));
                 } else {
-                    ret.push(CONTROL_SREJ | if s.poll { CONTROL_POLL } else { 0 });
+                    ret.push(
+                        CONTROL_SREJ
+                            | if s.poll { CONTROL_POLL } else { 0 }
+                            | ((s.nr << 5) & NR_MASK),
+                    );
                 }
             }
             PacketType::Iframe(iframe) => {
@@ -711,6 +719,38 @@ mod tests {
                     assert_eq!(i.payload, b"hi");
                 }
                 other => panic!("expected an I frame, got {other:?}"),
+            }
+        }
+    }
+
+    /// Every S frame carries N(R), in both modulo-8 and modulo-128 links, and
+    /// what goes out must come back with the same N(R) and poll bit.
+    #[test]
+    fn s_frames_round_trip_their_nr_in_both_modulos() {
+        for ext in [false, true] {
+            let max_nr = if ext { 127 } else { 7 };
+            for nr in [0, 1, 5, max_nr] {
+                for poll in [false, true] {
+                    for kind in [
+                        PacketType::Rr(Rr { poll, nr }),
+                        PacketType::Rnr(Rnr { poll, nr }),
+                        PacketType::Rej(Rej { poll, nr }),
+                        PacketType::Srej(Srej { poll, nr }),
+                    ] {
+                        let p = Packet {
+                            src: Addr::new("OE3JJS-10").unwrap(),
+                            dst: Addr::new("OE3JJS-1").unwrap(),
+                            digipeater: vec![],
+                            rr_extseq: ext,
+                            command_response: false,
+                            command_response_la: true,
+                            rr_dist1: false,
+                            packet_type: kind.clone(),
+                        };
+                        let back = Packet::parse(&p.serialize(ext), Some(ext)).unwrap();
+                        assert_eq!(back.packet_type(), &kind, "ext={ext} nr={nr} poll={poll}");
+                    }
+                }
             }
         }
     }
