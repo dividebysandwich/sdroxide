@@ -27,20 +27,24 @@ jobs:
       # Needed although the client builds none of it: cargo resolves the whole
       # workspace first, and sdroxide-hfdl depends on vendor/xng by path. See
       # the same step in release.yml.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           submodules: recursive
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable, 2026-12-03
         with:
           targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: web-dist
       - name: Install trunk
         run: |
           mkdir -p "$HOME/.local/bin"
           curl -sSfL https://github.com/trunk-rs/trunk/releases/download/v0.21.14/trunk-x86_64-unknown-linux-gnu.tar.gz \
-            | tar -xzf - -C "$HOME/.local/bin"
+            -o trunk.tar.gz
+          echo "f2b4680cd239693a646a2795e4633c625328d7b2a044fbe749fa3a2fe9e7036b  trunk.tar.gz" | sha256sum -c -
+          tar -xzf trunk.tar.gz -C "$HOME/.local/bin"
+          rm trunk.tar.gz
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       # Same stamp the exe gets below, so the browser client this .msi embeds
       # does not claim to be the release while the program hosting it does not.
@@ -49,7 +53,7 @@ jobs:
       - name: Build web client
         working-directory: crates/sdroxide-web
         run: trunk build --release
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: web-dist
           path: crates/sdroxide-web/dist
@@ -67,8 +71,9 @@ jobs:
       # decoder the DRM receiver is built with) and vendor/rtl_433. HD Radio's
       # decoder is not among them: it is the machine's own libnrsc5, loaded at
       # run time and never bundled (issue #488).
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           submodules: recursive
 
       - name: Compute version
@@ -96,7 +101,7 @@ jobs:
       # builds the `x86_64-pc-windows-gnu` target inside MSYS2/MinGW — same
       # as the release workflow.
       - name: Set up MSYS2
-        uses: msys2/setup-msys2@v2
+        uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
         with:
           msystem: MINGW64
           update: true
@@ -114,14 +119,14 @@ jobs:
           echo "D:/a/_temp/msys64/mingw64/bin" >> "$GITHUB_PATH"
           echo "D:/a/_temp/msys64/usr/bin" >> "$GITHUB_PATH"
 
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable, 2026-12-03
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: windows-x86_64-cat
 
       # The embed-web feature bakes these files into the binary via rust-embed.
       - name: Fetch web client
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: web-dist
           path: crates/sdroxide-web/dist
@@ -171,7 +176,7 @@ jobs:
             -d Version="$CARGO_VERSION" -d BinDir="$BIN_DIR" \
             -o "out/$PKG.msi"
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ env.PKG }}-msi
           path: out/*.msi
