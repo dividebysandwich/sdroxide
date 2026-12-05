@@ -841,7 +841,7 @@ fn snr_chip(s: &SnrReading) -> String {
     }
 }
 
-/// The S/N face: the passband's S/N as a bar, the strongest cell at its
+/// The S/N face: the passband's S/N as a row of LEDs, the strongest cell at its
 /// middle as the marker on it, and in the header the figure, the filter's width and the
 /// frames behind it. Says so when the S/N guide is off.
 fn show_snr(ui: &mut Ui, size: Vec2, snr: Option<&SnrReading>) -> Response {
