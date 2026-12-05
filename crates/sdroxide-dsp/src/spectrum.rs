@@ -1728,7 +1728,7 @@ mod tests {
         an.set_reassign(true, 12.0);
         an.set_reassign_dim(20.0);
         an.set_row_hold(true);
-        let mut row = |an: &mut SpectrumAnalyzer| {
+        let row = |an: &mut SpectrumAnalyzer| {
             an.set_read_hold(true);
             let f = an.make_frame(0.0, fs, -140.0, 0.0, n, None);
             an.set_read_hold(false);
