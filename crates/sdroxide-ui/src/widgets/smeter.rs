@@ -822,7 +822,9 @@ fn snr_scale() -> Scale {
     let grid =
         vec![grid_at(0.25, "10", false), grid_at(0.5, "20", false), grid_at(0.75, "30", false)];
     let g = Color32::from_rgb(120, 255, 140);
-    let stops = vec![(0.0, g.linear_multiply(0.25)), (0.3, g.linear_multiply(0.6)), (1.0, g)];
+    // Lit LEDs from a mid green at 0 dB to the full S/N green at 40: every
+    // lit block reads as lit, the run still brightens towards the top.
+    let stops = vec![(0.0, g.linear_multiply(0.55)), (1.0, g)];
     Scale { kind: ScaleKind::Snr, ticks, grid, stops }
 }
 
@@ -882,13 +884,20 @@ fn show_snr(ui: &mut Ui, size: Vec2, snr: Option<&SnrReading>) -> Response {
     let right = rect.right() - 6.0 * k;
     let bar_rect =
         Rect::from_min_max(pos2(left, rect.top() + 21.0 * k), pos2(right, rect.top() + 45.0 * k));
-    bar_row(
-        &p,
-        bar_rect,
-        &r.scale,
-        r.frac,
-        snr.filter(|s| s.mid_db.is_finite()).map(|s| frac(s.mid_db)),
-    );
+    // Green LEDs, one block per dB, and the strongest cell as a lit line
+    // across them.
+    // Why: HDZ 2026-12-01: "kannst du das SN meter das grüne auch mit grünen
+    //      leds machen" (with a picture of a segmented green bar and a bright
+    //      marker line).
+    led_row(&p, bar_rect, &r.scale, r.frac, None);
+    if let Some(mid) = snr.filter(|s| s.mid_db.is_finite()).map(|s| frac(s.mid_db)) {
+        let x = (bar_rect.left() + bar_rect.width() * mid).round();
+        p.vline(
+            x,
+            Rangef::new(bar_rect.top() - 2.0 * k, bar_rect.bottom() + 2.0 * k),
+            Stroke::new(2.0, lift(ramp(&r.scale.stops, mid), 0.7)),
+        );
+    }
     bar_ticks(&p, bar_rect, rect, &r.scale, k, bar_rect.bottom() + 8.0 * k);
     border(ui, rect);
     resp
@@ -1276,8 +1285,8 @@ fn bar_row(p: &Painter, rect: Rect, scale: &Scale, frac: f32, peak: Option<f32>)
 
 /// One row of the LED face: equal blocks with a small gap between them, no
 /// outline and nothing behind them, lit up to the reading. On the S scale they
-/// are flat green below S9 and flat red from S9 up; the transmit scales keep
-/// the bar's ramp colours. The blocks sit at their place on the scale, so the
+/// are flat green below S9 and flat red from S9 up; the S/N face and the
+/// transmit scales keep their ramp colours. The blocks sit at their place on the scale, so the
 /// graduations under the row line up with them.
 fn led_row(p: &Painter, rect: Rect, scale: &Scale, frac: f32, peak: Option<f32>) {
     let edges = led_edges(&scale.kind, rect.width());
@@ -1409,6 +1418,17 @@ fn led_edges(kind: &ScaleKind, width: f32) -> Vec<f32> {
                 .unwrap_or(6.0);
             let n = (span / step).round() as usize;
             (0..=n).map(|i| i as f32 * step / span).collect()
+        }
+        // S/N counts in dB as the S scale does: one block per dB where that
+        // leaves the pitch, else 2.5 or 5, each dividing the 5 dB graduations so
+        // a block ends on every tick.
+        ScaleKind::Snr => {
+            let step = [1.0, 2.5, 5.0]
+                .into_iter()
+                .find(|db| width * db / SNR_FULL_DB >= LED_MIN_PITCH)
+                .unwrap_or(5.0);
+            let n = (SNR_FULL_DB / step).round() as usize;
+            (0..=n).map(|i| i as f32 * step / SNR_FULL_DB).collect()
         }
         _ => {
             let n = (width / LED_MIN_PITCH).floor().clamp(10.0, 120.0) as usize;
@@ -2018,6 +2038,20 @@ mod tests {
         // overprinting.
         assert_eq!(s_slots("S9+105").0.len(), 6);
         assert!(!s_slots("S9+105").1);
+    }
+
+    #[test]
+    fn snr_leds_count_in_db_and_end_on_every_tick() {
+        use super::{SNR_FULL_DB, ScaleKind, led_edges};
+        // A desktop meter row: one block per dB.
+        let e = led_edges(&ScaleKind::Snr, 660.0);
+        assert_eq!(e.len() - 1, SNR_FULL_DB as usize);
+        // A narrow one: coarser blocks, still a block edge on every 5 dB tick.
+        let e = led_edges(&ScaleKind::Snr, 150.0);
+        for t in 0..=8 {
+            let f = t as f32 * 5.0 / SNR_FULL_DB;
+            assert!(e.iter().any(|x| (x - f).abs() < 1e-6), "no block edge at {} dB", t * 5);
+        }
     }
 
     #[test]

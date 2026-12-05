@@ -1746,10 +1746,11 @@ Clicking the meter cycles its faces:
 - **S/N** — only in the cycle while the S/N guide has a mean to read (the **S/N** line on): the receive passband's power
   over the guide's noise floor, in dB — (S+N)/N, the same measure as the S/N
   line, averaged over the cells between the filter edges (the width of the
-  cursor on the panadapter). A bar from 0 to 40 dB, with the marker at the
+  cursor on the panadapter). A row of green LEDs from 0 to 40 dB, one per
+  dB where the meter is wide enough, with a lit line as the marker at the
   strongest cell in the middle of the passband (within a tenth of its width
   either side): a signal tuned into the centre of the filter puts the marker
-  up, one at the filter's edge raises only the bar. The chip reads both, the
+  up, one at the filter's edge lights only more LEDs. The chip reads both, the
   mean first and the marker's value after it (`S/N 26.5 · 31.0 dB`); the
   header names the middle value, the filter width and the frames behind the
   mean. Unlike the other
