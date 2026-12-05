@@ -456,7 +456,7 @@ pub(in crate::app) fn digi_freq_for_band(mode: Mode, band: Band) -> Option<f64> 
     digi_dial_freqs(mode).iter().find(|&&(_, hz)| (lo..=hi).contains(&hz)).map(|&(_, hz)| hz)
 }
 
-fn digi_dial_freqs(mode: Mode) -> &'static [(&'static str, f64)] {
+pub(super) fn digi_dial_freqs(mode: Mode) -> &'static [(&'static str, f64)] {
     match mode {
         // JS8 conventional dials; signals sit in the ~3 kHz above each.
         Mode::Js8 => &[
@@ -556,8 +556,15 @@ fn digi_dial_freqs(mode: Mode) -> &'static [(&'static str, f64)] {
         // the assigned frequency (518, 490, 4209.5 kHz), which for an F1B
         // emission is the centre of the two tones, so upper sideband sits
         // 1700 Hz below it — see `NAVTEX_TONE_HZ`. Labelled by the channel,
-        // because that is what a schedule names.
-        Mode::Navtex => &[("518", 516_300.0), ("490", 488_300.0), ("4209.5", 4_207_800.0)],
+        // because that is what a schedule names. 486 and 424 kHz are the
+        // national channels some administrations use beside 490 (#994).
+        Mode::Navtex => &[
+            ("518", 516_300.0),
+            ("490", 488_300.0),
+            ("4209.5", 4_207_800.0),
+            ("486", 484_300.0),
+            ("424", 422_300.0),
+        ],
         // Olivia activity centres (USB dial).
         Mode::Olivia => &[
             ("80m", 3_581_000.0),

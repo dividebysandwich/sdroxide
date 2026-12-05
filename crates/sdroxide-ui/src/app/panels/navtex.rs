@@ -99,6 +99,25 @@ impl SdroxideApp {
         });
     }
 
+    /// The NAVTEX channels as chips, the one the dial is on lit: a click puts
+    /// the dial 1700 Hz below the channel, where the mode reads it (#994).
+    fn navtex_channels(&self, ui: &mut egui::Ui, cmds: &mut Vec<Command>) {
+        let dial = self.state.active_freq_hz();
+        let mut pick = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("kHz").size(10.0).weak());
+            for &(name, hz) in super::digi_dial_freqs(sdroxide_types::Mode::Navtex) {
+                let on = (hz - dial).abs() < 50.0;
+                if crate::chrome::chip(ui, on, RichText::new(name).size(10.5)).clicked() {
+                    pick = Some(hz);
+                }
+            }
+        });
+        if let Some(hz) = pick {
+            cmds.push(Command::SetVfo { vfo: self.state.active_vfo, hz });
+        }
+    }
+
     /// The messages received, newest first.
     fn navtex_list(
         &mut self,
@@ -114,6 +133,7 @@ impl SdroxideApp {
                 cmds.push(Command::SetDigiConfig(self.digi_cfg_edit.clone()));
             }
         }
+        self.navtex_channels(ui, cmds);
 
         egui::ScrollArea::vertical()
             .id_salt("navtex-list")

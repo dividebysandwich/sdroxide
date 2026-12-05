@@ -7035,9 +7035,11 @@ sits next to distress traffic; an amateur transmitting on it would be putting
 out safety information nobody may act on. There is no transmit half of this
 panel and no callsign to set.
 
-**The channels.** The band buttons are the three services: **518 kHz**
-(international, always English), **490 kHz** (national language, so whatever
-your nearest coast station broadcasts in) and **4209.5 kHz** (tropical). What
+**The channels.** A row of chips under the message list's header picks the
+channel: **518 kHz** (international, always English), **490 kHz** (national
+language, so whatever your nearest coast station broadcasts in), **4209.5 kHz**
+(tropical), and the national channels **486 kHz** and **424 kHz** some
+administrations use. The chip of the channel the dial is on is lit. What
 they tune is 1.7 kHz *below* the channel, because the quoted frequency is the
 assigned one — the centre of the two tones — and a receiver in upper sideband
 has to sit below it to put them at 1615 and 1785 Hz. That arithmetic is done
