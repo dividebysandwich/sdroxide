@@ -26,6 +26,9 @@ pub async fn ws_route(
     headers: axum::http::HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Response {
+    if let Some(no) = auth::refuse_foreign_page(&headers, &station.auth) {
+        return no;
+    }
     let shared = station.first();
     let signed = crate::session_cookie::from_headers(&headers, &station.auth);
     upgrade.on_upgrade(move |socket| session(socket, shared, station, signed))
@@ -40,6 +43,9 @@ pub async fn ws_route_for(
     headers: axum::http::HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Response {
+    if let Some(no) = auth::refuse_foreign_page(&headers, &station.auth) {
+        return no;
+    }
     let signed = crate::session_cookie::from_headers(&headers, &station.auth);
     match station.radio(id) {
         Some(shared) => upgrade.on_upgrade(move |socket| session(socket, shared, station, signed)),

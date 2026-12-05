@@ -181,6 +181,51 @@ pub fn is_auth_busy(why: &str) -> bool {
     why == AUTH_BUSY
 }
 
+/// Whether an HTTP `Host` value — `host`, `host:port`, `[v6]:port` — names
+/// this machine's loopback: `localhost` (or a name under it, which browsers
+/// resolve to loopback themselves), `127.0.0.0/8` or `::1`.
+///
+/// What a WebSocket server that asks for no password checks before it lets a
+/// browser in. A name that merely *resolves* to 127.0.0.1 does not count:
+/// that is DNS rebinding, a foreign page pointing its own name at this
+/// machine to get past the browser's same-origin rule.
+pub fn is_loopback_host(authority: &str) -> bool {
+    let a = authority.trim();
+    let host = if let Some(rest) = a.strip_prefix('[') {
+        match rest.split_once(']') {
+            Some((h, tail)) if tail.is_empty() || tail.starts_with(':') => h,
+            _ => return false,
+        }
+    } else if a.matches(':').count() > 1 {
+        // A bare IPv6 address with no port.
+        a
+    } else {
+        a.split_once(':').map_or(a, |(h, _)| h)
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    if host == "localhost" || host.ends_with(".localhost") {
+        return true;
+    }
+    host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+/// Whether a browser's `Origin` header names a page served from this
+/// machine's loopback (see [`is_loopback_host`]). `null`, a `file:` page and
+/// anything that does not parse are not.
+pub fn is_loopback_origin(origin: &str) -> bool {
+    let o = origin.trim();
+    let Some((scheme, rest)) = o.split_once("://") else { return false };
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return false;
+    }
+    // An origin has no path, but be forgiving of a trailing slash.
+    let authority = rest.split('/').next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    is_loopback_host(authority)
+}
+
 /// Where a connection stands with the server's sign-in challenge.
 ///
 /// Reported by [`RadioController::auth_phase`](crate::RadioController::auth_phase)
@@ -209,6 +254,60 @@ impl AuthPhase {
 
 #[cfg(test)]
 mod tests {
+    use super::{is_loopback_host, is_loopback_origin};
+
+    #[test]
+    fn loopback_hosts_are_told_from_everything_else() {
+        for h in [
+            "localhost",
+            "localhost:4950",
+            "LOCALHOST.",
+            "radio.localhost:4950",
+            "127.0.0.1",
+            "127.0.0.1:50001",
+            "127.1.2.3:80",
+            "[::1]",
+            "[::1]:4950",
+            "::1",
+        ] {
+            assert!(is_loopback_host(h), "{h}");
+        }
+        for h in [
+            "",
+            "evil.example",
+            "evil.example:4950",
+            "localhost.evil.example",
+            "192.168.1.10:4950",
+            "0.0.0.0:4950",
+            "[::]:4950",
+            "[::1]evil",
+            "127.0.0.1.nip.io",
+        ] {
+            assert!(!is_loopback_host(h), "{h}");
+        }
+    }
+
+    #[test]
+    fn only_a_page_on_this_machine_is_a_loopback_origin() {
+        for o in
+            ["http://localhost:4950", "https://127.0.0.1", "http://[::1]:8080", "http://localhost/"]
+        {
+            assert!(is_loopback_origin(o), "{o}");
+        }
+        for o in [
+            "null",
+            "",
+            "file://",
+            "https://evil.example",
+            "http://127.0.0.1.evil.example",
+            "http://localhost@evil.example",
+            "chrome-extension://abc",
+            "ws://localhost",
+        ] {
+            assert!(!is_loopback_origin(o), "{o}");
+        }
+    }
+
     use super::*;
 
     fn creds(user: &str, pass: &str) -> RemoteAccess {

@@ -161,7 +161,7 @@ fn run(pr: ClientParams) {
 /// connects and says nothing cannot hold the thread.
 fn accept(id: u64, stream: TcpStream) -> Option<WebSocket<TcpStream>> {
     let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
-    let mut result = tungstenite::accept(stream);
+    let mut result = tungstenite::accept_hdr(stream, refuse_foreign_page);
     loop {
         match result {
             Ok(ws) => return Some(ws),
@@ -178,6 +178,36 @@ fn accept(id: u64, stream: TcpStream) -> Option<WebSocket<TcpStream>> {
             }
         }
     }
+}
+
+/// Refuse the handshake of a page in a web browser that was not served from
+/// this machine.
+///
+/// TCI asks for no password, and this server is on by default with transmit
+/// allowed, so any web page open on this machine could otherwise dial
+/// `ws://127.0.0.1:50001` and key the transmitter (`trx:0,true;`). The browser
+/// cannot be stopped from opening the socket, but it always says which page is
+/// asking, in `Origin`; TCI's real clients are native programs and send none.
+/// A page served from loopback is allowed, so a local web tool still works; a
+/// foreign site that resolves its own name to 127.0.0.1 is not, because its
+/// `Origin` is still its own name.
+#[allow(clippy::result_large_err)]
+fn refuse_foreign_page(
+    req: &tungstenite::handshake::server::Request,
+    resp: tungstenite::handshake::server::Response,
+) -> Result<tungstenite::handshake::server::Response, tungstenite::handshake::server::ErrorResponse>
+{
+    let Some(origin) = req.headers().get("origin") else { return Ok(resp) };
+    let origin = origin.to_str().unwrap_or("");
+    if sdroxide_types::is_loopback_origin(origin) {
+        return Ok(resp);
+    }
+    warn!(origin, "refused a TCI connection from a web page not served by this machine");
+    let mut no = tungstenite::handshake::server::ErrorResponse::new(Some(
+        "TCI accepts connections from web pages on this machine only".into(),
+    ));
+    *no.status_mut() = tungstenite::http::StatusCode::FORBIDDEN;
+    Err(no)
 }
 
 /// Decode a client `TxAudio` packet to 48 kHz mono. Returns `None` for any

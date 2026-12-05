@@ -15265,6 +15265,11 @@ A few things worth knowing:
   there.
 - **No authentication.** TCI has none, which is why the default is localhost. On
   `0.0.0.0`, anyone who can reach the port can tune and key your transmitter.
+- **Web pages are turned away.** A page open in a web browser could otherwise
+  dial the server on localhost and key the transmitter, so a connection that
+  carries a browser's `Origin` is refused unless the page itself was served
+  from this machine (`localhost`, `127.0.0.1`, `::1`). Native programs —
+  WSJT-X, JTDX, MSHV, loggers — send no `Origin` and are not affected.
 - **The transmitter has one owner.** A second program asking to transmit while
   another is mid-over is refused, and keying up yourself (PTT, TUNE, or a
   digital-mode burst) always takes the transmitter back from a client.
@@ -16654,6 +16659,14 @@ sdroxide --server --port 4950
 The server opens the configured radio, streams spectrum and audio, and accepts a
 WebSocket control connection. The default port is **4950** and the default bind
 address is **this machine only** (`127.0.0.1`).
+
+Without a password, the browser connections the server takes are from pages
+on this machine only: a WebSocket from a page served by any other site — or by
+a foreign name that resolves to this machine — is refused, so a web page open
+in your browser cannot reach the radio through `localhost`. Native clients are
+not affected. With a password the sign-in is the protection, and a reverse
+proxy ([9.4](#94-behind-a-reverse-proxy-on-a-subpath)) works whatever it does
+to the `Host` header.
 
 To serve other machines, set a password first — see
 [§ 8.3](#83-sign-in-who-may-operate-the-station) — and then `server_bind` in

@@ -50,6 +50,50 @@ const MAX_ATTEMPTS: usize = 12;
 const NO_PASSWORD_SET: &str =
     "this station listens on the network and has no remote-access password set";
 
+/// Turn away a browser connection the station cannot tell from a foreign web
+/// page, while it asks for no password. `None` lets it through.
+///
+/// With a password the sign-in is the protection — a page from elsewhere does
+/// not have it, and the station's cookie is `SameSite=Strict` — so nothing is
+/// checked here, and a reverse proxy that rewrites `Host` keeps working. Without
+/// one the station listens on loopback only ([`crate::ServerError::OpenToNetwork`]),
+/// but any page open in a browser on this machine can still dial
+/// `ws://localhost:4950` and would be handed the radio, and the station's
+/// configuration with it. So then the request must name loopback as its host —
+/// a foreign name that resolves here is DNS rebinding — and a browser's `Origin`,
+/// when there is one, must be a page served from loopback too. A native client
+/// sends no `Origin` and is let through.
+pub(crate) fn refuse_foreign_page(
+    headers: &axum::http::HeaderMap,
+    gate: &AuthGate,
+) -> Option<axum::response::Response> {
+    use axum::http::header::{HOST, ORIGIN};
+    use axum::response::IntoResponse;
+    if !gate.open_without_sign_in() {
+        return None;
+    }
+    let text = |name| headers.get(name).map(|v| v.to_str().unwrap_or(""));
+    let host_ok = text(HOST).is_none_or(sdroxide_types::is_loopback_host);
+    let origin_ok = text(ORIGIN).is_none_or(sdroxide_types::is_loopback_origin);
+    if host_ok && origin_ok {
+        return None;
+    }
+    warn!(
+        host = text(HOST).unwrap_or(""),
+        origin = text(ORIGIN).unwrap_or(""),
+        "refused a WebSocket from a page not served by this machine; the station has no \
+         password, so only pages on loopback may connect"
+    );
+    Some(
+        (
+            axum::http::StatusCode::FORBIDDEN,
+            "this station has no remote-access password, so it accepts browser connections \
+             only from pages served by this machine",
+        )
+            .into_response(),
+    )
+}
+
 /// What a check came back with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Verdict {
@@ -262,6 +306,52 @@ mod tests {
             true,
         );
         assert!(!protected.open_without_sign_in());
+    }
+
+    /// A station with no password takes browser connections only from pages
+    /// on this machine; one with a password leaves that to the sign-in.
+    #[test]
+    fn a_page_from_elsewhere_is_refused_only_while_there_is_no_password() {
+        use axum::http::{HeaderMap, HeaderValue};
+        fn headers(host: Option<&'static str>, origin: Option<&'static str>) -> HeaderMap {
+            let mut h = HeaderMap::new();
+            if let Some(v) = host {
+                h.insert("host", HeaderValue::from_static(v));
+            }
+            if let Some(v) = origin {
+                h.insert("origin", HeaderValue::from_static(v));
+            }
+            h
+        }
+        let open = AuthGate::new(Some(Box::new(RemoteAccess::default)), false);
+        let protected = gate("", "pw");
+
+        for (host, origin) in [
+            (Some("localhost:4950"), None),
+            (Some("127.0.0.1:4950"), Some("http://127.0.0.1:4950")),
+            (Some("[::1]:4950"), Some("http://localhost:4950")),
+        ] {
+            assert!(
+                refuse_foreign_page(&headers(host, origin), &open).is_none(),
+                "{host:?} {origin:?}"
+            );
+        }
+        for (host, origin) in [
+            // A drive-by: some site's page dialling the station on loopback.
+            (Some("localhost:4950"), Some("https://evil.example")),
+            (Some("127.0.0.1:4950"), Some("null")),
+            // DNS rebinding: the page's own name, pointed at this machine.
+            (Some("evil.example:4950"), Some("http://evil.example:4950")),
+            (Some("evil.example:4950"), None),
+        ] {
+            let no = refuse_foreign_page(&headers(host, origin), &open);
+            assert_eq!(
+                no.map(|r| r.status()),
+                Some(axum::http::StatusCode::FORBIDDEN),
+                "{host:?} {origin:?}"
+            );
+            assert!(refuse_foreign_page(&headers(host, origin), &protected).is_none());
+        }
     }
 
     #[tokio::test]

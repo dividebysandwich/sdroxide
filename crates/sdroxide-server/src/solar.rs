@@ -334,6 +334,9 @@ pub async fn ws_route(
     headers: axum::http::HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Response {
+    if let Some(no) = crate::auth::refuse_foreign_page(&headers, &station.auth) {
+        return no;
+    }
     // The feed and the door, not a radio: this endpoint shows the sky over the
     // station, which is the same sky however many radios stand under it.
     let (hub, auth) = (station.solar.clone(), station.auth.clone());

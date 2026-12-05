@@ -465,3 +465,35 @@ fn spots_reach_the_engine_and_outlive_their_client() {
     b.send("SPOT_CLEAR;");
     assert!(spots_until(&srv, |s| s.is_empty()).is_some(), "clear reaches the engine");
 }
+
+/// A web page from another site is refused at the handshake, so it cannot key
+/// the transmitter; a native client (no `Origin`) and a page served from this
+/// machine are let in.
+#[test]
+fn a_web_page_from_elsewhere_cannot_connect() {
+    use tungstenite::client::IntoClientRequest;
+    let Some(srv) = serve(50094) else { return };
+    let dial = |origin: Option<&str>| {
+        let mut req = format!("ws://{}/", addr(50094)).into_client_request().unwrap();
+        if let Some(o) = origin {
+            req.headers_mut().insert("origin", o.parse().unwrap());
+        }
+        tungstenite::connect(req).map(|(ws, _)| ws)
+    };
+
+    for origin in ["https://evil.example", "http://127.0.0.1.evil.example", "null"] {
+        match dial(Some(origin)) {
+            Err(tungstenite::Error::Http(resp)) => {
+                assert_eq!(resp.status(), tungstenite::http::StatusCode::FORBIDDEN, "{origin}")
+            }
+            other => panic!("{origin}: expected a refusal, got {:?}", other.map(|_| ())),
+        }
+    }
+    // Counted from accept, so a refused one is on the books until its thread
+    // has given up on the handshake.
+    await_clients(&srv, 0);
+
+    let _native = dial(None).expect("a native client connects");
+    let _local = dial(Some("http://localhost:8080")).expect("a page on loopback connects");
+    await_clients(&srv, 2);
+}
