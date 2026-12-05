@@ -482,7 +482,14 @@ fn draw_ground(
     // it is the same for every cell.
     let cell_deg = lon_span / cols as f64;
     let land = crate::basemap::land().sampler(cell_deg);
+    #[cfg(not(target_arch = "wasm32"))]
     let relief = show_relief.then(|| crate::basemap::relief().sampler(cell_deg));
+    // The web client has no relief raster (see `basemap::RELIEF_AVAILABLE`).
+    #[cfg(target_arch = "wasm32")]
+    let relief: Option<crate::basemap::Sampler<'static>> = {
+        let _ = show_relief;
+        None
+    };
     let land_mag = land.magnification();
     let brightness = |c: Color32| u32::from(c.r()) + u32::from(c.g()) + u32::from(c.b());
     let light_map = brightness(map.sea) > brightness(map.land);

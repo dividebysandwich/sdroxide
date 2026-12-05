@@ -13,8 +13,11 @@ use crate::app::SdroxideApp;
 /// One row of the shared flat-map preference, usable in each setup grid.
 pub(in crate::app) fn map_relief_row(ui: &mut egui::Ui, relief: &mut bool) {
     ui.label(tr!("settings-ui-map-relief")).on_hover_text(tr!("settings-ui-map-relief", "hint"));
-    crate::chrome::checkbox(ui, relief, tr!("settings-ui-map-relief-show"))
-        .on_hover_text(tr!("settings-ui-map-relief", "hint"));
+    // Greyed in the web client, which carries no relief raster.
+    ui.add_enabled_ui(crate::basemap::RELIEF_AVAILABLE, |ui| {
+        crate::chrome::checkbox(ui, relief, tr!("settings-ui-map-relief-show"))
+            .on_hover_text(tr!("settings-ui-map-relief", "hint"));
+    });
     ui.end_row();
 }
 

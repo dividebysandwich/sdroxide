@@ -47,7 +47,12 @@ use std::sync::OnceLock;
 /// (1/12°): one-texel lines and small blobs rather than a filled region, so
 /// there is no contour to sharpen and the extra grid would only cost memory.
 pub(crate) const LAND_PNG: &[u8] = include_bytes!("../assets/earth/land.png");
+/// The shaded relief is 6 MB: native builds only, so the web client every
+/// browser downloads does not carry it for an option that is off by default.
+#[cfg(not(target_arch = "wasm32"))]
 const RELIEF_PNG: &[u8] = include_bytes!("../assets/earth/relief.png");
+/// Whether this build has [`relief`] to draw.
+pub const RELIEF_AVAILABLE: bool = cfg!(not(target_arch = "wasm32"));
 pub(crate) const BORDER_PNG: &[u8] = include_bytes!("../assets/earth/borders.png");
 pub(crate) const RIVER_PNG: &[u8] = include_bytes!("../assets/earth/rivers.png");
 /// Built-up urban areas — the shape the globe lights its night side with. Not
@@ -232,7 +237,9 @@ pub fn land() -> &'static Layer {
     LAND.get_or_init(|| Layer::build("land.png", LAND_PNG, MAX_DIM))
 }
 
-/// Natural Earth's shaded relief, sampled only inside the land mask.
+/// Natural Earth's shaded relief, sampled only inside the land mask. Native
+/// builds only — see [`RELIEF_AVAILABLE`].
+#[cfg(not(target_arch = "wasm32"))]
 pub fn relief() -> &'static Layer {
     static RELIEF: OnceLock<Layer> = OnceLock::new();
     RELIEF.get_or_init(|| Layer::build("relief.png", RELIEF_PNG, MAX_DIM))
@@ -382,7 +389,11 @@ pub fn prime() {
     #[cfg(not(target_arch = "wasm32"))]
     std::thread::spawn(|| {
         land();
-        relief();
+        // About 22 MB decoded, so only for an operator who has it switched on;
+        // switched on later, it is decoded on the first map that needs it.
+        if crate::theme::map_relief() {
+            relief();
+        }
         lines();
         cities();
     });
