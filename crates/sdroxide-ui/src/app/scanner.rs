@@ -348,9 +348,32 @@ impl SdroxideApp {
         egui::Grid::new("scan-pano-times").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
             ui.label(tr!("scanner-settles"));
             ui.add(
-                egui::DragValue::new(&mut cfg.dwell_ms).speed(5.0).range(40..=2000).suffix(" ms"),
+                egui::DragValue::new(&mut cfg.pano_settle_ms)
+                    .speed(5.0)
+                    .range(
+                        sdroxide_types::PANO_SETTLE_RANGE_MS.0
+                            ..=sdroxide_types::PANO_SETTLE_RANGE_MS.1,
+                    )
+                    .suffix(" ms"),
             )
             .on_hover_text(tr!("scanner-settles-hint"));
+            ui.end_row();
+
+            // After the settle time, this many frames summed at each place,
+            // each the same weight: the floor's spread follows from it.
+            // Why: HDZ 2026-11-30: "einschwingen und dann nach der wartezeit
+            //      die anzahl der rahmen, die es zu sammeln gilt".
+            ui.label(tr!("scanner-pano-frames"));
+            ui.horizontal(|ui| {
+                let (lo, hi) = sdroxide_types::PANO_FRAMES_RANGE;
+                ui.add(egui::DragValue::new(&mut cfg.pano_frames).speed(1.0).range(lo..=hi))
+                    .on_hover_text(tr!("scanner-pano-frames-hint"));
+                let db = sdroxide_types::pano_floor_spread_db(cfg.pano_frames);
+                ui.label(
+                    RichText::new(tr!("scanner-pano-frames-spread", db = format!("{db:.2}")))
+                        .weak(),
+                );
+            });
             ui.end_row();
 
             ui.label(tr!("scanner-pano-pause"));

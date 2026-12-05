@@ -667,6 +667,58 @@ pub fn slice_centers_shifted(
     out
 }
 
+/// Both looks of a Doppelblick in one sweep: the plain slices
+/// ([`slice_centers_with`]) and their twins from half a stride further on
+/// ([`slice_centers_shifted`]) in one ascending walk, each with the looks it
+/// belongs to (bit 0 plain, bit 1 shifted; a centre both share is visited
+/// once, for both). Neighbouring places alternate between the two looks, so
+/// the two looks at any frequency are taken a place or two apart rather than
+/// a whole sweep: what a station does in between (fading, a CW element, a
+/// burst) is mostly the same in both, and only the receiver's own moves.
+// Why: HDZ 2026-11-30: "und wir machen es ja mit zwei blickwinkeln die knapp
+//      übereinander liegen, richtig, wie willst du den doppelscan realisieren?"
+//      — the looks were a whole sweep (~10 s on 0–30 MHz) apart before.
+pub fn slice_centers_doppel(
+    lo: f64,
+    hi: f64,
+    span_hz: f64,
+    usable_half: f64,
+    stride: f64,
+) -> Vec<(f64, u8)> {
+    let plain = slice_centers_with(lo, hi, span_hz, usable_half, stride);
+    let twin = slice_centers_shifted(lo, hi, span_hz, usable_half, stride, true);
+    let mut all: Vec<(f64, u8)> =
+        plain.iter().map(|&c| (c, 1u8)).chain(twin.iter().map(|&c| (c, 2u8))).collect();
+    all.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut out: Vec<(f64, u8)> = Vec::with_capacity(all.len());
+    for (c, m) in all {
+        match out.last_mut() {
+            Some(last) if (last.0 - c).abs() < 1.0 => last.1 |= m,
+            _ => out.push((c, m)),
+        }
+    }
+    out
+}
+
+/// The two looks of a Doppelblick as one row: per bin the mean power of the
+/// two (in dB), or the one look that has the bin. A bin seen twice has its
+/// spread down by √2; what only one look sees comes out 3 dB lower, and
+/// [`drop_artifacts`] lowers the rest of it once the odds say so.
+pub fn mean_of_looks(a: &[f32], b: &[f32]) -> Vec<f32> {
+    a.iter()
+        .zip(b)
+        .map(|(&x, &y)| match (x.is_finite(), y.is_finite()) {
+            (true, true) => {
+                let p = 0.5 * (10f32.powf(x / 10.0) + 10f32.powf(y / 10.0));
+                10.0 * p.max(1e-30).log10()
+            }
+            (true, false) => x,
+            (false, true) => y,
+            (false, false) => f32::NAN,
+        })
+        .collect()
+}
+
 /// Note `center_hz` against every panorama bin of `lo..hi` a slice there
 /// writes (the same bins [`stitch_slice`] fills).
 pub fn mark_centers(
@@ -785,6 +837,44 @@ pub fn drop_artifacts(row: &mut [f32], odds: &[f32]) -> usize {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_looks_meet_in_their_mean_power() {
+        let row =
+            mean_of_looks(&[-100.0, -50.0, f32::NAN, f32::NAN], &[-100.0, -60.0, -80.0, f32::NAN]);
+        assert!((row[0] + 100.0).abs() < 1e-3);
+        let want = 10.0 * (0.5 * (1e-5f32 + 1e-6)).log10();
+        assert!((row[1] - want).abs() < 1e-3, "{}", row[1]);
+        assert_eq!(row[2], -80.0);
+        assert!(row[3].is_nan());
+    }
+
+    /// One sweep carries both looks: every plain centre and every shifted one
+    /// once, ascending, the two looks alternating, and each frequency of the
+    /// range seen by both.
+    #[test]
+    fn one_sweep_carries_both_looks_alternating() {
+        let (lo, hi, span) = (0.0, 30e6, 6e6);
+        let (uh, stride) = panorama_geometry(0.5);
+        let walk = slice_centers_doppel(lo, hi, span, uh, stride);
+        let plain = slice_centers_with(lo, hi, span, uh, stride);
+        let twin = slice_centers_shifted(lo, hi, span, uh, stride, true);
+        let has = |bit: u8| -> Vec<f64> {
+            walk.iter().filter(|(_, m)| m & bit != 0).map(|&(c, _)| c).collect()
+        };
+        assert_eq!(has(1), plain);
+        assert_eq!(has(2), twin);
+        assert!(walk.windows(2).all(|w| w[0].0 < w[1].0));
+        let only = |m: u8| m == 1 || m == 2;
+        assert!(walk.windows(2).all(|w| !(only(w[0].1) && w[0].1 == w[1].1)), "{walk:?}");
+        let usable = span * uh;
+        for f in (0..300).map(|i| lo + (i as f64 + 0.5) * (hi - lo) / 300.0) {
+            for bit in [1u8, 2] {
+                assert!(has(bit).iter().any(|c| (f - c).abs() <= usable), "{f} look {bit}");
+            }
+        }
+    }
+
     use super::*;
 
     #[test]

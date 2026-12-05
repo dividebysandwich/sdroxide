@@ -1830,7 +1830,11 @@ use sdroxide_types::{
 /// trailing `HfdlStatus`, so the browser and `--connect` see the decode log,
 /// stations, aircraft and ACARS instead of a panel stuck on DECODING OFF in
 /// front of a running decoder. A v233 client cannot decode the new variant.
-pub const PROTO_VERSION: u16 = 234;
+///
+/// v235: a panorama sums a set number of frames at each place. `ScannerConfig`
+/// gains `pano_frames` and `pano_settle_ms` after `pano_flatten`, which changes
+/// `Command::SetScannerConfig` and `ServerMsg::Scanner`.
+pub const PROTO_VERSION: u16 = 235;
 const VERSION_BYTE: u8 = 0x13;
 
 #[derive(Debug, thiserror::Error)]

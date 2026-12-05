@@ -101,6 +101,13 @@ pub struct SpectrumAnalyzer {
     drew_empty_flag: bool,
     alpha: f32,
     primed: bool,
+    /// A plain sum of power per bin, frame by frame, from [`Self::start_sum`]
+    /// on: a panorama reads exactly the frames it asked for, each weighing
+    /// the same, instead of the display's running average (whose length is
+    /// the spectrum speed's and whose oldest frames still carry the retune).
+    sum: Vec<f32>,
+    /// Frames in [`Self::sum`]; `None` while nothing is being summed.
+    sum_n: Option<u32>,
     peak_abs: f32,
     /// Whether [`Self::process`] scans every sample for the input peak.
     ///
@@ -442,6 +449,8 @@ impl SpectrumAnalyzer {
             drew_empty_flag: false,
             alpha: 1.0,
             primed: false,
+            sum: Vec::new(),
+            sum_n: None,
             peak_abs: 0.0,
             peak_track: false,
             seq: 0,
@@ -506,6 +515,7 @@ impl SpectrumAnalyzer {
         self.ra_last.clear();
         self.primed = false;
         self.peak_abs = 0.0;
+        self.sum_n = None;
     }
 
     /// Start (or stop) holding the per-bin peak between waterfall rows.
@@ -745,6 +755,12 @@ impl SpectrumAnalyzer {
             self.fft.process_with_scratch(&mut self.work, &mut self.scratch);
 
             let norm = 1.0 / (self.coherent_gain * self.coherent_gain);
+            if let Some(n) = self.sum_n.as_mut() {
+                for (a, z) in self.sum.iter_mut().zip(&self.work) {
+                    *a += z.norm_sqr() * norm;
+                }
+                *n += 1;
+            }
             let alpha = if self.primed { self.alpha } else { 1.0 };
             self.primed = true;
             // Two kernels rather than one with a branch inside: this runs
@@ -809,6 +825,36 @@ impl SpectrumAnalyzer {
         let p = self.peak_abs;
         self.peak_abs = 0.0;
         10.0 * (p + 1e-20).log10()
+    }
+
+    /// Start summing frames afresh ([`Self::summed`], [`Self::sum_db`]); the
+    /// running average goes on beside it. [`Self::reset`] stops it.
+    pub fn start_sum(&mut self) {
+        self.sum.clear();
+        self.sum.resize(self.fft_size, 0.0);
+        self.sum_n = Some(0);
+    }
+
+    /// Frames summed since [`Self::start_sum`]; 0 when not summing.
+    pub fn summed(&self) -> u32 {
+        self.sum_n.unwrap_or(0)
+    }
+
+    /// The mean of the summed frames in dBFS, frequency-ascending (DC
+    /// centered), as [`Self::spectrum_db`] lays it out; that one's running
+    /// average while no frame has been summed.
+    pub fn sum_db(&self, out: &mut Vec<f32>) {
+        let n = self.summed();
+        if n == 0 {
+            return self.spectrum_db(out);
+        }
+        out.clear();
+        out.reserve(self.fft_size);
+        let half = self.fft_size / 2;
+        let k = 1.0 / n as f32;
+        for &p in self.sum[half..].iter().chain(&self.sum[..half]) {
+            out.push(10.0 * (p * k + 1e-20).log10());
+        }
     }
 
     /// Averaged spectrum in dBFS, frequency-ascending (DC centered).
@@ -1040,6 +1086,28 @@ mod tests {
         let f = an.make_frame(0.0, rate, -120.0, 0.0, an.fft_size(), None);
         let sum: f32 = f.bins.iter().map(|&b| -120.0 + f32::from(b) * 120.0 / 255.0).sum();
         sum / f.bins.len() as f32
+    }
+
+    /// The sum counts exactly the frames it was fed, its mean sits where the
+    /// running average of the same steady noise sits, and a reset (a retune)
+    /// ends it.
+    #[test]
+    fn a_sum_takes_the_frames_it_was_fed_and_a_reset_ends_it() {
+        let (fft, rate) = (1024, 48_000.0);
+        let mut an = SpectrumAnalyzer::with_hop_div(fft, rate, 1.0, 1);
+        let x = noise(fft * 200);
+        an.process(&x[..fft * 100]);
+        assert_eq!(an.summed(), 0);
+        an.start_sum();
+        an.process(&x[fft * 100..fft * 164]);
+        assert_eq!(an.summed(), 64);
+        let (mut sum, mut avg) = (Vec::new(), Vec::new());
+        an.sum_db(&mut sum);
+        an.spectrum_db(&mut avg);
+        let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
+        assert!((mean(&sum) - mean(&avg)).abs() < 0.5, "{} vs {}", mean(&sum), mean(&avg));
+        an.reset();
+        assert_eq!(an.summed(), 0);
     }
 
     /// One noise with a carrier in it, four resolutions. With a reference the
