@@ -446,6 +446,7 @@ impl SdroxideApp {
         can_send: bool,
     ) {
         let target = self.atchat_target();
+        let remote = self.ctrl.engine_is_remote();
         ui.horizontal_wrapped(|ui| {
             ui.label(
                 RichText::new(tr!("atchat-transfers")).strong().size(10.5).color(theme::CYAN()),
@@ -461,15 +462,32 @@ impl SdroxideApp {
             )
             .on_hover_text(tr!("atchat-sent-file-follows-active-chat"));
             crate::chrome::row_tail(ui, |ui| {
-                let clicked = tx_gated(ui, can_send, |ui| {
-                    crate::chrome::chip(
-                        ui,
-                        false,
-                        RichText::new(tr!("atchat-send-file")).size(10.0),
-                    )
-                })
-                .on_hover_text(tr!("atchat-send-file-image-over-air"))
-                .clicked();
+                // The file is read on the machine with the radio, so a remote
+                // client — whose picker shows its own disk — cannot send one;
+                // the station refuses the path rather than reading its own
+                // file of that name.
+                let clicked = if remote {
+                    ui.add_enabled_ui(false, |ui| {
+                        crate::chrome::chip(
+                            ui,
+                            false,
+                            RichText::new(tr!("atchat-send-file")).size(10.0),
+                        )
+                    })
+                    .inner
+                    .on_disabled_hover_text(tr!("atchat-send-file-remote"));
+                    false
+                } else {
+                    tx_gated(ui, can_send, |ui| {
+                        crate::chrome::chip(
+                            ui,
+                            false,
+                            RichText::new(tr!("atchat-send-file")).size(10.0),
+                        )
+                    })
+                    .on_hover_text(tr!("atchat-send-file-image-over-air"))
+                    .clicked()
+                };
                 // Native file picker only — the browser client has no
                 // filesystem dialog here, same as the log-import button.
                 #[cfg(not(target_arch = "wasm32"))]

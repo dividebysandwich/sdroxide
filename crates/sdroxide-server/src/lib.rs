@@ -17,6 +17,7 @@
 
 mod auth;
 mod probe;
+mod remote_policy;
 mod session;
 mod session_cookie;
 mod signin;

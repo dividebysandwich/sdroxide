@@ -2758,6 +2758,7 @@ impl SdroxideApp {
                     &self.relay_devices,
                     io.relay_apply,
                     io.relay_test,
+                    self.ctrl.engine_is_remote(),
                 );
             }
             SettingsTab::Ui => {

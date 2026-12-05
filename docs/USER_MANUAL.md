@@ -16902,6 +16902,18 @@ typed and said no.
 
   The buttons grey out briefly while an earlier question is still out; the far
   end answers one at a time, so a bus scan cannot interrupt the radio.
+- **A few settings belong to the computer, not the radio, and stay there.**
+  A remote client can see them but not change them; a change is refused with a
+  notice saying so, and the rest of the settings it came with are applied:
+  - the T/R switch's **external command** lines (they run programs on that
+    machine — the command *link* can still be chosen, and runs the commands
+    the station already has);
+  - the **picture folders** where received SSTV and weather-fax pictures are
+    saved;
+  - the RX-888's **firmware file**;
+  - AtCHAT's **send file**, which reads the file on the radio's machine — a
+    remote client's file picker shows its own disk, so the button is disabled
+    there.
 - **One client at a time.** A second connection is refused with a "server busy"
   message.
 - **If the link drops**, the client dials again by itself. It shows what went

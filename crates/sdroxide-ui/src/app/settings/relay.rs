@@ -39,6 +39,7 @@ pub(in crate::app) fn settings_relay_tab(
     devices: &[RelayDevice],
     apply: &mut bool,
     test: &mut Option<u8>,
+    remote: bool,
 ) {
     ui.label(
         RichText::new(tr!("settings-relay-transmit-receive-switch"))
@@ -164,21 +165,27 @@ pub(in crate::app) fn settings_relay_tab(
         }
 
         if cfg.link == RelayLink::Command {
+            // Programs on the station's computer: shown to a remote client,
+            // never edited by one (the station keeps its own anyway).
             ui.label(tr!("settings-relay-transmit"));
-            crate::chrome::field(
-                ui,
-                egui::TextEdit::singleline(&mut cfg.tx_cmd)
-                    .desired_width(260.0)
-                    .hint_text("usbrelay 1_1=1"),
-            );
+            ui.add_enabled_ui(!remote, |ui| {
+                crate::chrome::field(
+                    ui,
+                    egui::TextEdit::singleline(&mut cfg.tx_cmd)
+                        .desired_width(260.0)
+                        .hint_text("usbrelay 1_1=1"),
+                )
+            });
             ui.end_row();
             ui.label(tr!("settings-relay-receive"));
-            crate::chrome::field(
-                ui,
-                egui::TextEdit::singleline(&mut cfg.rx_cmd)
-                    .desired_width(260.0)
-                    .hint_text("usbrelay 1_1=0"),
-            );
+            ui.add_enabled_ui(!remote, |ui| {
+                crate::chrome::field(
+                    ui,
+                    egui::TextEdit::singleline(&mut cfg.rx_cmd)
+                        .desired_width(260.0)
+                        .hint_text("usbrelay 1_1=0"),
+                )
+            });
             ui.end_row();
         }
     });
@@ -193,6 +200,9 @@ pub(in crate::app) fn settings_relay_tab(
 
     if cfg.link == RelayLink::Command {
         ui.add_space(4.0);
+        if remote {
+            ui.label(RichText::new(tr!("settings-relay-commands-remote")).weak());
+        }
         ui.label(
             RichText::new(tr!("settings-relay-starting-program-costs-unpredictable-amount")).weak(),
         );
@@ -675,6 +685,7 @@ mod tests {
                         &[],
                         &mut false,
                         &mut None,
+                        false,
                     );
                 },
             );

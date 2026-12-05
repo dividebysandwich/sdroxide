@@ -507,7 +507,20 @@ async fn run_session(
             };
             match decode::<ClientMsg>(&bytes) {
                 Ok(ClientMsg::Command(cmd)) => {
-                    let _ = shared.cmd_tx.send(cmd);
+                    let (cmd, refused) = {
+                        let latest = shared.latest.lock().unwrap();
+                        crate::remote_policy::admit(cmd, &latest)
+                    };
+                    if let Some(cmd) = cmd {
+                        let _ = shared.cmd_tx.send(cmd);
+                    }
+                    // To this client alone: it is the one that asked.
+                    if let Some(why) = refused {
+                        warn!(radio = shared.id, "remote command limited: {why}");
+                        if let Some(s) = shared.session.lock().unwrap().as_ref() {
+                            let _ = s.reliable.try_send(ServerMsg::Notice(Some(why)));
+                        }
+                    }
                 }
                 Ok(ClientMsg::MicFrame { payload, .. }) => {
                     let n = match tx_codec {

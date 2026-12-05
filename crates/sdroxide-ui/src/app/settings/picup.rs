@@ -39,6 +39,19 @@ impl crate::app::SdroxideApp {
     ) {
         net_heading(ui, &tr!("settings-folders-heading"));
         note(ui, &tr!("settings-folders-explain"), crate::theme::gray(140));
+        // A path on the station's disk, which a remote client may look at but
+        // not move: the station refuses the change (see the server's
+        // `remote_policy`).
+        if self.ctrl.engine_is_remote() {
+            let mut sstv = edit.sstv.clone();
+            let mut wefax = edit.wefax.clone();
+            ui.add_enabled_ui(false, |ui| {
+                net_row(ui, &tr!("settings-folders-sstv"), &mut sstv, 320.0);
+                net_row(ui, &tr!("settings-folders-wefax"), &mut wefax, 320.0);
+            });
+            note(ui, &tr!("settings-folders-remote"), crate::theme::gray(140));
+            return;
+        }
         net_row(ui, &tr!("settings-folders-sstv"), &mut edit.sstv, 320.0);
         if edit.is_ignored(ImageKind::Sstv) {
             note(ui, &tr!("settings-folders-not-absolute"), RED);
