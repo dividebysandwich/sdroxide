@@ -6737,3 +6737,23 @@ ism-ledger-skipped = { $skipped } nicht dekodiert: Zeitbudget überschritten —
 ism-ledger-truncated = (nur Anfang)
 ism-ledger-make-decoder = Dekoder daraus machen
 ism-ledger-copy-flex = Flex-Spec kopieren
+
+topbar-changed-cw-peak = CW-Peak
+
+topbar-caption-cw-peak = CW-Peak
+
+topbar-apf-width = Breite
+
+topbar-apf-gain = Anhebung
+
+topbar-apf-off-hover = CW-Peakfilter (APF) — hebt das Signal auf der CW-Tonhöhe über das Rauschen und die Nachbarn. Zum Öffnen klicken
+
+topbar-apf-on-hover = CW-Peakfilter: { $width } Hz breit, hebt die Tonhöhe um { $gain } dB an. Für die Einstellungen klicken
+
+topbar-apf-hint = Auf der CW-Tonhöhe zentriert und folgt ihr. Vor der AGC; die Decoder hören das Signal weiterhin so, wie es ankam.
+
+topbar-apf-rig-audio-hover = CW-Peakfilter — nicht bei diesem Funkgerät: Sie hören das Audio des Geräts selbst, und der Filter arbeitet auf dem hier demodulierten Audio
+
+topbar-apf-on = an
+
+topbar-apf-remembered = Gemerkt für { $mode } — jeder Modus behält seinen eigenen.

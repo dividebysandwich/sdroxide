@@ -6180,3 +6180,23 @@ settings-radio-perseus-below-1-5-mhz = Réception seule. En dessous de 1,5 MHz, 
 settings-radio-dither-hover = Dithering matériel dans le CAN : un peu de bruit ajouté pour que ses bits de poids faible restent linéaires. Arrêté pour une bande silencieuse, activé pour une mesure plus propre.
 
 settings-radio-preamp-hover = Le préamplificateur du CAN — le second étage de gain du récepteur, environ 10 dB. Arrêté sauf si une bande silencieuse l'exige : il monte le plancher de bruit avec le signal.
+
+topbar-changed-cw-peak = pic CW
+
+topbar-caption-cw-peak = Pic CW
+
+topbar-apf-width = largeur
+
+topbar-apf-gain = gain
+
+topbar-apf-off-hover = Filtre de pic CW (APF) — fait ressortir le signal à la tonalité CW au-dessus du bruit et des stations voisines. Cliquez pour ouvrir
+
+topbar-apf-on-hover = Filtre de pic CW : { $width } Hz de large, la tonalité relevée de { $gain } dB. Cliquez pour ses réglages
+
+topbar-apf-hint = Centré sur la tonalité CW et la suit. Avant l'AGC ; les décodeurs entendent toujours le signal tel qu'il est arrivé.
+
+topbar-apf-rig-audio-hover = Filtre de pic CW — pas sur cette radio : vous entendez l'audio du poste lui-même, et le filtre agit sur l'audio démodulé ici
+
+topbar-apf-on = activé
+
+topbar-apf-remembered = Mémorisé pour { $mode } — chaque mode garde le sien.

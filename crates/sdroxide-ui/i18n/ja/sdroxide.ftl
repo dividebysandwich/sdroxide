@@ -6121,3 +6121,23 @@ settings-radio-perseus-below-1-5-mhz = 受信専用です。1.5 MHz より下で
 settings-radio-dither-hover = ADC のハードウェア・ディザリング。下位ビットを線形に保つため少しノイズを加えます。静かなバンドではオフ、よりきれいな測定ではオン。
 
 settings-radio-preamp-hover = ADC のプリアンプ。受信機の 2 段目の増幅で、約 10 dB。静かなバンドで必要でなければオフ。信号と一緒にノイズフロアも上がります。
+
+topbar-changed-cw-peak = CWピーク
+
+topbar-caption-cw-peak = CWピーク
+
+topbar-apf-width = 幅
+
+topbar-apf-gain = 持ち上げ
+
+topbar-apf-off-hover = CWピークフィルター（APF）— CWピッチの信号をノイズや近接局より持ち上げます。クリックで開きます
+
+topbar-apf-on-hover = CWピークフィルター：幅 { $width } Hz、ピッチを { $gain } dB 持ち上げ。クリックで設定
+
+topbar-apf-hint = CWピッチを中心にし、ピッチに追従します。AGCの前段。デコーダーは届いたままの信号を受け取ります。
+
+topbar-apf-rig-audio-hover = CWピークフィルター — この無線機では使えません。聞こえているのは無線機自身の音声で、フィルターはここで復調した音声に働きます
+
+topbar-apf-on = オン
+
+topbar-apf-remembered = { $mode } 用に記憶されました。モードごとに別々に保持されます。

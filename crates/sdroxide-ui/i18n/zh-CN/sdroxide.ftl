@@ -6106,3 +6106,23 @@ settings-radio-perseus-below-1-5-mhz = 仅接收。1.5 MHz 以下预选器会自
 settings-radio-dither-hover = ADC 的硬件抖动：加入一点噪声，使最低位保持线性。安静的波段关闭，更干净的测量开启。
 
 settings-radio-preamp-hover = ADC 的前置放大器——接收机的第二级增益，约 10 dB。除非安静的波段需要，否则关闭：它会随信号一起抬高噪声底。
+
+topbar-changed-cw-peak = CW 峰值
+
+topbar-caption-cw-peak = CW 峰值
+
+topbar-apf-width = 宽度
+
+topbar-apf-gain = 提升
+
+topbar-apf-off-hover = CW 峰值滤波器（APF）：把 CW 音调上的信号提升到噪声和邻近信号之上。点击展开
+
+topbar-apf-on-hover = CW 峰值滤波器：宽 { $width } Hz，将音调提升 { $gain } dB。点击查看设置
+
+topbar-apf-hint = 以 CW 音调为中心并跟随它。位于 AGC 之前；解码器仍然听到原始信号。
+
+topbar-apf-rig-audio-hover = CW 峰值滤波器 — 此电台不可用：您听到的是电台自身的音频，而滤波器作用于这里解调的音频
+
+topbar-apf-on = 开
+
+topbar-apf-remembered = 已为 { $mode } 记住：每种模式各自保存。

@@ -25,7 +25,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-use crate::{AgcMode, Mode, NrLevel};
+use crate::{AgcMode, CwPeak, Mode, NrLevel};
 
 /// The values a mode starts with, and what the operator has changed them to.
 ///
@@ -87,6 +87,9 @@ pub struct ModeProfile {
     pub sk_filter_after_nr: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sk_filter_boost_db: Option<f32>,
+    /// The CW peak filter — see [`crate::RxState::cw_peak`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cw_peak: Option<CwPeak>,
 }
 
 /// Float equality by representation, for [`ModeProfile::trim_against`].
@@ -122,6 +125,7 @@ impl ModeProfile {
             && self.sk_filter_width.is_none()
             && self.sk_filter_after_nr.is_none()
             && self.sk_filter_boost_db.is_none()
+            && self.cw_peak.is_none()
     }
 
     /// This profile with `base` filling in every field it does not speak to.
@@ -148,6 +152,7 @@ impl ModeProfile {
             sk_filter_width: self.sk_filter_width.or(base.sk_filter_width),
             sk_filter_after_nr: self.sk_filter_after_nr.or(base.sk_filter_after_nr),
             sk_filter_boost_db: self.sk_filter_boost_db.or(base.sk_filter_boost_db),
+            cw_peak: self.cw_peak.or(base.cw_peak),
         }
     }
 
@@ -221,6 +226,9 @@ impl ModeProfile {
         {
             self.sk_filter_boost_db = None;
         }
+        if self.cw_peak == default.cw_peak {
+            self.cw_peak = None;
+        }
     }
 
     /// Whether the live settings of `rx` all match this profile.
@@ -249,6 +257,7 @@ impl ModeProfile {
             && self.sk_filter_width.is_none_or(|v| v == rx.sk_filter_width)
             && self.sk_filter_after_nr.is_none_or(|v| v == rx.sk_filter_after_nr)
             && self.sk_filter_boost_db.is_none_or(|v| same(v, rx.sk_filter_boost_db))
+            && self.cw_peak.is_none_or(|v| v == rx.cw_peak)
     }
 
     /// Write every field this profile has an opinion about into `rx`.
@@ -319,6 +328,9 @@ impl ModeProfile {
         }
         if let Some(v) = self.sk_filter_boost_db {
             rx.sk_filter_boost_db = v;
+        }
+        if let Some(v) = self.cw_peak {
+            rx.cw_peak = v.clamped();
         }
     }
 }
@@ -575,6 +587,30 @@ mod tests {
         assert_eq!(json, r#"{"modes":{"Usb":{"auto_notch":true}}}"#);
         let back: ModeProfiles = serde_json::from_str(&json).unwrap();
         assert_eq!(back, profiles);
+    }
+
+    /// The CW peak filter is remembered for CW like the notch: stored only
+    /// once it differs from the mode's own, read back from the file, and
+    /// forgotten when it is put back.
+    #[test]
+    fn the_cw_peak_is_a_per_mode_setting() {
+        let default = Mode::Cw.default_profile();
+        let peak = crate::CwPeak { on: true, width_hz: 50.0, gain_db: 10.0 };
+        let mut over = ModeProfile { cw_peak: Some(peak), ..Default::default() };
+        over.trim_against(&default);
+        assert_eq!(over.cw_peak, Some(peak));
+        let mut profiles = ModeProfiles::default();
+        profiles.set(Mode::Cw, over);
+        let json = serde_json::to_string(&profiles).unwrap();
+        let back: ModeProfiles = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.effective(Mode::Cw).cw_peak, Some(peak));
+        let mut rx = crate::RxState::with_mode(Mode::Cw);
+        back.effective(Mode::Cw).apply_to(&mut rx);
+        assert_eq!(rx.cw_peak, peak);
+        let mut gone = over;
+        gone.cw_peak = default.cw_peak;
+        gone.trim_against(&default);
+        assert!(gone.is_empty());
     }
 
     #[test]

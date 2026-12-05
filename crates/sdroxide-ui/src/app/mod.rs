@@ -602,6 +602,8 @@ pub struct SdroxideApp {
     navtex_open: Option<usize>,
     nr_popup_since: Option<f64>,
     rec_popup_since: Option<f64>,
+    /// Fade clock for the CW peak (APF) popup, like `tone_popup_since`.
+    apf_popup_since: Option<f64>,
     /// When the running MP3 recording should stop, Unix UTC seconds, and the
     /// preset in **seconds** that asked for it — armed by the REC popup's
     /// "quick clip" and "stop after" chips. UI-owned: the engine's
@@ -1884,6 +1886,7 @@ impl SdroxideApp {
             navtex_open: None,
             nr_popup_since: None,
             rec_popup_since: None,
+            apf_popup_since: None,
             recording_stop_at: None,
             rec_clip: None,
             rec_gate_s: None,

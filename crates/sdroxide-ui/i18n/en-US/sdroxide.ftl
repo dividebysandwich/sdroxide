@@ -6999,3 +6999,23 @@ ism-ledger-skipped = { $skipped } not decoded: over the time budget — raise mi
 ism-ledger-truncated = (start only)
 ism-ledger-make-decoder = Make a decoder from this
 ism-ledger-copy-flex = Copy the flex spec
+
+topbar-changed-cw-peak = CW peak
+
+topbar-caption-cw-peak = CW peak
+
+topbar-apf-width = width
+
+topbar-apf-gain = lift
+
+topbar-apf-off-hover = CW peak filter (APF) — lifts the signal at the CW pitch above the noise and its neighbours. Click to open
+
+topbar-apf-on-hover = CW peak filter: { $width } Hz wide, lifting the pitch { $gain } dB. Click for its settings
+
+topbar-apf-hint = Centred on the CW pitch and follows it. Ahead of the AGC; the decoders still hear the signal as it arrived.
+
+topbar-apf-rig-audio-hover = CW peak filter — not on this radio: what you hear is the rig's own audio, and the filter works on audio demodulated here
+
+topbar-apf-on = on
+
+topbar-apf-remembered = Remembered for { $mode } — each mode keeps its own.
