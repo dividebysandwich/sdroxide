@@ -2726,6 +2726,7 @@ impl SdroxideApp {
             self.state.rx[0].agc == AgcMode::Off,
             self.state.rx[0].mode,
             self.elad_monitor_chips(),
+            self.heard_audio_is_the_rigs(),
         )
     }
 
@@ -3215,7 +3216,11 @@ impl SdroxideApp {
         let rx_gains = self.rx_gains();
         let bar_gains = self.bar_gains();
         let front_chips = self.front_chips();
-        let chips = rx_chips(self.state.rx[0].mode, self.elad_monitor_chips());
+        let chips = rx_chips(
+            self.state.rx[0].mode,
+            self.elad_monitor_chips(),
+            self.heard_audio_is_the_rigs(),
+        );
         // A menu column wraps its rows and is as wide as the menu around it,
         // so there is nothing to balance there: the run stays whole, under the
         // squelch rail, in the order it has always had.
@@ -8542,7 +8547,9 @@ fn bw_chip_hint(mode: Mode, lo: f32, hi: f32) -> String {
 /// the mode itself brings — a subcarrier to read, a tone to gate on.
 ///
 /// `mic` adds the FDM-DUO's MIC A chip right of REC (see [`RxChip::Mic`]).
-fn rx_chips(mode: Mode, mic: bool) -> Vec<RxChip> {
+/// `rig_audio` is a rig whose own demodulated audio is what is heard, where
+/// the CW peak filter would have nothing to work on and its chip no room.
+fn rx_chips(mode: Mode, mic: bool, rig_audio: bool) -> Vec<RxChip> {
     // MONO is not among them: it is the *recording's* channel layout, and it
     // now sits beside the recording controls it belongs to, inside the REC
     // popup (issue #217). That is also one chip fewer on a strip that has to
@@ -8567,7 +8574,7 @@ fn rx_chips(mode: Mode, mic: bool) -> Vec<RxChip> {
     }
     // The CW peak filter in CW alone, where there is a pitch to peak on. Ahead
     // of MUTE too, beside the other things done to the audio.
-    if mode == Mode::Cw {
+    if mode == Mode::Cw && !rig_audio {
         let at = chips.iter().position(|c| *c == RxChip::Mute).unwrap_or(chips.len());
         chips.insert(at, RxChip::Apf);
     }
@@ -8632,6 +8639,7 @@ impl RxRows {
 /// whose receive row is already full lifts nothing and is laid out exactly as
 /// before; a bare one comes out a third narrower, which is often the
 /// difference between the strip packing into two rows and taking a third.
+#[allow(clippy::too_many_arguments)]
 fn rx_rows(
     ui: &egui::Ui,
     rails: &[String],
@@ -8640,6 +8648,7 @@ fn rx_rows(
     agc_off: bool,
     mode: Mode,
     mic: bool,
+    rig_audio: bool,
 ) -> RxRows {
     let g = MODULE_ROW_SPACING;
     // The Vol and SQL rails, which is what the box's stretch lengthens — so
@@ -8688,7 +8697,8 @@ fn rx_rows(
     // Then the run itself. Each chip is priced at its widest label, so the box
     // does not breathe as a decode comes and goes (see [`RxChip::width_label`])
     // and the run does not re-break under the operator's cursor.
-    let chips: Vec<f32> = rx_chips(mode, mic).iter().map(|c| g + c.width(ui)).collect();
+    let chips: Vec<f32> =
+        rx_chips(mode, mic, rig_audio).iter().map(|c| g + c.width(ui)).collect();
     let all: f32 = chips.iter().sum();
     // Ties keep a chip where it is, so the layout every rig has always had —
     // the whole run under the SQL rail — is what comes back unless lifting a
@@ -11365,7 +11375,7 @@ mod tests {
         let vfo = chip_row_w(ui, &vfo_chip_labels(true, false)).max(vfo_offsets_w(ui, true))
             + 2.0 * crate::chrome::MODULE_MARGIN_X
             + 4.0;
-        let rx = rx_rows(ui, &[], &[], false, false, mode, false).w()
+        let rx = rx_rows(ui, &[], &[], false, false, mode, false, true).w()
             + 2.0 * crate::chrome::MODULE_MARGIN_X
             + 4.0;
         // A CAT rig modulates our audio, so a digital mode there draws the
@@ -11526,7 +11536,7 @@ mod tests {
         ctx.run_ui(input, |ui| {
             let mut boxes = cat_rig_strip_boxes(ui, Mode::Lsb);
             // The receive box an SDR draws, in place of the CAT rig's.
-            let rx = rx_rows(ui, &["Gain".to_string()], &[], true, true, Mode::Lsb, false).w()
+            let rx = rx_rows(ui, &["Gain".to_string()], &[], true, true, Mode::Lsb, false, false).w()
                 + 2.0 * crate::chrome::MODULE_MARGIN_X
                 + 4.0;
             boxes[3] = StripBox { w: rx, flex: 2.0, max_w: rx + RAIL_STRETCH_MAX };
@@ -11576,7 +11586,7 @@ mod tests {
             let range: &[&[&str]] = &[FrontChip::RX888_VGA_RANGE.labels];
             for agc_off in [false, true] {
                 let rx_w = |rails: &[String], front: &[&[&str]]| {
-                    rx_rows(ui, rails, front, true, agc_off, Mode::Lsb, false).w()
+                    rx_rows(ui, rails, front, true, agc_off, Mode::Lsb, false, false).w()
                         + 2.0 * crate::chrome::MODULE_MARGIN_X
                         + 4.0
                 };
@@ -12333,8 +12343,8 @@ mod tests {
                             // reserved for them, so the rows are laid out here
                             // at the same figure.
                             ui.spacing_mut().slider_width = LEVEL_RAIL_W;
-                            let rows = rx_rows(ui, &rails, front, decim, agc_off, mode, false);
-                            let chips = rx_chips(mode, false);
+                            let rows = rx_rows(ui, &rails, front, decim, agc_off, mode, false, false);
+                            let chips = rx_chips(mode, false, false);
                             let (mut vol, mut db) = (0.5f32, -88.8f32);
                             // The deepest threshold, which is the longest the
                             // readout beside the rail reads.
@@ -12470,7 +12480,7 @@ mod tests {
     #[test]
     fn every_mode_keeps_room_for_the_defaults_chip() {
         for mode in Mode::ALL {
-            assert_eq!(rx_chips(mode, false).last(), Some(&RxChip::Defaults), "{mode:?}");
+            assert_eq!(rx_chips(mode, false, false).last(), Some(&RxChip::Defaults), "{mode:?}");
         }
     }
 
