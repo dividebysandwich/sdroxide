@@ -22,13 +22,6 @@ use std::time::Instant;
 pub struct Counters {
     pub audio_packets: u64,
     pub audio_bytes: u64,
-    /// Audio datagrams that arrived and were thrown away as repeats of a
-    /// sequence already delivered. Counted apart from `audio_packets` so a
-    /// stalled stream tells "the radio stopped sending" from "we stopped
-    /// taking it" (#904).
-    pub audio_duplicates: u64,
-    /// Audio-stream datagrams that carried data but did not parse as audio.
-    pub audio_unparsed: u64,
     pub civ_frames: u64,
     pub scope_sweeps: u64,
     pub sent: u64,
@@ -106,14 +99,6 @@ impl Trace {
         g.counters.audio_bytes += bytes as u64;
     }
 
-    pub fn audio_duplicates(&self, n: u64) {
-        self.lock().counters.audio_duplicates += n;
-    }
-
-    pub fn audio_unparsed(&self) {
-        self.lock().counters.audio_unparsed += 1;
-    }
-
     pub fn sent(&self) {
         self.lock().counters.sent += 1;
     }
@@ -150,14 +135,11 @@ impl Trace {
         }
         out.push_str("\n--- counters ---\n");
         out.push_str(&format!(
-            "packets sent      {}\naudio packets     {} ({} bytes)\n\
-             audio dropped     {} as duplicates, {} unreadable\nCI-V frames in    {}\n\
+            "packets sent      {}\naudio packets     {} ({} bytes)\nCI-V frames in    {}\n\
              scope sweeps      {}\nresend asked of us {}\nresend we asked   {} ({} sequences)\n",
             c.sent,
             c.audio_packets,
             c.audio_bytes,
-            c.audio_duplicates,
-            c.audio_unparsed,
             c.civ_frames,
             c.scope_sweeps,
             c.retransmit_in,

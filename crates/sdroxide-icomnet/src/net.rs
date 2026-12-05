@@ -119,11 +119,6 @@ pub enum Error {
          earlier session; waiting a minute, or powering the radio off and on, clears it"
     )]
     StreamsSilent,
-    #[error(
-        "the radio stopped sending audio ({0:?} without any) while the rest of the \
-         session carried on — reconnecting"
-    )]
-    AudioStalled(Duration),
     #[error("the session hit a bug ({0}) — please attach the session trace to a report")]
     Internal(String),
 }
@@ -429,19 +424,6 @@ impl SessionThread {
         let mut civ_ready = false;
         let mut civ_overflowed = false;
         let mut audio_ready = false;
-        // When the last audio payload was delivered, and the stall in progress
-        // if there is one: where it began and the duplicate count at that
-        // moment. A field report of a waterfall that froze while the CI-V kept
-        // coming (#904) is only readable if the trace says when the audio
-        // stopped and what the audio socket was receiving instead.
-        let mut last_audio: Option<Instant> = None;
-        let mut audio_stall: Option<(Instant, u64)> = None;
-        // When the audio stream first answered, and when we last sent it
-        // transmit audio: together with `last_audio`, the clock that
-        // `AUDIO_LOST` runs against.
-        let mut audio_up_at: Option<Instant> = None;
-        let mut last_tx_audio: Option<Instant> = None;
-        let mut last_audio_inner: u16 = 0;
         let mut rate_window = Instant::now();
         let mut rate_frames: u32 = 0;
         let mut pcm = Vec::<f32>::with_capacity(4096);
@@ -706,32 +688,13 @@ impl SessionThread {
                         // keeps transmit working on a radio that skips one.
                         Event::IAmHere | Event::Ready => {
                             audio_ready = true;
-                            audio_up_at.get_or_insert_with(Instant::now);
                             worked = true;
                         }
                         Event::Data => {
                             worked = true;
                             audio_ready = true;
-                            audio_up_at.get_or_insert_with(Instant::now);
                             if let Some(payload) = proto::parse_audio_data(&buf) {
                                 self.trace.audio_packet(payload.len());
-                                // The server's own audio counter, big-endian,
-                                // apart from the packet sequence: a server that
-                                // restarts its audio resets this one.
-                                let inner = u16::from_be_bytes([buf[0x12], buf[0x13]]);
-                                if let Some((since, dups_then)) = audio_stall.take() {
-                                    self.trace.note(format!(
-                                        "audio: back after {:.1} s, seq {:#06x}, audio counter \
-                                         {:#06x} (was {:#06x}); {} dropped as duplicates meanwhile",
-                                        since.elapsed().as_secs_f64(),
-                                        proto::u16_at(&buf, 6),
-                                        inner,
-                                        last_audio_inner,
-                                        self.trace.counters().audio_duplicates - dups_then,
-                                    ));
-                                }
-                                last_audio = Some(Instant::now());
-                                last_audio_inner = inner;
                                 pcm.clear();
                                 proto::decode_pcm(codec, payload, &mut pcm);
                                 rate_frames += pcm.len() as u32;
@@ -744,62 +707,11 @@ impl SessionThread {
                                         break;
                                     }
                                 }
-                            } else {
-                                self.trace.audio_unparsed();
-                                if self.trace.counters().audio_unparsed <= 5 {
-                                    self.trace.note(format!(
-                                        "audio: unreadable datagram, {} bytes: {}",
-                                        buf.len(),
-                                        hex_head(&buf, 24)
-                                    ));
-                                }
                             }
                         }
                         Event::Disconnect => break 'session Err(Error::Closed),
                         _ => worked = true,
                     }
-                }
-
-                let dups = a.take_duplicates();
-                if dups > 0 {
-                    self.trace.audio_duplicates(dups);
-                }
-                if let Some(t) = last_audio
-                    && audio_stall.is_none()
-                    && t.elapsed() >= AUDIO_STALL
-                {
-                    audio_stall = Some((t, self.trace.counters().audio_duplicates));
-                    self.trace.note(format!(
-                        "audio: nothing for {:.1} s (last seq {}, audio counter {:#06x}); \
-                         the audio port last heard from {:.1} s ago, CI-V {:.1} s ago",
-                        t.elapsed().as_secs_f64(),
-                        a.rx_high().map_or("none".into(), |q| format!("{q:#06x}")),
-                        last_audio_inner,
-                        a.quiet_for().as_secs_f64(),
-                        last_civ_data.elapsed().as_secs_f64(),
-                    ));
-                }
-
-                // A radio that has stopped sending audio for good. The
-                // X6100's built-in wfview server does (#904): its capture
-                // dies on the first overrun and nothing in that session brings
-                // it back, while pings and CI-V carry on, so the session looks
-                // healthy and the waterfall sits frozen. A new session reopens
-                // the capture, so end this one and let the source reconnect.
-                // Measured from the last audio — or from the stream coming up,
-                // for one that never delivered any — and never while we are
-                // transmitting, when a radio may have nothing to send back.
-                let quiet_from =
-                    [last_audio, audio_up_at, last_tx_audio].into_iter().flatten().max();
-                if let Some(t) = quiet_from
-                    && t.elapsed() >= AUDIO_LOST
-                {
-                    self.trace.note(format!(
-                        "audio: nothing for {:.1} s with the session otherwise up; \
-                         ending it so that it is reopened",
-                        t.elapsed().as_secs_f64()
-                    ));
-                    break 'session Err(Error::AudioStalled(AUDIO_LOST));
                 }
 
                 // Transmit whatever the engine has queued — but not before the
@@ -819,7 +731,6 @@ impl SessionThread {
                         let p = proto::audio_data(chunk, next_seq(&mut audio_inner), x, y);
                         a.send_tracked(p);
                     }
-                    last_tx_audio = Some(Instant::now());
                     worked = true;
                 }
                 a.tick();
@@ -1021,21 +932,6 @@ impl SessionThread {
         })
     }
 }
-
-/// The first `n` bytes of a datagram as hex, for the trace.
-fn hex_head(b: &[u8], n: usize) -> String {
-    b.iter().take(n).map(|x| format!("{x:02x}")).collect::<Vec<_>>().join(" ")
-}
-
-/// How long the audio may pause before the trace says so. A healthy stream
-/// delivers every 10–20 ms; a second is a stall, not jitter.
-const AUDIO_STALL: Duration = Duration::from_secs(1);
-
-/// How long the audio may stay silent before the session is ended so it can be
-/// reopened. Every Icom streams audio continuously once the stream is open —
-/// silence included — so two seconds of nothing is a dead stream, not a quiet
-/// band; and it is longer than any burst a WiFi link loses and then resends.
-const AUDIO_LOST: Duration = Duration::from_secs(2);
 
 /// Say goodbye on all three streams, giving the token back so the radio does
 /// not hold the session open for the next client.

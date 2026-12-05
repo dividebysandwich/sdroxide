@@ -18360,16 +18360,12 @@ the full detail.
   audio-band panadapter
   ([§6.2.2](#622-cat-radios-serial-control--usb-audio)). A wrong address is
   silent — frequency stops working along with everything else.
-- **Over the network** (stock firmware 1.1.7 or later, its wfview server on):
-  pick [Icom LAN](#6210-icom-lan-network-radios) with the radio's address and
-  the server's user name and password. It introduces itself as an IC-705.
-  The radio's server stops sending receive audio after anything from a moment
-  to about 40 seconds, and nothing short of a new connection brings it back —
-  its audio capture does not recover from the first overrun on the radio's
-  CPU (issue #904). sdroxide notices two seconds without audio, says
-  *Radio disconnected — reconnecting…* and connects again, so the waterfall
-  and decoders keep going with a gap of a few seconds each time; expect the
-  odd FT8 period to be lost. Over USB the X6100 has none of this.
+- **Over the network:** the stock firmware's built-in wfview server stops
+  sending receive audio after anything from a moment to about 40 seconds, and
+  only a new connection brings it back (issue #904). sdroxide does not work
+  around it; use USB, or
+  [TCI](#624-tci-network-expertsdr3-and-thetis) on OpenX6X00 firmware, which
+  runs the radio on its receive audio.
 
 ### 15.3 Icom over USB (IC-7300 and family)
 
