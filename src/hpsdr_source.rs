@@ -834,6 +834,12 @@ impl IqSource for HpsdrSource {
     }
 
     fn current_antenna(&self) -> String {
+        // Only once the IO board has answered: `io_rx_input` is set on every
+        // Protocol 1 Hermes-Lite, and an HL2 without the board would otherwise
+        // report, and the per-band memory store, an input it does not have.
+        if !self.rx.as_ref().is_some_and(|rx| rx.tuner_status().io_board_present) {
+            return String::new();
+        }
         self.io_rx_input.map_or_else(String::new, |i| i.label().to_string())
     }
 
