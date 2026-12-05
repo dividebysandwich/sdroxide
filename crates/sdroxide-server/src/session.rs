@@ -58,6 +58,61 @@ fn msg(m: &ServerMsg) -> Message {
     Message::Binary(encode(m).expect("encode").into())
 }
 
+/// How long one write to the client may stay blocked before the session is
+/// given up as dead.
+///
+/// A client that keeps its socket open but stops reading it (a browser tab
+/// put to sleep, a laptop lid closed, a phone that dropped off Wi-Fi without
+/// a FIN) still has its kernel acknowledging with a zero window, so the TCP
+/// connection never errors and `send` just waits, forever. Meanwhile the
+/// reliable lane fills to its 256 and the pump drops, and logs, every update
+/// after that: tens of lines a second for as long as the tab sleeps. And the
+/// single-client slot stays taken, so the operator's other device is told
+/// Busy until the server restarts.
+///
+/// This is the allowance for an ordinary message: a meter, a state update, a
+/// 1024-bin spectrum frame. A large one gets more, see [`send_timeout`].
+/// Ending the session costs a client that wakes up little: it redials by
+/// itself and is greeted with the whole cached state.
+pub(crate) const SEND_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// The slowest link a large message is still allowed to cross, in bytes a
+/// second: 8 KiB/s, 64 kbit/s. A picture (SSTV, WEFAX, RIFP, the picture
+/// store's files) goes out as one message of up to several megabytes, and on
+/// a slow link whose socket is already full of spectrum and audio, just
+/// handing it to the kernel can take minutes. Without this a session that is
+/// working would be cut off in the middle of a picture, and lose it.
+const SLOWEST_LINK_BPS: u64 = 8 * 1024;
+
+/// How long one message may take to write: [`SEND_TIMEOUT`], plus the time
+/// its size needs at [`SLOWEST_LINK_BPS`].
+fn send_timeout(m: &Message) -> Duration {
+    let len = match m {
+        Message::Binary(b) => b.len(),
+        Message::Text(t) => t.len(),
+        _ => 0,
+    } as u64;
+    SEND_TIMEOUT + Duration::from_secs(len / SLOWEST_LINK_BPS)
+}
+
+/// Writes one message to the client. `false` means the session is over:
+/// either the socket failed, or the client has not taken this message within
+/// [`send_timeout`].
+async fn send_within<S>(ws_tx: &mut S, m: Message, radio: u32) -> bool
+where
+    S: futures_util::Sink<Message> + Unpin,
+{
+    let limit = send_timeout(&m);
+    match tokio::time::timeout(limit, ws_tx.send(m)).await {
+        Ok(Ok(())) => true,
+        Ok(Err(_)) => false,
+        Err(_) => {
+            warn!(radio, "client has not read its socket for {limit:?}; ending the session");
+            false
+        }
+    }
+}
+
 async fn session(
     mut socket: WebSocket,
     shared: Arc<Shared>,
@@ -391,15 +446,15 @@ async fn run_session(
                         // sitting in the reliable lane, and the client would
                         // never hear why it was let go.
                         while let Ok(m) = rel_rx.try_recv() {
-                            if ws_tx.send(msg(&m)).await.is_err() { break; }
+                            if !send_within(&mut ws_tx, msg(&m), shared.id).await { break; }
                         }
                         break;
                     };
-                    if ws_tx.send(msg(&m)).await.is_err() { break; }
+                    if !send_within(&mut ws_tx, msg(&m), shared.id).await { break; }
                 }
                 m = rel_rx.recv() => {
                     let Some(m) = m else { break };
-                    if ws_tx.send(msg(&m)).await.is_err() { break; }
+                    if !send_within(&mut ws_tx, msg(&m), shared.id).await { break; }
                 }
                 changed = wide_rx.changed() => {
                     if changed.is_err() { break; }
@@ -407,7 +462,7 @@ async fn run_session(
                     if let Some(f) = frame {
                         if f.seq != last_wide_seq {
                             last_wide_seq = f.seq;
-                            if ws_tx.send(msg(&ServerMsg::WideSpectrum(f))).await.is_err() { break; }
+                            if !send_within(&mut ws_tx, msg(&ServerMsg::WideSpectrum(f)), shared.id).await { break; }
                         }
                     }
                 }
@@ -417,7 +472,7 @@ async fn run_session(
                     if let Some(f) = frame {
                         if f.seq != last_spectrum_seq {
                             last_spectrum_seq = f.seq;
-                            if ws_tx.send(msg(&ServerMsg::Spectrum(f))).await.is_err() { break; }
+                            if !send_within(&mut ws_tx, msg(&ServerMsg::Spectrum(f)), shared.id).await { break; }
                         }
                     }
                 }
@@ -535,5 +590,73 @@ async fn run_session(
     tokio::select! {
         _ = sender => {}
         _ = receiver => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+
+    /// A socket whose peer has stopped reading: the write never completes and
+    /// never fails, which is what a sleeping browser tab looks like from here.
+    struct Stalled;
+
+    impl futures_util::Sink<Message> for Stalled {
+        type Error = ();
+        fn poll_ready(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), ()>> {
+            Poll::Pending
+        }
+        fn start_send(self: Pin<&mut Self>, _: Message) -> Result<(), ()> {
+            Ok(())
+        }
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), ()>> {
+            Poll::Pending
+        }
+        fn poll_close(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), ()>> {
+            Poll::Pending
+        }
+    }
+
+    fn frame() -> Message {
+        Message::Binary(vec![0u8; 16].into())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_client_that_stops_reading_ends_the_session() {
+        let start = tokio::time::Instant::now();
+        assert!(!send_within(&mut Stalled, frame(), 1).await);
+        assert_eq!(start.elapsed(), SEND_TIMEOUT);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_large_message_gets_time_for_a_slow_link() {
+        // A 2 MB picture: 20 s plus 256 s at 64 kbit/s.
+        let picture = Message::Binary(vec![0u8; 2 * 1024 * 1024].into());
+        assert_eq!(send_timeout(&picture), Duration::from_secs(20 + 256));
+        let start = tokio::time::Instant::now();
+        assert!(!send_within(&mut Stalled, picture, 1).await);
+        assert_eq!(start.elapsed(), Duration::from_secs(276));
+        // ...while anything up to 8 KiB keeps the plain allowance.
+        assert_eq!(send_timeout(&frame()), SEND_TIMEOUT);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_client_that_reads_keeps_it() {
+        let mut sink = futures_util::sink::drain();
+        let start = tokio::time::Instant::now();
+        for _ in 0..100 {
+            assert!(send_within(&mut sink, frame(), 1).await);
+        }
+        assert_eq!(start.elapsed(), Duration::ZERO);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_write_ends_it_at_once() {
+        let mut sink = futures_util::sink::drain()
+            .sink_map_err(|_| ())
+            .with(|_: Message| futures_util::future::ready(Err::<Message, ()>(())));
+        assert!(!send_within(&mut sink, frame(), 1).await);
     }
 }

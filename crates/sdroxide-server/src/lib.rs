@@ -565,6 +565,7 @@ impl Station {
             cmd_tx: r.cmd_tx,
             latest: Mutex::new(Latest::default()),
             session: Mutex::new(None),
+            reliable_drops: Mutex::new(ReliableDrops::default()),
             busy: AtomicBool::new(false),
             mic_tx: Mutex::new(r.mic_tx),
             spectrum_rx,
@@ -618,6 +619,9 @@ pub(crate) struct Shared {
     pub cmd_tx: crossbeam_channel::Sender<Command>,
     pub latest: Mutex<Latest>,
     pub session: Mutex<Option<SessionTx>>,
+    /// What the reliable lane has refused since that was last reported. See
+    /// [`ReliableDrops`].
+    pub reliable_drops: Mutex<ReliableDrops>,
     pub busy: AtomicBool,
     pub mic_tx: Mutex<rtrb::Producer<f32>>,
     pub spectrum_rx: watch::Receiver<Option<SpectrumFrame>>,
@@ -1019,6 +1023,10 @@ fn pump(
             audio_dropped = 0;
             audio_dropped_at = std::time::Instant::now();
         }
+        let summary = shared.reliable_drops.lock().unwrap().due(std::time::Instant::now());
+        if let Some(summary) = summary {
+            warn!(radio = shared.id, "reliable lane full; dropped {summary}");
+        }
         // Bound the accumulator against pathological stalls.
         if mono.len() > 48_000 {
             let cut = mono.len() - 4_800;
@@ -1406,7 +1414,10 @@ fn handle_event(shared: &Shared, ev: RadioEvent) {
                 // log there is no way to tell those two apart afterwards
                 // (issue #443).
                 let dropped = e.into_inner();
-                warn!("reliable lane full; dropping {}", msg_kind(&dropped));
+                let kind = msg_kind(&dropped);
+                if shared.reliable_drops.lock().unwrap().count(&kind, std::time::Instant::now()) {
+                    warn!(radio = shared.id, "reliable lane full; dropping {kind}");
+                }
             }
         }
     }
@@ -1415,6 +1426,58 @@ fn handle_event(shared: &Shared, ev: RadioEvent) {
     // said what it is has just changed the name it appears under.
     if renamed && let Some(station) = shared.station.upgrade() {
         station.announce_roster();
+    }
+}
+
+/// The reliable lane's drops, counted by kind between reports.
+///
+/// A client that stops draining its socket makes the lane refuse every update
+/// the pump produces, 20-odd a second, nearly all of them meters and skimmer
+/// spots. One warning per message made that tens of lines a second for as
+/// long as the client was stalled. So the first drop of a burst is still
+/// logged at once, naming its kind, and the rest are tallied and reported at
+/// most every [`ReliableDrops::PERIOD`], still by kind, so that a notice or a
+/// spot that exists only once can be told from a meter that comes again
+/// (issue #443).
+#[derive(Default)]
+pub(crate) struct ReliableDrops {
+    counts: std::collections::BTreeMap<String, u32>,
+    /// When the current burst's report period started; `None` between bursts.
+    since: Option<std::time::Instant>,
+}
+
+impl ReliableDrops {
+    pub const PERIOD: Duration = Duration::from_secs(5);
+
+    /// Counts one drop. `true` when it starts a burst and should be logged on
+    /// its own; otherwise it waits for [`Self::due`].
+    fn count(&mut self, kind: &str, now: std::time::Instant) -> bool {
+        if self.since.is_none() {
+            self.since = Some(now);
+            return true;
+        }
+        *self.counts.entry(kind.to_string()).or_default() += 1;
+        false
+    }
+
+    /// The tally, once a period has passed since the burst started or was
+    /// last reported: "N in 5s (Meters 110, Spots 1)". A period with nothing
+    /// to report ends the burst, so the next drop is logged at once again.
+    fn due(&mut self, now: std::time::Instant) -> Option<String> {
+        let since = self.since?;
+        let elapsed = now.duration_since(since);
+        if elapsed < Self::PERIOD {
+            return None;
+        }
+        if self.counts.is_empty() {
+            self.since = None;
+            return None;
+        }
+        let total: u32 = self.counts.values().sum();
+        let kinds: Vec<String> = self.counts.iter().map(|(k, n)| format!("{k} {n}")).collect();
+        self.counts.clear();
+        self.since = Some(now);
+        Some(format!("{total} in {}s ({})", elapsed.as_secs(), kinds.join(", ")))
     }
 }
 
@@ -1665,5 +1728,48 @@ mod listen_addr_tests {
                 "{bad:?}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod reliable_drops_tests {
+    use super::ReliableDrops;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn the_first_drop_is_logged_and_the_rest_tallied() {
+        let t0 = Instant::now();
+        let mut d = ReliableDrops::default();
+        assert!(d.count("Meters", t0), "the first drop of a burst is logged on its own");
+        for _ in 0..110 {
+            assert!(!d.count("Meters", t0));
+        }
+        assert!(!d.count("Spots", t0));
+        assert_eq!(d.due(t0 + Duration::from_secs(4)), None, "not before the period");
+        assert_eq!(
+            d.due(t0 + Duration::from_secs(5)).as_deref(),
+            Some("111 in 5s (Meters 110, Spots 1)")
+        );
+    }
+
+    #[test]
+    fn a_quiet_period_ends_the_burst() {
+        let t0 = Instant::now();
+        let mut d = ReliableDrops::default();
+        assert!(d.count("Meters", t0));
+        assert!(!d.count("Meters", t0));
+        assert!(d.due(t0 + Duration::from_secs(5)).is_some());
+        // Nothing more for a period: nothing to say, and the next drop is
+        // logged at once again.
+        assert_eq!(d.due(t0 + Duration::from_secs(10)), None);
+        assert!(d.count("Notice", t0 + Duration::from_secs(11)));
+    }
+
+    #[test]
+    fn a_single_drop_is_reported_once() {
+        let t0 = Instant::now();
+        let mut d = ReliableDrops::default();
+        assert!(d.count("Notice", t0));
+        assert_eq!(d.due(t0 + Duration::from_secs(5)), None, "already logged; no summary");
     }
 }
