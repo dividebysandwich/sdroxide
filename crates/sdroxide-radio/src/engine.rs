@@ -1200,7 +1200,6 @@ impl RxChain {
             d.set_stereo_enabled(stereo_allowed(rx));
             d.set_fm_decrackle(rx.fm_decrackle, rx.fm_deemph, rx.fm_decrackle_dip);
             d.set_sam_sideband(rx.sam_sideband, rx.sam_mrc_tau_s);
-            d.set_sam_mem_boost(rx.sam_mem_boost);
         }
         let audio_rate =
             self.demod.as_ref().map(|d| d.audio_rate()).unwrap_or_else(|| self.ddc.out_rate());
@@ -1248,7 +1247,6 @@ impl RxChain {
         demod.set_stereo_enabled(stereo_allowed(rx));
         demod.set_fm_decrackle(rx.fm_decrackle, rx.fm_deemph, rx.fm_decrackle_dip);
         demod.set_sam_sideband(rx.sam_sideband, rx.sam_mrc_tau_s);
-        demod.set_sam_mem_boost(rx.sam_mem_boost);
         let stereo = demod.take_side(&mut self.side_buf);
         // The decoder's tap, taken *before* the AGC.
         //
@@ -9764,16 +9762,6 @@ impl Engine {
                     p.sam_sideband = Some(sideband);
                     p.sam_mrc_tau_s = Some(tau_s);
                 });
-            }
-            SetSamMemBoost { rx, boost } => {
-                let (lo, hi) = sdroxide_types::SAM_MEM_BOOST_RANGE;
-                let boost = if boost.is_finite() {
-                    boost.clamp(lo, hi)
-                } else {
-                    sdroxide_types::SAM_MEM_DEFAULT_BOOST
-                };
-                self.state.rx[rx.index()].sam_mem_boost = boost;
-                self.remember_mode_setting(rx, |p| p.sam_mem_boost = Some(boost));
             }
             SetHumFilter { rx, on } => {
                 self.state.rx[rx.index()].hum_filter = on;

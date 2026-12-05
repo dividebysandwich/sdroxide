@@ -99,18 +99,25 @@ fn sdrplay_rate_label(hz: f64) -> String {
 }
 
 /// Whether anything in the NR picker works on this receiver's audio: an
-/// engine, HUM or SK, DECRACKLE in NFM, MRC in SAM — each only where it acts.
+/// engine, HUM or SK, DECRACKLE in NFM — each only where it acts. SAM-MRC is
+/// a mode now, read off the band/mode chip.
 /// DE-EMPH is not counted: it is the receiver's match to the transmitter's
 /// pre-emphasis, on by default, not noise reduction.
 // Why: HDZ 2026-11-29: "der NR chip muss hell werden, wenn irgendwas in ihm an
 //      ist, auch ein Filter".
 fn nr_menu_works(rx: &sdroxide_types::RxState) -> bool {
-    use sdroxide_types::SamSideband as S;
     rx.noise_reduction.is_on()
         || rx.hum_filter
         || rx.sk_filter
         || (rx.mode == Mode::Nfm && rx.fm_decrackle)
-        || (rx.mode == Mode::Sam && matches!(rx.sam_sideband, S::Mrc | S::MrcNr | S::MrcMem))
+}
+
+/// Whether the receiver runs SAM-MRC: SAM with its sidebands combined by MRC.
+/// The engine knows it as SAM with a sideband mode; the operator sees a mode
+/// of its own (see [`sam_mrc_chip`]).
+fn sam_mrc_on(rx: &sdroxide_types::RxState) -> bool {
+    use sdroxide_types::SamSideband as S;
+    rx.mode == Mode::Sam && matches!(rx.sam_sideband, S::Mrc | S::MrcNr)
 }
 
 /// Width of the sub-receiver box at its design size.
@@ -1871,7 +1878,10 @@ impl SdroxideApp {
 
     /// The band/mode chip's label, e.g. `20m · USB`.
     fn band_mode_label(&self) -> String {
-        format!("{} · {}", self.state.band.label(), self.state.rx[0].mode.label())
+        let rx = &self.state.rx[0];
+        let mode =
+            if sam_mrc_on(rx) { tr!("topbar-sam-mrc-chip") } else { rx.mode.label().to_string() };
+        format!("{} · {}", self.state.band.label(), mode)
     }
 
     /// The name of the stored memory channel the active VFO is parked on, if
@@ -4646,61 +4656,6 @@ impl SdroxideApp {
                     r.fm_deemph = deemph;
                     r.fm_decrackle_dip = dip;
                     cmds.push(Command::SetFmDecrackle { rx: RxId::Main, on, deemph, dip });
-                }
-            });
-        });
-
-        // SAM: its own row, greyed out outside SAM. One switch and one rail.
-        // MRC on is MRC+NR, with the pattern memory added as far as Grad says;
-        // off is classic SAM (both sidebands, equal weight). Grad 0 runs
-        // MRC+NR itself, so the memory's 0.5 s look-ahead is not paid while
-        // nothing is filled: the rail crossing 0 swaps MRC+NR and MRC+MEM.
-        // DSB as a choice of its own, USB, LSB, plain MRC and the τ steps left
-        // the row; the engine keeps every mode, so a state saved on one of
-        // them still plays and shows MRC off until it is clicked.
-        // Why: HDZ 2026-11-16: "die SAM-Implementation ist nicht gut, machst du
-        //      das als Toggle-Knopf"; "0.2 sek wäre universell".
-        // Why: HDZ 2026-11-29: "ich benutze dsb, usb, lsb eigentlich nie,
-        //      mrc-NR und MRCMEM sind doch durch den amount regler ineinander
-        //      geführt"; "je einfacher desto besser, weil die leute klicken
-        //      meist nur einen filter ein und aus, und wenn er hilft ist es gut".
-        crate::chrome::menu_caption(ui, &tr!("topbar-sam-sideband"));
-        let sam = self.state.rx[0].mode == Mode::Sam;
-        ui.add_enabled_ui(sam, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                use sdroxide_types::SamSideband as S;
-                let now = self.state.rx[0].sam_sideband;
-                let boost = self.state.rx[0].sam_mem_boost;
-                let on = matches!(now, S::Mrc | S::MrcNr | S::MrcMem);
-                let with_memory = |b: f32| if b > 0.0 { S::MrcMem } else { S::MrcNr };
-                let mut want = None;
-                if crate::chrome::chip(ui, on, tr!("topbar-sam-mrc-chip"))
-                    .on_hover_text(tr!("topbar-sam-mrc-hint"))
-                    .clicked()
-                {
-                    want = Some(if on { S::Both } else { with_memory(boost) });
-                }
-                ui.add_enabled_ui(on, |ui| {
-                    let (lo, hi) = sdroxide_types::SAM_MEM_BOOST_RANGE;
-                    let mut b = boost;
-                    ui.label(tr!("topbar-sam-mem-boost"));
-                    if crate::chrome::slider(ui, Slider::new(&mut b, lo..=hi).fixed_decimals(1))
-                        .on_hover_text(tr!("topbar-sam-mem-boost-hint"))
-                        .changed()
-                    {
-                        self.state.rx[0].sam_mem_boost = b; // optimistic echo
-                        cmds.push(Command::SetSamMemBoost { rx: RxId::Main, boost: b });
-                        if with_memory(b) != now {
-                            want = Some(with_memory(b));
-                        }
-                    }
-                });
-                if let Some(sideband) = want {
-                    let tau_s = sdroxide_types::SAM_MRC_DEFAULT_TAU_S;
-                    let r = &mut self.state.rx[0]; // optimistic echo
-                    r.sam_sideband = sideband;
-                    r.sam_mrc_tau_s = tau_s;
-                    cmds.push(Command::SetSamSideband { rx: RxId::Main, sideband, tau_s });
                 }
             });
         });
@@ -9273,14 +9228,23 @@ fn band_mode_menu(
         .iter()
         .flat_map(|(_, modes)| modes.iter())
         .map(|m| crate::chrome::chip_grid_min_width(ui, m.label()))
+        .chain(
+            (tab == ModeTab::of(Mode::Sam))
+                .then(|| crate::chrome::chip_grid_min_width(ui, &tr!("topbar-sam-mrc-chip"))),
+        )
         .fold(0.0, f32::max)
         + 6.0;
     for &(sub, modes) in tab.groups() {
         if let Some(sub) = sub {
             digi_group_caption(ui, &sub.caption());
         }
-        crate::chrome::chip_grid(ui, modes.len(), mode_w, |ui, i, size| {
-            mode_chip(ui, modes[i], mode, state, size, station_tx, cmds);
+        // SAM-MRC stands right behind SAM as a chip of its own.
+        let mrc_at = modes.iter().position(|m| *m == Mode::Sam).map(|p| p + 1);
+        let n = modes.len() + usize::from(mrc_at.is_some());
+        crate::chrome::chip_grid(ui, n, mode_w, |ui, i, size| match mrc_at {
+            Some(at) if i == at => sam_mrc_chip(ui, mode, state, size, station_tx, cmds),
+            Some(at) if i > at => mode_chip(ui, modes[i - 1], mode, state, size, station_tx, cmds),
+            _ => mode_chip(ui, modes[i], mode, state, size, station_tx, cmds),
         });
     }
     if tab == ModeTab::Utility {
@@ -9326,12 +9290,20 @@ fn mode_chip(
 ) {
     let why = state.mode_unavailable(m);
     let tx = station_tx.then(|| m.transmits());
-    let resp = crate::chrome::chip_mode(ui, why.is_none(), cur == m, m.label(), size, tx);
+    // SAM is lit as classic SAM only; with MRC on, SAM-MRC is.
+    let mrc = sam_mrc_on(&state.rx[0]);
+    let lit = cur == m && !(m == Mode::Sam && mrc);
+    let resp = crate::chrome::chip_mode(ui, why.is_none(), lit, m.label(), size, tx);
     let resp = match why {
         Some(why) => resp.on_disabled_hover_text(why),
         None => late_mode_tip(resp, m),
     };
     if !resp.clicked() {
+        return;
+    }
+    if m == Mode::Sam {
+        // SAM is classic SAM, whatever SAM-MRC left in the mode's profile.
+        set_sam(cur, false, cmds);
         return;
     }
     if cur == m && has_curtain(m) {
@@ -9341,6 +9313,56 @@ fn mode_chip(
     } else {
         cmds.push(Command::SetMode { rx: RxId::Main, mode: m });
     }
+}
+
+/// SAM-MRC's chip in the MODE grid, behind SAM's: SAM with its sidebands
+/// combined by maximal-ratio combining and the noise measured per sideband
+/// taken out. A mode to the operator; to the engine SAM with a sideband mode,
+/// so it needs no mode, protocol or profile of its own and shares SAM's
+/// passband, AGC and band stack.
+// Why: HDZ 2026-12-01: "die frage ist ob es gerechtwertig wäre sam-MRC im
+//      hauptmenü also modus und nicht als filter zu verkaufen", "ja mach
+//      schlanke lösung", "es nutzt sonst keiner, der das nicht kennt" — the
+//      chip had sat in the NR picker's Filters row, greyed out in every mode
+//      but SAM.
+// Why one switch and no Grad: HDZ 2026-11-29: "je einfacher desto besser,
+//      weil die leute klicken meist nur einen filter ein und aus"; 2026-12-01:
+//      "mach doch das mrc nur an und aus, den grad brauchen wir doch nicht
+//      mehr", "der mem specher kann weg".
+fn sam_mrc_chip(
+    ui: &mut egui::Ui,
+    cur: Mode,
+    state: &RadioState,
+    size: egui::Vec2,
+    station_tx: bool,
+    cmds: &mut Vec<Command>,
+) {
+    let why = state.mode_unavailable(Mode::Sam);
+    let tx = station_tx.then(|| Mode::Sam.transmits());
+    let lit = sam_mrc_on(&state.rx[0]);
+    let label = tr!("topbar-sam-mrc-chip");
+    let resp = crate::chrome::chip_mode(ui, why.is_none(), lit, &label, size, tx);
+    let resp = match why {
+        Some(why) => resp.on_disabled_hover_text(why),
+        None => late_tip(resp, || tr!("topbar-sam-mrc-hint")),
+    };
+    if resp.clicked() && !lit {
+        set_sam(cur, true, cmds);
+    }
+}
+
+/// Into SAM, classic or with MRC: the mode where it is not SAM yet, then the
+/// sideband mode, which overrides whatever the mode's profile brought.
+fn set_sam(cur: Mode, mrc: bool, cmds: &mut Vec<Command>) {
+    use sdroxide_types::SamSideband as S;
+    if cur != Mode::Sam {
+        cmds.push(Command::SetMode { rx: RxId::Main, mode: Mode::Sam });
+    }
+    cmds.push(Command::SetSamSideband {
+        rx: RxId::Main,
+        sideband: if mrc { S::MrcNr } else { S::Both },
+        tau_s: sdroxide_types::SAM_MRC_DEFAULT_TAU_S,
+    });
 }
 
 /// The modes that bring their own panel down over the waterfall — the digi
@@ -9392,12 +9414,18 @@ const MODE_TIP_DELAY_S: f32 = 3.0;
 /// [`MODE_TIP_DELAY_S`]. Asks for the one repaint that shows it, since a
 /// resting pointer sends no events.
 fn late_mode_tip(resp: egui::Response, m: Mode) -> egui::Response {
+    late_tip(resp, || mode_tip(m))
+}
+
+/// [`late_mode_tip`] for any text: shown once the pointer has rested for
+/// [`MODE_TIP_DELAY_S`].
+fn late_tip(resp: egui::Response, text: impl FnOnce() -> String) -> egui::Response {
     if !resp.hovered() {
         return resp;
     }
     let still = resp.ctx.input(|i| i.pointer.time_since_last_movement());
     if still >= MODE_TIP_DELAY_S {
-        resp.on_hover_text(mode_tip(m))
+        resp.on_hover_text(text())
     } else {
         resp.ctx
             .request_repaint_after(std::time::Duration::from_secs_f32(MODE_TIP_DELAY_S - still));
@@ -11907,6 +11935,23 @@ mod tests {
 
     /// The menu opens on the tab of the mode in use; a tab picked by hand
     /// stays while that mode does, and gives way when the mode changes.
+    #[test]
+    fn sam_and_sam_mrc_chips_set_the_mode_then_the_sideband() {
+        use sdroxide_types::SamSideband as S;
+        let sideband = |cmds: &[Command]| match cmds.last() {
+            Some(Command::SetSamSideband { sideband, .. }) => Some(*sideband),
+            _ => None,
+        };
+        let mut cmds = Vec::new();
+        set_sam(Mode::Usb, true, &mut cmds);
+        assert!(matches!(cmds[0], Command::SetMode { mode: Mode::Sam, .. }));
+        assert_eq!(sideband(&cmds), Some(S::MrcNr));
+        let mut cmds = Vec::new();
+        set_sam(Mode::Sam, false, &mut cmds);
+        assert_eq!(cmds.len(), 1, "already in SAM: the sideband alone");
+        assert_eq!(sideband(&cmds), Some(S::Both));
+    }
+
     #[test]
     fn mode_tab_follows_the_current_mode() {
         let ctx = egui::Context::default();

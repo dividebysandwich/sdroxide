@@ -1820,7 +1820,12 @@ use sdroxide_types::{
 /// by the resolution shift. A v231 client draws its dB axis from its own
 /// levels and fits against the moved floor, so it mislabels the axis and
 /// compounds the shift.
-pub const PROTO_VERSION: u16 = 232;
+///
+/// v233: SAM's pattern memory (MRC+MEM) removed. `SamSideband` loses `MrcMem`
+/// (its tail), `RxState` loses `sam_mem_boost` (its tail) and `Command` loses
+/// `SetSamMemBoost` (its tail); `RxState` rides whole inside `RadioState`, so a
+/// v232 peer reads the state out of step.
+pub const PROTO_VERSION: u16 = 233;
 const VERSION_BYTE: u8 = 0x13;
 
 #[derive(Debug, thiserror::Error)]

@@ -419,13 +419,47 @@ popup with three sections:
 
   | Tab | Modes |
   |---|---|
-  | **Voice** | LSB, USB, CW, AM, SAM, NFM, DSB, ISB, RADE |
+  | **Voice** | LSB, USB, CW, AM, SAM, SAM-MRC, NFM, DSB, ISB, RADE |
   | **Broadcast** | WFM, DRM, HD RADIO, SPEC |
   | **Keyboard** | PSK, RTTY, RTTY-FM, OLIVIA, CONTESTIA, THOR, DOMINOEX, MFSK, MT63, FSQ, JTTY, HELL, ATCHAT |
   | **Weak signal** | FT8, FT4, FT2, JS8, WSPR, PI4, FST4, Q65, JT65, JT9, MSK144, FSK441 |
   | **Image** | SSTV, SSTV-FM, RIFP, RFPAINT |
   | **Data** | DIGU, DIGL, PACKET, PACKET-HF, APRS, MERCURY, DATA2G |
   | **Utility** | *Aviation* (ADS-B, VDL2, ACARS, HFDL), *Sea* (AIS, NAVTEX, WEFAX) and *Probes* (ISM, RADIOSONDES, SAT, WEATHER SATELLITES, QO-100), whose chips open their windows directly |
+
+  **SAM-MRC**, the chip behind **SAM** on the **Voice** tab, is SAM with
+  MRC on. MRC stands for maximal-ratio combining, a diversity
+  combiner from the literature: Kahn (1954) weighted each receiving branch
+  by its signal-to-noise ratio, and Brennan (1959) gave the method its
+  name and compared it with the other linear combiners. SAM-MRC takes an
+  AM signal's two sidebands as the two branches and combines them
+  frequency by frequency, measures the noise of each sideband separately
+  and takes that noise out again behind the combination.
+  (L. R. Kahn, "Ratio squarer", *Proc. IRE* 42, 1704, 1954.
+  D. G. Brennan, "Linear diversity combining techniques", *Proc. IRE* 47,
+  1075–1102, 1959.) Classic SAM weighs
+  both sidebands equally. MRC works against the
+  fading of a skywave AM station.
+  Two paths a millisecond apart turn the channel into a comb of notches
+  that drifts across the signal: a notch on the carrier makes plain AM
+  distort, and a notch on one sideband takes out that audio frequency on
+  that side only. MRC combines the upper and lower sideband frequency by
+  frequency, each in proportion to how well it came through
+  (maximal-ratio combining, averaged over 0.2 s), so where one sideband is
+  in a notch the other carries that frequency; on a channel without
+  fading it sounds like classic SAM. It measures the noise of each
+  sideband separately, and keeps it right while a fade moves through, so
+  a neighbour that splashes into one side is
+  weighted out instead of steering the combination (for the first three
+  seconds after switching it assumes both sides equally noisy), and takes
+  that noise out of the combined sidebands. Because the noise is measured
+  rather than guessed from pauses, this works on music, which has none.
+  The carrier loop steers in proportion to the carrier's level, so it
+  stays on frequency while the carrier is faded. MRC delays the audio by
+  about 27 ms.
+  **SAM** is classic SAM and **SAM-MRC** SAM with MRC; the band/mode chip
+  reads `SAM-MRC` while it runs. Both share SAM's passband, AGC and band
+  stack.
 
   On a radio that can transmit, a bar down the left edge of each mode chip says
   whether that mode does: a solid **red** bar for a mode that transmits, three
@@ -743,7 +777,7 @@ menu. Ordinary dragging and keyboard adjustment still work.
   whistle (issue #434).
 - **NR** — noise reduction on the audio, with six selectable engines. The button
   always reads just `NR` and lights when anything in its picker works on the
-  audio — an engine, **HUM** or **SK**, **DECRACKLE** in NFM, **MRC** in SAM — that
+  audio — an engine, **HUM** or **SK**, **DECRACKLE** in NFM — that
   is all it tells you, and it never changes width under the buttons beside it.
   Click it for a picker with an **Engine** row and a **Strength** row, which is
   where you both read back what is running and change it, so any setting is two
@@ -850,35 +884,6 @@ menu. Ordinary dragging and keyboard adjustment still work.
     slider is the **sensitivity**, 0.1 to 0.6: how deep the magnitude must dip,
     as a share of its mean, for a jump to count as a slip; 0.2 is the start,
     higher repairs more. All three are remembered for NFM.
-  - **SAM** (SAM only, greyed out in other modes) — a row of its own with
-    one switch, **MRC**, and one rail, **Grad**. With MRC off the detector
-    is classic SAM, both sidebands with equal weight. MRC works against the
-    fading of a skywave AM station.
-    Two paths a millisecond apart turn the channel into a comb of notches
-    that drifts across the signal: a notch on the carrier makes plain AM
-    distort, and a notch on one sideband takes out that audio frequency on
-    that side only. MRC combines the upper and lower sideband frequency by
-    frequency, each in proportion to how well it came through
-    (maximal-ratio combining, averaged over 0.2 s), so where one sideband is
-    in a notch the other carries that frequency; on a channel without
-    fading it sounds like classic SAM. It measures the noise of each
-    sideband separately, and keeps it right while a fade moves through, so
-    a neighbour that splashes into one side is
-    weighted out instead of steering the combination (for the first three
-    seconds after switching it assumes both sides equally noisy), and takes
-    that noise out of the combined sidebands. Because the noise is measured
-    rather than guessed from pauses, this works on music, which has none.
-    The carrier loop steers in proportion to the carrier's level, so it
-    stays on frequency while the carrier is faded. MRC delays the audio by
-    about 27 ms.
-    **Grad** (0–1) adds a pattern memory for music: where both sidebands
-    fade at once, the gap is filled from moments of the last few seconds
-    that sounded alike, or with what followed a similar moment a beat or so
-    earlier. A fill dies away like a reverberation and never holds more
-    energy than the sound before the gap. At 0 the memory is off and MRC
-    runs without it; above 0 it adds half a second of delay. Speech has no
-    repetitions to draw on and is spared on its own. MRC is remembered for
-    SAM; Grad is not.
 
 - **BIN** (CW and SSB) — **binaural** audio: the receive passband spread across
   the two ears, so that a signal's *pitch* becomes a *direction*. Whatever sits

@@ -176,16 +176,6 @@ pub struct RxState {
     /// steadier. Ignored by DSB, USB and LSB.
     #[serde(default = "sam_mrc_default_tau")]
     pub sam_mrc_tau_s: f32,
-    /// MRC+MEM's strength, 0–1: 0 lets the memory rest (the UI then runs
-    /// MRC+NR itself, without the delay), 1 is full. Kept per mode, like the
-    /// rest of the SAM row.
-    // Why: HDZ 2026-11-27: "ich würde gerne einen regler für noch mehr bumm
-    //      haben, um den effekt kennenzulernen".
-    // Why kept, and 0 to start: HDZ 2026-11-29: "die default einstellungen
-    //      der NR filter sollten sich gemerkt werden und ohne historie auf die
-    //      kleinste einheit zurückfallen".
-    #[serde(default = "sam_mem_default_boost")]
-    pub sam_mem_boost: f32,
 }
 
 /// MRC's averaging times on offer, and the one to start with.
@@ -198,14 +188,6 @@ pub const SAM_MRC_DEFAULT_TAU_S: f32 = 0.2;
 
 fn sam_mrc_default_tau() -> f32 {
     SAM_MRC_DEFAULT_TAU_S
-}
-
-/// MRC+MEM's strength to start with, and its range.
-pub const SAM_MEM_DEFAULT_BOOST: f32 = 0.0;
-pub const SAM_MEM_BOOST_RANGE: (f32, f32) = (0.0, 1.0);
-
-fn sam_mem_default_boost() -> f32 {
-    SAM_MEM_DEFAULT_BOOST
 }
 
 /// The offered averaging time nearest to `tau_s` (the start for NaN).
@@ -240,21 +222,19 @@ pub enum SamSideband {
     // Appended, not beside `Mrc`: the wire carries the variant index.
     /// MRC, then a noise filter whose noise is measured per sideband.
     // Why: HDZ 2026-11-27: "rauschen bekämpfen, mach a, repariere mrc".
+    // Why the alias: MRC+MEM (a pattern memory filling double fades) was
+    //      removed, HDZ 2026-12-01: "der mem specher kann weg"; a profile
+    //      saved with it plays MRC+NR, what MEM ran on.
+    #[serde(alias = "MrcMem")]
     MrcNr,
-    /// MRC+NR, then fading notches filled from a pattern memory of the last
-    /// 2.5 s and the next 0.5 s (0.5 s more delay).
-    // Why: HDZ 2026-11-27: "wir bräuchten ein 'musterspeicher' … 0.5 sek
-    //      sind gut vertretbar, entwickle was schönes dazu".
-    MrcMem,
 }
 
 impl SamSideband {
     /// Display order of the picker.
-    pub const ALL: [SamSideband; 6] = [
+    pub const ALL: [SamSideband; 5] = [
         SamSideband::Both,
         SamSideband::Mrc,
         SamSideband::MrcNr,
-        SamSideband::MrcMem,
         SamSideband::Upper,
         SamSideband::Lower,
     ];
@@ -369,7 +349,6 @@ impl RxState {
             fm_decrackle_dip: FM_DECRACKLE_DEFAULT_DIP,
             sam_sideband: SamSideband::Mrc,
             sam_mrc_tau_s: SAM_MRC_DEFAULT_TAU_S,
-            sam_mem_boost: SAM_MEM_DEFAULT_BOOST,
         }
     }
 }

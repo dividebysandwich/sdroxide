@@ -175,9 +175,6 @@ pub enum Pick {
     Mrc,
     /// The same, then the noise filter on the combined spectrum.
     MrcNr,
-    /// MRC+NR, then fading notches filled from the pattern memory
-    /// ([`crate::pattern_memory`]); 0.5 s more delay.
-    MrcMem,
     /// The upper sideband alone.
     Upper,
     /// The lower sideband alone.
@@ -223,12 +220,6 @@ pub struct SidebandMrc {
     avg: Vec<(f32, f32, Complex32, f32, f32, Complex32)>,
     /// The NR's |G·Y|² from the frame before, per bin.
     lsa_prev: Vec<f32>,
-    /// MRC+MEM only: the memory, and this frame's reliability and noise.
-    mem: Option<crate::pattern_memory::PatternMemory>,
-    mem_boost: f32,
-    mem_rho: Vec<f32>,
-    mem_noise: Vec<f32>,
-    mem_out: Vec<Complex32>,
     /// The common phase each bin's pair was turned by the frame before.
     rot_prev: Vec<Complex32>,
     alpha: f32,
@@ -291,11 +282,6 @@ impl SidebandMrc {
                 half
             ],
             lsa_prev: vec![0.0; half],
-            mem: None,
-            mem_boost: 1.0,
-            mem_rho: vec![0.0; n / 2],
-            mem_noise: vec![0.0; n / 2],
-            mem_out: vec![Complex32::new(0.0, 0.0); n / 2],
             rot_prev: vec![Complex32::new(1.0, 0.0); half],
             alpha: (1.0 - (-(hop as f64) / (rate * COV_TAU_S)).exp()) as f32,
             tau_s: COV_TAU_S as f32,
@@ -318,18 +304,9 @@ impl SidebandMrc {
         self.alpha = (1.0 - (-(self.hop as f64) / (self.rate * tau_s as f64)).exp()) as f32;
     }
 
-    /// MRC+MEM's strength, 0–1 (1 = full); not a number reads as off, the
-    /// engine's default.
-    pub fn set_mem_boost(&mut self, boost: f32) {
-        self.mem_boost = if boost.is_finite() { boost.clamp(0.0, 1.0) } else { 0.0 };
-    }
-
     /// Switch between combining and one sideband; the covariance keeps
     /// running in every case, so a switch back to MRC starts settled.
     pub fn set_pick(&mut self, pick: Pick) {
-        if pick != Pick::MrcMem {
-            self.mem = None; // a fresh memory on the way back in
-        }
         self.pick = pick;
         // A new pick starts from plain SAM's phase in every bin.
         self.rot_prev.fill(Complex32::new(1.0, 0.0));
@@ -497,10 +474,8 @@ impl SidebandMrc {
         // One sideband alone: `a` (or `b`) is half the amplitude of plain
         // SAM's `a + b` on a flat channel, and so is the combination below
         // after its 1/√2, so all three come out at plain SAM's level.
-        let combine = matches!(self.pick, Pick::Mrc | Pick::MrcNr | Pick::MrcMem);
-        let nr = matches!(self.pick, Pick::MrcNr | Pick::MrcMem);
-        self.mem_rho.iter_mut().for_each(|v| *v = 0.0);
-        self.mem_noise.iter_mut().for_each(|v| *v = 1e-30);
+        let combine = matches!(self.pick, Pick::Mrc | Pick::MrcNr);
+        let nr = self.pick == Pick::MrcNr;
         if !combine {
             let upper = self.pick == Pick::Upper;
             for k in self.lo_bin.max(1)..half {
@@ -575,24 +550,13 @@ impl SidebandMrc {
                 let n2f = (fb - fx / sr).max(FAST_FLOOR * r2);
                 // The 1/√2 above scales the noise power by one half too.
                 let nz = (0.5 * (w1.norm_sqr() * n1f + w2.norm_sqr() * n2f)).max(1e-30);
-                let (gain, xi) = lsa_gain(y.norm_sqr(), nz, &mut self.lsa_prev[k]);
+                let (gain, _) = lsa_gain(y.norm_sqr(), nz, &mut self.lsa_prev[k]);
                 y *= gain;
-                self.mem_rho[k] = xi / (1.0 + xi);
-                self.mem_noise[k] = nz;
             } else {
                 self.lsa_prev[k] = y.norm_sqr();
             }
             self.spec[k] = y;
         }
-        if self.pick == Pick::MrcMem {
-            let mem = self.mem.get_or_insert_with(|| {
-                crate::pattern_memory::PatternMemory::new(n, self.hop, self.rate, self.lo_bin)
-            });
-            mem.set_boost(self.mem_boost);
-            mem.push(&self.spec, &self.mem_rho, &self.mem_noise, &mut self.mem_out);
-            self.spec.copy_from_slice(&self.mem_out);
-        }
-
         // A real signal whose positive half is the combined spectrum.
         self.frame.iter_mut().for_each(|z| *z = Complex32::new(0.0, 0.0));
         for k in 1..half {
