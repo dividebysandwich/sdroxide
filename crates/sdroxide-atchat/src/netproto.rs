@@ -42,6 +42,15 @@ pub const LOST_TIMEOUT: f64 = 30.0;
 pub const REMOVE_TIMEOUT: f64 = 120.0;
 pub const BLOCK_SIZE: usize = 220;
 
+/// The largest file a transfer may carry, either way: 16 MiB, far more than an
+/// HF channel moves in a day. Announcing more is refused on receipt rather than
+/// believed — the block count comes off the air, and every block it names is
+/// walked on each `BULK_END` and kept in memory until the transfer completes.
+pub const MAX_BULK_BYTES: usize = 16 * 1024 * 1024;
+
+/// [`MAX_BULK_BYTES`] in blocks.
+pub const MAX_BULK_BLOCKS: usize = MAX_BULK_BYTES.div_ceil(BLOCK_SIZE);
+
 pub const SAMPLE_RATE: u32 = 8000;
 
 // --- CRC -----------------------------------------------------------------

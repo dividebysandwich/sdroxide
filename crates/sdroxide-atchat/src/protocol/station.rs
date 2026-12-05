@@ -26,7 +26,9 @@ use tokio::time::{Duration, Instant};
 
 use crate::channel::{Connector, LinkRx, LinkTx};
 use crate::modem::Modem;
-use crate::netproto::{BLOCK_SIZE, ClientMsg, Frame, Mode, ServerMsg};
+use crate::netproto::{
+    BLOCK_SIZE, ClientMsg, Frame, MAX_BULK_BLOCKS, MAX_BULK_BYTES, Mode, ServerMsg,
+};
 
 use super::types::*;
 
@@ -36,6 +38,33 @@ fn jitter() -> f64 {
 
 fn new_transfer_id() -> String {
     format!("{:08x}", rand::random::<u32>())
+}
+
+/// The name a received file is saved under, inside the received directory.
+///
+/// Both halves come from the sending station — off the air, or from whoever is
+/// on the other end of the network link — and nothing about either can be
+/// trusted to be a plain name. Joined raw, a transfer id of `../../autostart/x`
+/// or an absolute path put the file wherever the sender liked. So each half is
+/// cut down to letters, digits, `-`, `_` and `.`, may not start with a dot,
+/// and is capped in length; what is left can only name a file in the one
+/// directory it is joined to.
+fn received_file_name(transfer_id: &str, filename: &str) -> String {
+    format!(
+        "{}_{}",
+        plain_name_part(transfer_id, "transfer", 16),
+        plain_name_part(filename, "file", 120)
+    )
+}
+
+fn plain_name_part(raw: &str, fallback: &str, max_chars: usize) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| if c.is_alphanumeric() || matches!(c, '-' | '_' | '.') { c } else { '_' })
+        .take(max_chars)
+        .collect();
+    let cleaned = cleaned.trim_start_matches('.');
+    if cleaned.is_empty() { fallback.to_string() } else { cleaned.to_string() }
 }
 
 struct StationState {
@@ -521,6 +550,14 @@ impl<C: Connector> StationShared<C> {
                 return;
             }
         };
+        if data.len() > MAX_BULK_BYTES {
+            self.log(format!(
+                "{} is too large to send: {} bytes, and a transfer carries at most {MAX_BULK_BYTES}",
+                path.display(),
+                data.len()
+            ));
+            return;
+        }
         let n_blocks = data.len().div_ceil(BLOCK_SIZE).max(1);
         let mut blocks = BTreeMap::new();
         for i in 0..n_blocks {
@@ -741,6 +778,13 @@ impl<C: Connector> StationShared<C> {
         let Frame::BulkMeta { src, dst, transfer_id, filename, total_blocks, .. } = frame else {
             return;
         };
+        if *total_blocks > MAX_BULK_BLOCKS {
+            self.log(format!(
+                "[{transfer_id}] {src} announced {total_blocks} blocks, more than the \
+                 {MAX_BULK_BLOCKS} a transfer may have; ignored"
+            ));
+            return;
+        }
         {
             let mut st = self.state.lock().unwrap();
             st.transfers_in.insert(
@@ -776,7 +820,9 @@ impl<C: Connector> StationShared<C> {
         {
             let mut st = self.state.lock().unwrap();
             if let Some(t) = st.transfers_in.get_mut(transfer_id) {
-                if t.complete {
+                // A block past the announced end is not part of the file and
+                // would only be kept: nothing ever reads it back out.
+                if t.complete || *seq >= t.total_blocks {
                     return;
                 }
                 t.received.insert(*seq, bytes);
@@ -834,7 +880,7 @@ impl<C: Connector> StationShared<C> {
             (buf, t.filename.clone(), t.src.clone())
         };
         let _ = std::fs::create_dir_all(&self.cfg.received_dir);
-        let out_path = self.cfg.received_dir.join(format!("{transfer_id}_{filename}"));
+        let out_path = self.cfg.received_dir.join(received_file_name(transfer_id, &filename));
         if let Err(e) = std::fs::write(&out_path, &data) {
             self.log(format!("[{transfer_id}] could not be saved: {e}"));
             return;
@@ -1138,5 +1184,49 @@ impl<C: Connector> Drop for Station<C> {
         for t in &self.tasks {
             t.abort();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::received_file_name;
+    use std::path::{Component, Path};
+
+    /// Whatever a sender puts in the two fields, the result is one plain file
+    /// name: joined to the received directory it cannot leave it.
+    #[test]
+    fn a_received_name_never_leaves_the_received_directory() {
+        let hostile = [
+            ("../../autostart/evil", "x.desktop"),
+            ("/home/v/.config/autostart/evil", "x.desktop"),
+            ("1234abcd", "../../../../.bashrc"),
+            ("1234abcd", "/etc/passwd"),
+            ("..\\..\\Startup\\a", "x.bat"),
+            ("1234abcd", "..\\..\\x.bat"),
+            ("C:", "x.bat"),
+            ("\\\\host\\share", "x"),
+            ("", ""),
+            ("..", ".."),
+            ("1234abcd", "a\0b"),
+        ];
+        let dir = Path::new("/srv/atchat_received");
+        for (id, name) in hostile {
+            let file = received_file_name(id, name);
+            assert!(!file.starts_with('.'), "{id:?}/{name:?} -> {file:?} is hidden");
+            let joined = dir.join(&file);
+            assert_eq!(joined.parent(), Some(dir), "{id:?}/{name:?} -> {file:?} escapes");
+            assert!(
+                Path::new(&file).components().all(|c| matches!(c, Component::Normal(_))),
+                "{id:?}/{name:?} -> {file:?} is not a plain name"
+            );
+            assert!(!file.contains([':', '/', '\\', '\0']), "{id:?}/{name:?} -> {file:?}");
+        }
+    }
+
+    #[test]
+    fn an_ordinary_name_is_kept() {
+        assert_eq!(received_file_name("1a2b3c4d", "qsl-card.jpg"), "1a2b3c4d_qsl-card.jpg");
+        assert_eq!(received_file_name("1a2b3c4d", "Grüße.txt"), "1a2b3c4d_Grüße.txt");
+        assert_eq!(received_file_name("1a2b3c4d", "my file.txt"), "1a2b3c4d_my_file.txt");
     }
 }
