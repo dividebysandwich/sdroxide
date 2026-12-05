@@ -1846,7 +1846,12 @@ use sdroxide_types::{
 /// v237: THOR has all of fldigi's submodes. `ThorMode` gains nine variants at
 /// its end; `DigiConfig` carries one, so a v236 peer cannot read a config that
 /// has a new one selected.
-pub const PROTO_VERSION: u16 = 237;
+///
+/// v238: `ModeControl` gains `CatData` (SSB through the rig's DATA position) at
+/// its tail. It rides in `CatConfig` inside `RadioConfig`, which travels whole
+/// in `ServerMsg::RadioConfig` and `Command::SetRadioConfig`, so a v237 peer
+/// cannot read a config that has it selected.
+pub const PROTO_VERSION: u16 = 238;
 const VERSION_BYTE: u8 = 0x13;
 
 #[derive(Debug, thiserror::Error)]
