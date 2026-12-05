@@ -331,6 +331,8 @@ impl SidebandMrc {
             self.mem = None; // a fresh memory on the way back in
         }
         self.pick = pick;
+        // A new pick starts from plain SAM's phase in every bin.
+        self.rot_prev.fill(Complex32::new(1.0, 0.0));
     }
 
     /// One audio sample out for every de-rotated sample in, delayed by one
@@ -556,6 +558,9 @@ impl SidebandMrc {
             } else {
                 w1 = Complex32::new(inv_sqrt2, 0.0);
                 w2 = Complex32::new(inv_sqrt2, 0.0);
+                // The fallback is unrotated: the next good frame follows on
+                // from it, not from a sign left over from before.
+                self.rot_prev[k] = Complex32::new(1.0, 0.0);
             }
             let a = self.frame[k];
             let b = self.frame[n - k].conj();
