@@ -119,11 +119,7 @@ impl TciSource {
             // Negative or absurd values are an edited config, not a request:
             // clamp rather than let the panadapter's axis run backwards. The
             // delay is the IQ pipeline's — there is no IQ axis on audio.
-            stream_delay_s: if audio_only {
-                0.0
-            } else {
-                (stream_delay_ms / 1e3).clamp(0.0, 2.0)
-            },
+            stream_delay_s: if audio_only { 0.0 } else { (stream_delay_ms / 1e3).clamp(0.0, 2.0) },
         })
     }
 

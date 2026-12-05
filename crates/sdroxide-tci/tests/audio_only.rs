@@ -73,12 +73,12 @@ fn serve(listener: TcpListener, burst: &'static str, has_iq: bool, cmds: Sender<
                     }
                     match cmd {
                         "audio_start:0" => out.extend((0..3).map(|_| audio())),
-                        "iq_start:0" if has_iq => out.push(Message::Binary(
-                            p::build_iq(96_000, 0, &[0.5; 128]).into(),
-                        )),
-                        "modulation:0,usb" => out.push(Message::Text(
-                            format!("vfo:0,0,{};", KNOB_HZ as u64).into(),
-                        )),
+                        "iq_start:0" if has_iq => {
+                            out.push(Message::Binary(p::build_iq(96_000, 0, &[0.5; 128]).into()))
+                        }
+                        "modulation:0,usb" => {
+                            out.push(Message::Text(format!("vfo:0,0,{};", KNOB_HZ as u64).into()))
+                        }
                         _ => {}
                     }
                     let _ = cmds.send(cmd.to_string());
