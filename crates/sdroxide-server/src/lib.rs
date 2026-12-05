@@ -356,8 +356,7 @@ impl Latest {
             self.ism_book.insert(s.id, s.clone());
         }
         while self.ism_book.len() > ISM_BOOK_MAX {
-            let Some(oldest) =
-                self.ism_book.values().min_by_key(|s| s.last_ms).map(|s| s.id)
+            let Some(oldest) = self.ism_book.values().min_by_key(|s| s.last_ms).map(|s| s.id)
             else {
                 break;
             };

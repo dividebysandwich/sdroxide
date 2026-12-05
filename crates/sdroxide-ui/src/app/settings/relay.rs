@@ -302,9 +302,8 @@ pub(in crate::app) fn settings_relay_tab(
             let decoder = ch.role == RelayRole::BandDecoder;
             // The SDR's protection switches on every band or it protects
             // nothing on the bands left out of the table.
-            let scoped = !decoder
-                && ch.role != RelayRole::Unused
-                && ch.role != RelayRole::SdrAntenna;
+            let scoped =
+                !decoder && ch.role != RelayRole::Unused && ch.role != RelayRole::SdrAntenna;
             ui.add_enabled_ui(scoped, |ui| {
                 ComboBox::from_id_salt(("relay-band-scope", i))
                     .width(55.0)
