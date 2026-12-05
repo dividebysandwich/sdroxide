@@ -57,6 +57,16 @@ pub enum ServerError {
          (set server_bind to e.g. 127.0.0.1, ::1 or 0.0.0.0)"
     )]
     BadBind(String),
+    /// Listening beyond this machine with nobody asked for a password. The
+    /// port hands out the transmitter and the station's configuration, so a
+    /// station reachable from the network without a password is refused rather
+    /// than started and warned about.
+    #[error(
+        "refusing to listen on {0}: it is reachable from the network and no remote-access \
+         password is set. Set one under [remote_access] in config.toml (or Settings → General), \
+         or set server_bind to 127.0.0.1 to serve this machine only"
+    )]
+    OpenToNetwork(SocketAddr),
 }
 
 /// The socket address to listen on for `bind` and `port`. `bind` is an IPv4
@@ -87,7 +97,8 @@ async fn listen_addr(bind: &str, port: u16) -> Result<SocketAddr, ServerError> {
 /// without restarting the server and dropping whoever is on it.
 ///
 /// `None`, or a [`RemoteAccess`](sdroxide_types::RemoteAccess) with both fields
-/// empty, leaves the server open to anyone who can reach the port.
+/// empty, leaves the server open to anyone who can reach the port — which is
+/// only allowed on a loopback address ([`ServerError::OpenToNetwork`]).
 pub type AccessFn = Box<dyn Fn() -> sdroxide_types::RemoteAccess + Send + Sync>;
 
 pub use probe::ProbeFn;
@@ -165,7 +176,8 @@ pub struct ServerParams {
     /// Directory with the built web client; `None` uses embedded assets
     /// (feature `embed-web`) or a plain info page.
     pub web_root: Option<PathBuf>,
-    /// Who may connect. `None` leaves the server open — see [`AccessFn`].
+    /// Who may connect. `None` leaves the server open, on loopback only — see
+    /// [`AccessFn`].
     pub access: Option<AccessFn>,
     /// How this machine answers a remote client's device questions — what is on
     /// its USB bus, which serial ports it has, whether an address answers from
@@ -728,6 +740,23 @@ impl Shared {
     }
 }
 
+/// Where to listen, and who may come in — or why the station may not be
+/// started at all. Loopback only, or a password: the one thing refused is a
+/// station anyone on the network can operate without saying who they are.
+async fn admission(
+    bind: &str,
+    port: u16,
+    access: Option<AccessFn>,
+) -> Result<(SocketAddr, auth::AuthGate), ServerError> {
+    let addr = listen_addr(bind, port).await?;
+    let reachable = !addr.ip().is_loopback();
+    let gate = auth::AuthGate::new(access, reachable);
+    if reachable && gate.required().is_none() {
+        return Err(ServerError::OpenToNetwork(addr));
+    }
+    Ok((addr, gate))
+}
+
 /// Build a tokio runtime and serve until the process exits.
 pub fn run_blocking(params: ServerParams) -> Result<(), ServerError> {
     tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(serve(params))
@@ -737,10 +766,11 @@ pub async fn serve(params: ServerParams) -> Result<(), ServerError> {
     if params.radios.is_empty() {
         return Err(ServerError::NoRadios);
     }
+    let (addr, gate) = admission(&params.bind, params.port, params.access).await?;
     let station = Arc::new(Station {
         radios: std::sync::RwLock::new(Vec::new()),
         solar: Arc::new(solar::SolarHub::default()),
-        auth: Arc::new(auth::AuthGate::new(params.access)),
+        auth: Arc::new(gate),
         probes: Arc::new(probe::ProbeHub::start(params.probe)),
         add: params.add_radio,
         remove: params.remove_radio,
@@ -765,7 +795,7 @@ pub async fn serve(params: ServerParams) -> Result<(), ServerError> {
         Some(a) if a.username.is_empty() => info!("remote clients must give the password"),
         Some(a) => info!("remote clients must sign in as {:?}", a.username),
         None => warn!(
-            "no remote-access credentials configured — anyone who can reach this port can \
+            "no remote-access credentials configured — any program on this machine can \
              operate the radio; set [remote_access] in config.toml, or Settings → General"
         ),
     }
@@ -806,7 +836,6 @@ pub async fn serve(params: ServerParams) -> Result<(), ServerError> {
     // `strip_proxy_prefix`.
     let app = tower::Layer::layer(&axum::middleware::from_fn(strip_prefix_layer), app);
 
-    let addr = listen_addr(&params.bind, params.port).await?;
     // TCP_NODELAY on every accepted connection. The sockets carry a steady
     // stream of small WebSocket messages (a 20 ms audio packet, meters, a
     // spectrum row), each flushed on its own; with Nagle's algorithm on, a
@@ -1751,7 +1780,7 @@ mod asset_name_tests {
 
 #[cfg(test)]
 mod listen_addr_tests {
-    use super::{ServerError, listen_addr};
+    use super::{AccessFn, ServerError, admission, listen_addr};
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
     #[tokio::test]
@@ -1771,6 +1800,33 @@ mod listen_addr_tests {
         let addr = listen_addr("localhost", 4950).await.unwrap();
         assert!(addr.ip().is_loopback(), "{addr}");
         assert_eq!(addr.port(), 4950);
+    }
+
+    /// The station on every interface with no password is not started at all;
+    /// the same station with a password, or on loopback without one, is.
+    #[tokio::test]
+    async fn a_station_open_to_the_network_without_a_password_is_refused() {
+        fn access(password: &str) -> Option<AccessFn> {
+            let password = password.to_string();
+            Some(Box::new(move || sdroxide_types::RemoteAccess {
+                username: String::new(),
+                password: password.clone(),
+            }))
+        }
+        for bind in ["0.0.0.0", "::", "192.0.2.1"] {
+            assert!(
+                matches!(
+                    admission(bind, 4950, access("")).await,
+                    Err(ServerError::OpenToNetwork(_))
+                ),
+                "{bind} with no password"
+            );
+            assert!(admission(bind, 4950, None).await.is_err(), "{bind} with no access fn");
+            assert!(admission(bind, 4950, access("pw")).await.is_ok(), "{bind} with a password");
+        }
+        for bind in ["127.0.0.1", "::1", "localhost"] {
+            assert!(admission(bind, 4950, access("")).await.is_ok(), "{bind} with no password");
+        }
     }
 
     #[tokio::test]

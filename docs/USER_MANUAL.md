@@ -16653,11 +16653,18 @@ sdroxide --server --port 4950
 
 The server opens the configured radio, streams spectrum and audio, and accepts a
 WebSocket control connection. The default port is **4950** and the default bind
-address is **all interfaces** (`0.0.0.0`).
+address is **this machine only** (`127.0.0.1`).
 
-Set a username and password first — see
-[§ 7.3](#83-sign-in-who-may-operate-the-station). Without one the server is open
-to anyone who can reach the port, and says so in its log at startup.
+To serve other machines, set a password first — see
+[§ 8.3](#83-sign-in-who-may-operate-the-station) — and then `server_bind` in
+`config.toml` to `0.0.0.0` (every interface), `::` or one of this machine's
+addresses. **A server reachable from the network will not start without a
+password**: it stops with an error naming the setting instead. The port hands
+out the transmitter and the station's whole configuration, so "anyone on the
+network" is not offered as an option. Without a password the server serves this
+machine only, and says so in its log at startup; if the password is removed
+while a network-facing server is running, it turns every new connection away
+until one is set again.
 
 **A station with more than one radio** ([2.17](#217-running-more-than-one-radio))
 serves all of them from the one port. Every radio in the roster is opened —
@@ -16794,8 +16801,10 @@ password = "a long passphrase"
 ```
 
 Leave `username` empty to be asked only for the password. Leave **both** empty —
-which is the default, and what every version before this one did — and the
-server is open to anyone who can reach it.
+which is the default — and nobody is asked anything, which the server allows
+only while it listens on this machine alone (`server_bind = "127.0.0.1"`, the
+default). On any other address it refuses to start without a password
+([8.1](#81-start-the-server)).
 
 Nothing crosses before the sign-in is accepted, and — the part that matters most
 — an unauthenticated connection does **not** take the single-client slot. A

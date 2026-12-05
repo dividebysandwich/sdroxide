@@ -271,7 +271,9 @@ impl Default for Settings {
             cal_offset_db: 0.0,
             spectrum_fft: 4096,
             spectrum_fps: 30,
-            server_bind: "0.0.0.0".into(),
+            // This machine only. Serving the network is a choice, and one the
+            // server refuses to make without a remote-access password.
+            server_bind: "127.0.0.1".into(),
             server_port: 4950,
             tx_ham_only: true,
             // On by default, and defensible: it cannot fire on a rig that does

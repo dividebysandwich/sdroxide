@@ -45,6 +45,11 @@ const SIGN_IN_BUDGET: Duration = Duration::from_secs(300);
 /// ever.
 const MAX_ATTEMPTS: usize = 12;
 
+/// Why a server reachable from the network turned a connection away when it
+/// has no password to ask for.
+const NO_PASSWORD_SET: &str =
+    "this station listens on the network and has no remote-access password set";
+
 /// What a check came back with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Verdict {
@@ -64,14 +69,25 @@ pub(crate) struct AuthGate {
     /// changes their password expects the change to hold without restarting
     /// the server and dropping whoever is on it.
     access: Option<AccessFn>,
+    /// Whether the server listens beyond this machine. Such a server was
+    /// refused at startup unless a password was set; this keeps it refusing
+    /// if the password is taken away while it runs, since the credentials are
+    /// re-read for every connection.
+    reachable: bool,
     /// Both the "one at a time" lock and, inside it, the instant before which
     /// nothing may be judged. `None` means the door is open now.
     turnstile: Mutex<Option<Instant>>,
 }
 
 impl AuthGate {
-    pub(crate) fn new(access: Option<AccessFn>) -> Self {
-        AuthGate { access, turnstile: Mutex::new(None) }
+    pub(crate) fn new(access: Option<AccessFn>, reachable: bool) -> Self {
+        AuthGate { access, reachable, turnstile: Mutex::new(None) }
+    }
+
+    /// Whether a connection that has given no credentials may go on: only on a
+    /// server that asks for none and cannot be reached from the network.
+    pub(crate) fn open_without_sign_in(&self) -> bool {
+        self.required().is_none() && !self.reachable
     }
 
     /// What this server demands right now, or `None` if it is open to anyone
@@ -96,7 +112,9 @@ impl AuthGate {
         // Re-read rather than reuse an earlier copy: the wait above may have
         // been three seconds long, and the operator may have spent them
         // changing the password.
-        let Some(want) = self.required() else { return Verdict::Ok };
+        let Some(want) = self.required() else {
+            return if self.reachable { Verdict::Wrong } else { Verdict::Ok };
+        };
         if want.accepts(username, password) {
             *door = None;
             Verdict::Ok
@@ -139,8 +157,19 @@ pub(crate) async fn challenge(
     // card on this connection is then not needed, and asking for it anyway
     // would be the bug the cookie exists to remove: a station of three radios
     // gives an answer here and then asks for the same answer on the next two.
-    if already || gate.required().is_none() {
+    if already || gate.open_without_sign_in() {
         return true;
+    }
+    if gate.required().is_none() {
+        // Reachable from the network, and the password has been removed since
+        // startup. Nothing to sign in with, so nobody gets in.
+        warn!(
+            "{}: refused — this server listens on the network and no remote-access password \
+             is set",
+            frames.what
+        );
+        let _ = socket.send(Message::Binary((frames.rejected)(NO_PASSWORD_SET).into())).await;
+        return false;
     }
     if socket.send(Message::Binary(frames.required.into())).await.is_err() {
         return false;
@@ -204,7 +233,7 @@ mod tests {
 
     fn gate(user: &str, pass: &str) -> AuthGate {
         let want = RemoteAccess { username: user.into(), password: pass.into() };
-        AuthGate::new(Some(Box::new(move || want.clone())))
+        AuthGate::new(Some(Box::new(move || want.clone())), false)
     }
 
     /// A server told nothing, and a server told empty strings, are both open —
@@ -213,6 +242,26 @@ mod tests {
     async fn a_server_with_no_credentials_challenges_nobody() {
         assert!(AuthGate::default().required().is_none());
         assert!(gate("", "").required().is_none());
+    }
+
+    /// Open without a sign-in only where the network cannot reach it: a server
+    /// on every interface whose password was removed while it ran lets nobody
+    /// in, not everybody.
+    #[tokio::test]
+    async fn a_reachable_server_with_no_password_lets_nobody_in() {
+        let local = AuthGate::new(Some(Box::new(RemoteAccess::default)), false);
+        assert!(local.open_without_sign_in());
+        assert_eq!(local.check("", "").await, Verdict::Ok);
+
+        let reachable = AuthGate::new(Some(Box::new(RemoteAccess::default)), true);
+        assert!(!reachable.open_without_sign_in());
+        assert_eq!(reachable.check("", "").await, Verdict::Wrong);
+
+        let protected = AuthGate::new(
+            Some(Box::new(|| RemoteAccess { username: String::new(), password: "pw".into() })),
+            true,
+        );
+        assert!(!protected.open_without_sign_in());
     }
 
     #[tokio::test]
@@ -275,7 +324,7 @@ mod tests {
             password: "hunter2".into(),
         }));
         let seen = std::sync::Arc::clone(&live);
-        let g = AuthGate::new(Some(Box::new(move || seen.lock().unwrap().clone())));
+        let g = AuthGate::new(Some(Box::new(move || seen.lock().unwrap().clone())), false);
 
         assert_eq!(g.check("oe1test", "hunter2").await, Verdict::Ok);
         live.lock().unwrap().password = "correct-horse".into();
