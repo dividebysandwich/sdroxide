@@ -835,6 +835,12 @@ impl SpectrumAnalyzer {
         self.sum_n = Some(0);
     }
 
+    /// Whether frames are being summed: [`Self::start_sum`] was called and no
+    /// [`Self::reset`] (or a rebuilt analyzer) has ended it since.
+    pub fn is_summing(&self) -> bool {
+        self.sum_n.is_some()
+    }
+
     /// Frames summed since [`Self::start_sum`]; 0 when not summing.
     pub fn summed(&self) -> u32 {
         self.sum_n.unwrap_or(0)

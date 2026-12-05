@@ -147,7 +147,7 @@ pub struct ScannerConfig {
     // Why: HDZ 2026-11-26: „ich sehe sprünge und hängematten“.
     pub pano_flatten: bool,
     /// Frames a panorama sums at each place, after the settle time
-    /// ([`Self::dwell_ms`]) has passed: each weighs the same, so the floor's
+    /// ([`Self::pano_settle_ms`]) has passed: each weighs the same, so the floor's
     /// spread is known (about 4.3 dB / √n) and does not depend on the
     /// spectrum speed. The time at a place is the settle time plus these
     /// frames.

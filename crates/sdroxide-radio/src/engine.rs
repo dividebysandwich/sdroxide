@@ -16639,6 +16639,12 @@ impl Engine {
                 }
             }
             ScanPhase::Collecting(limit) => {
+                // A zoom on a client rebuilds or resets the analyzer, which
+                // ends the sum: start it again rather than wait out the limit
+                // and read the running average instead.
+                if !self.analyzer.is_summing() {
+                    self.analyzer.start_sum();
+                }
                 let want = self.scan_cfg.pano_frames.max(1);
                 if self.analyzer.summed() >= want || now >= limit {
                     self.scan_read_slice(now);
@@ -16724,8 +16730,16 @@ impl Engine {
         // A panorama of one slice sees each station in the same bin every
         // time round, where the shape estimate cannot tell it from the
         // passband; one slice also has no seams to scallop.
-        let flatten =
-            self.scan_cfg.pano_flatten && self.scan.as_ref().is_some_and(|sc| sc.slices.len() >= 2);
+        // `slices` holds both looks of a double sweep, so count one look's.
+        let flatten = self.scan_cfg.pano_flatten
+            && self.scan.as_ref().is_some_and(|sc| {
+                let per_look = if sc.slice_looks.is_empty() {
+                    sc.slices.len()
+                } else {
+                    sc.slice_looks.iter().filter(|m| *m & 1 != 0).count()
+                };
+                per_look >= 2
+            });
         // The looks this slice belongs to, and for each the slice before it in
         // the sweep that belongs to the same look, whose overlap levels it.
         let (mask, prevs) = self.scan.as_ref().map_or((1u8, [None, None]), |sc| {
