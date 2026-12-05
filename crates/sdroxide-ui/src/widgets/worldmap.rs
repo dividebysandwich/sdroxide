@@ -1097,7 +1097,7 @@ mod tests {
                 .shapes
                 .iter()
                 .filter_map(|s| match &s.shape {
-                    egui::Shape::Circle(c) => Some(c.clone()),
+                    egui::Shape::Circle(c) => Some(*c),
                     _ => None,
                 })
                 .collect();

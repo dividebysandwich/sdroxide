@@ -819,8 +819,7 @@ mod tests {
         for chunk in x.chunks(m.hop) {
             m.process(chunk, &mut out);
             if out.len() > 2 * RATE as usize {
-                for k in 20..400 {
-                    let (aa, bb, ab, ..) = m.avg[k];
+                for &(aa, bb, ab, ..) in &m.avg[20..400] {
                     num += (aa as f64) * (bb as f64);
                     den += ab.norm_sqr() as f64;
                 }
