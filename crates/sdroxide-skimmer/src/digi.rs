@@ -68,7 +68,10 @@ const CONFIRM_FRAMES: u32 = 60;
 const MIN_HITS: u32 = 120;
 /// Decoded characters a track needs before it is reported as a spot.
 const MIN_CHARS: usize = 4;
-const PRUNE_MS: f64 = 5000.0;
+/// A track goes this long after its signal stops. Long enough for the UI to
+/// fade its box out: the box turns inactive after [`ACTIVE_MS`], then fades
+/// over five seconds.
+const PRUNE_MS: f64 = 8000.0;
 const ACTIVE_MS: f64 = 2500.0;
 const MAX_TRACKS: usize = 64;
 const TEXT_CAP: usize = 64;
@@ -77,15 +80,59 @@ const PSK_BAUD: f64 = 31.25;
 const RTTY_BAUD: f64 = 45.45;
 const RTTY_SHIFT: f64 = 170.0;
 
-/// Per-track RTTY (FSK) demod: slices mark vs space bin power and frames Baudot.
+/// Frame-validation lock for [`RttyDemod`], the same idea as in the panel's
+/// `RttyRx`. A character whose start bit is still space in its middle and
+/// whose stop bit is mark counts up. A framing error counts down harder.
+///
+/// This is the noise gate. Noise, voice, two carriers, or FSK at another
+/// rate pass the start and stop checks only now and then, so the counter
+/// stays low. A real RTTY signal passes almost every time.
+const RTTY_LOCK_MAX: i32 = 6;
+/// Lock needed before text comes out.
+const RTTY_LOCK_EMIT: i32 = 3;
+/// Characters held back while the lock builds up.
+const RTTY_PENDING_CAP: usize = 16;
+/// Character attempts the framing success rate looks back over.
+const RTTY_RATE_WINDOW: u32 = 10;
+/// Share of those attempts that must have good framing. Real RTTY frames
+/// almost every character. Noise and FSK without framing pass the stop check
+/// about half the time, and a lucky run can still push the lock counter up,
+/// so the rate is the second condition. Counted over the last attempts only,
+/// so a short contest exchange can pass too.
+const RTTY_RATE_MIN: f32 = 0.8;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Frame {
+    /// Waiting for a mark to space edge.
+    Hunt,
+    /// Clock runs to the middle of the start bit.
+    Start,
+    /// Five data bits.
+    Data,
+    /// The stop bit.
+    Stop,
+}
+
+/// Per-track RTTY (FSK) demod: slices mark vs space bin power and frames
+/// Baudot. Start and stop bits are checked, and text only comes out once
+/// the framing has held for a few characters.
 struct RttyDemod {
     baudot: BaudotRx,
     bit_len: f32, // frames per bit
-    in_data: bool,
+    frame: Frame,
     clk: f32,
     nbits: u8,
     value: u8,
     last_mark: bool,
+    lock: i32,
+    /// The last character attempts, newest in bit 0: 1 for good framing.
+    history: u32,
+    /// Attempts so far, up to [`RTTY_RATE_WINDOW`].
+    attempts: u32,
+    /// Characters decoded before the lock was high enough.
+    pending: String,
+    /// Smoothed power of both tones together, to see when the signal stops.
+    level: f32,
 }
 
 impl RttyDemod {
@@ -93,41 +140,190 @@ impl RttyDemod {
         RttyDemod {
             baudot: BaudotRx::new(),
             bit_len,
-            in_data: false,
+            frame: Frame::Hunt,
             clk: 0.0,
             nbits: 0,
             value: 0,
             last_mark: true,
+            lock: 0,
+            history: 0,
+            attempts: 0,
+            pending: String::new(),
+            level: 0.0,
         }
     }
 
-    fn push(&mut self, mark_pow: f32, space_pow: f32, out: &mut String) {
+    /// Whether the framing has held long enough to trust the text.
+    fn locked(&self) -> bool {
+        let good = (self.history & ((1 << RTTY_RATE_WINDOW) - 1)).count_ones();
+        self.lock >= RTTY_LOCK_EMIT && good as f32 >= RTTY_RATE_MIN * self.attempts.max(1) as f32
+    }
+
+    /// Remember one character attempt in the history.
+    fn note(&mut self, ok: bool) {
+        self.history = (self.history << 1) | ok as u32;
+        self.attempts = (self.attempts + 1).min(RTTY_RATE_WINDOW);
+    }
+
+    fn fail(&mut self, cost: i32) {
+        self.note(false);
+        self.lock = (self.lock - cost).max(0);
+        if self.lock == 0 {
+            self.pending.clear();
+        }
+    }
+
+    /// Feed one frame: the power in the mark and space bins, and the noise
+    /// floor there.
+    fn push(&mut self, mark_pow: f32, space_pow: f32, floor: f32, out: &mut String) {
+        // When both tones are gone, the signal has stopped. Deciding mark or
+        // space on the noise that is left only makes up characters.
+        self.level = 0.9 * self.level + 0.1 * (mark_pow + space_pow);
+        if self.level < floor * 1.5 {
+            self.frame = Frame::Hunt;
+            self.last_mark = true;
+            return;
+        }
         let mark = mark_pow >= space_pow;
-        if !self.in_data {
+        if self.frame == Frame::Hunt {
             if self.last_mark && !mark {
-                self.in_data = true;
-                self.clk = self.bit_len * 1.5;
+                // A possible start bit. Its middle is half a bit away.
+                self.frame = Frame::Start;
+                self.clk = self.bit_len * 0.5;
                 self.nbits = 0;
                 self.value = 0;
             }
-        } else {
-            self.clk -= 1.0;
-            if self.clk <= 0.0 {
+            self.last_mark = mark;
+            return;
+        }
+        self.last_mark = mark;
+        self.clk -= 1.0;
+        if self.clk > 0.0 {
+            return;
+        }
+        self.clk += self.bit_len;
+        match self.frame {
+            Frame::Hunt => {}
+            Frame::Start => {
+                // A real start bit is still space in its middle.
+                if mark {
+                    self.fail(1);
+                    self.frame = Frame::Hunt;
+                } else {
+                    self.frame = Frame::Data;
+                }
+            }
+            Frame::Data => {
                 if mark {
                     self.value |= 1 << self.nbits;
                 }
                 self.nbits += 1;
                 if self.nbits >= 5 {
-                    if let Some(c) = self.baudot.decode(self.value) {
-                        out.push(c);
-                    }
-                    self.in_data = false;
-                } else {
-                    self.clk += self.bit_len;
+                    self.frame = Frame::Stop;
                 }
             }
+            Frame::Stop => {
+                // No mark stop bit: this was not a character.
+                if mark {
+                    self.note(true);
+                    self.lock = (self.lock + 1).min(RTTY_LOCK_MAX);
+                    if let Some(c) = self.baudot.decode(self.value) {
+                        if self.locked() {
+                            out.push_str(&self.pending);
+                            self.pending.clear();
+                            out.push(c);
+                        } else {
+                            if self.pending.chars().count() >= RTTY_PENDING_CAP {
+                                self.pending.remove(0);
+                            }
+                            self.pending.push(c);
+                        }
+                    }
+                } else {
+                    self.fail(2);
+                }
+                self.frame = Frame::Hunt;
+            }
         }
-        self.last_mark = mark;
+    }
+}
+
+/// Frames of tone power kept for RTTY: about one second at 192 kHz.
+const RTTY_HISTORY_FRAMES: usize = 750;
+
+/// The last second of power in the bins RTTY can use.
+///
+/// A track starts only after its signal has run for a while, often in the
+/// middle of a character. Without the history the first characters are lost
+/// or framed wrong, and a short contest exchange can be over before the
+/// framing is trusted. A new RTTY track decodes this history first.
+struct RttyHistory {
+    /// The bins kept. A bin's place in this list is its place in a row.
+    bins: Vec<usize>,
+    /// Place of each bin in a row, or `None` for a bin not kept.
+    slot: Vec<Option<u32>>,
+    /// One row per frame, a ring of [`RTTY_HISTORY_FRAMES`] rows.
+    data: Vec<f32>,
+    /// Next row to write.
+    head: usize,
+    /// Rows written so far, up to [`RTTY_HISTORY_FRAMES`].
+    len: usize,
+}
+
+impl RttyHistory {
+    fn new() -> Self {
+        RttyHistory {
+            bins: Vec::new(),
+            slot: vec![None; FFT_SIZE],
+            data: Vec::new(),
+            head: 0,
+            len: 0,
+        }
+    }
+
+    /// Keep the bins for which `keep` is true, and forget the history.
+    fn set_bins(&mut self, keep: impl Fn(usize) -> bool) {
+        self.bins = (0..FFT_SIZE).filter(|&k| keep(k)).collect();
+        self.slot = vec![None; FFT_SIZE];
+        for (i, &k) in self.bins.iter().enumerate() {
+            self.slot[k] = Some(i as u32);
+        }
+        self.data = vec![0.0; self.bins.len() * RTTY_HISTORY_FRAMES];
+        self.clear();
+    }
+
+    fn clear(&mut self) {
+        self.head = 0;
+        self.len = 0;
+    }
+
+    fn push(&mut self, power: &[f32]) {
+        if self.bins.is_empty() {
+            return;
+        }
+        let w = self.bins.len();
+        let row = &mut self.data[self.head * w..(self.head + 1) * w];
+        for (d, &k) in row.iter_mut().zip(&self.bins) {
+            *d = power[k];
+        }
+        self.head = (self.head + 1) % RTTY_HISTORY_FRAMES;
+        self.len = (self.len + 1).min(RTTY_HISTORY_FRAMES);
+    }
+
+    /// The stored power of bins `a` and `b`, oldest frame first, without the
+    /// newest frame. Empty if either bin is not kept.
+    fn pairs(&self, a: usize, b: usize) -> Vec<(f32, f32)> {
+        let (Some(sa), Some(sb)) = (self.slot[a], self.slot[b]) else {
+            return Vec::new();
+        };
+        let w = self.bins.len();
+        let n = self.len.saturating_sub(1);
+        (0..n)
+            .map(|i| {
+                let row = (self.head + RTTY_HISTORY_FRAMES - self.len + i) % RTTY_HISTORY_FRAMES;
+                (self.data[row * w + sa as usize], self.data[row * w + sb as usize])
+            })
+            .collect()
     }
 }
 
@@ -200,6 +396,17 @@ enum Decoder {
     Rtty(RttyDemod),
 }
 
+impl Decoder {
+    /// Whether the signal is really this mode just now. Text from a track
+    /// that never passed this is noise.
+    fn verified(&self) -> bool {
+        match self {
+            Decoder::Psk(d) => d.core.has_symbol_clock(),
+            Decoder::Rtty(d) => d.locked(),
+        }
+    }
+}
+
 struct Track {
     id: u64,
     bin: i64,
@@ -210,6 +417,8 @@ struct Track {
     env: f32,
     /// Frames the carrier has been present (confirms a real, sustained signal).
     hits: u32,
+    /// When [`Decoder::verified`] last held, in ms.
+    verified_ms: Option<f64>,
 }
 
 /// Whether any part of a `rate`-wide window on `center_hz` is in a sub-segment
@@ -281,6 +490,8 @@ pub struct DigiSkimmer {
     /// was thrown away: two of these run beside the CW skimmer, and on an
     /// RTL-SDR at 2.4 Msps they were the whole of the skimmer thread.
     any_seg: bool,
+    /// Recent tone power for new RTTY tracks; empty for PSK.
+    rtty_hist: RttyHistory,
 }
 
 impl DigiSkimmer {
@@ -294,7 +505,7 @@ impl DigiSkimmer {
             .collect();
         let frame_rate = skim_rate / HOP as f64;
         let bin_hz = skim_rate / FFT_SIZE as f64;
-        DigiSkimmer {
+        let mut sk = DigiSkimmer {
             kind,
             skim_rate,
             skim_center_hz,
@@ -322,13 +533,33 @@ impl DigiSkimmer {
             rtty_bit_len: (frame_rate / RTTY_BAUD) as f32,
             rtty_shift_bins: (RTTY_SHIFT / bin_hz).round() as i64,
             any_seg: any_segment(kind, skim_rate, skim_center_hz),
+            rtty_hist: RttyHistory::new(),
+        };
+        sk.keep_rtty_bins();
+        sk
+    }
+
+    /// Choose the bins the RTTY history keeps: those in an RTTY sub-band,
+    /// and those one shift below one, where a space tone can sit.
+    fn keep_rtty_bins(&mut self) {
+        if self.kind != SkimmerKind::Rtty {
+            return;
         }
+        let bin_hz = self.skim_rate / FFT_SIZE as f64;
+        let center = self.skim_center_hz;
+        let shift_hz = self.rtty_shift_bins as f64 * bin_hz;
+        self.rtty_hist.set_bins(|k| {
+            let off = if k <= FFT_SIZE / 2 { k as i64 } else { k as i64 - FFT_SIZE as i64 };
+            let hz = center + off as f64 * bin_hz;
+            is_rtty_segment(hz) || is_rtty_segment(hz + shift_hz)
+        });
     }
 
     pub fn set_center(&mut self, center_hz: f64) {
         if (center_hz - self.skim_center_hz).abs() > 1.0 {
             self.skim_center_hz = center_hz;
             self.any_seg = any_segment(self.kind, self.skim_rate, center_hz);
+            self.keep_rtty_bins();
             self.reset();
         }
     }
@@ -383,6 +614,7 @@ impl DigiSkimmer {
         self.inbuf.clear();
         self.read_pos = 0;
         self.frames = 0;
+        self.rtty_hist.clear();
         self.hop_index = 0;
         for p in self.floor.iter_mut() {
             *p = 0.0;
@@ -431,6 +663,7 @@ impl DigiSkimmer {
         for k in 0..n {
             self.power[k] = self.scratch[k].norm_sqr();
         }
+        self.rtty_hist.push(&self.power);
         // Robust *per-region* noise floor: the median of each ~64-bin region
         // (scaled to a mean), smoothed over time. A continuous carrier occupies a
         // tiny fraction of bins so it can't move its region's median and hide
@@ -531,16 +764,29 @@ impl DigiSkimmer {
             }
             let id = self.next_id;
             self.next_id += 1;
-            let dec = self.new_decoder();
+            let mut dec = self.new_decoder();
+            let mut text = String::new();
+            if let Decoder::Rtty(d) = &mut dec {
+                // Decode what the signal sent before the track existed.
+                let mk = off.rem_euclid(n as i64) as usize;
+                let sp = (off - shift).rem_euclid(n as i64) as usize;
+                let floor = self.floor[mk].max(1e-12);
+                let mut s = String::new();
+                for (m, p) in self.rtty_hist.pairs(mk, sp) {
+                    d.push(m, p, floor, &mut s);
+                }
+                append_capped(&mut text, &s);
+            }
             self.tracks.push(Track {
                 id,
                 bin: off,
                 dec,
-                text: String::new(),
+                text,
                 last_on_ms: self.now_ms,
                 snr_db: 0,
                 env: 0.0,
                 hits: 0,
+                verified_ms: None,
             });
         }
         self.centers = centers;
@@ -572,9 +818,14 @@ impl DigiSkimmer {
                     let mk = k;
                     let sp = (t.bin - self.rtty_shift_bins).rem_euclid(n as i64) as usize;
                     let mut s = String::new();
-                    demod.push(self.power[mk], self.power[sp], &mut s);
+                    demod.push(self.power[mk], self.power[sp], floor, &mut s);
                     append_capped(&mut t.text, &s);
                 }
+            }
+            // Confirmed only while the signal keys: after it stops, the
+            // decoder's measures fade slowly on the noise that is left.
+            if t.last_on_ms == now && t.dec.verified() {
+                t.verified_ms = Some(now);
             }
         }
 
@@ -591,6 +842,16 @@ impl DigiSkimmer {
                 }
                 let meaty = t.text.chars().filter(|c| c.is_ascii_alphanumeric()).count();
                 if meaty < MIN_CHARS {
+                    return None;
+                }
+                // Only a track its decoder has confirmed is spotted: a PSK
+                // signal has a symbol clock in its envelope, and an RTTY track
+                // must hold its framing. Without that the track is a carrier,
+                // noise or another mode. The confirmation holds for a while
+                // after the signal stops, so the box can fade out instead of
+                // vanishing.
+                let verified = t.verified_ms.is_some_and(|v| self.now_ms - v < PRUNE_MS);
+                if !verified {
                     return None;
                 }
                 let callsign = find_callsign(&t.text);
@@ -620,7 +881,10 @@ impl DigiSkimmer {
                     text: t.text.clone(),
                     snr_db: t.snr_db,
                     wpm: 0,
-                    active: (self.now_ms - t.last_on_ms) < ACTIVE_MS,
+                    // Active while the signal keys and is still confirmed.
+                    // After that the UI fades the box out.
+                    active: self.now_ms - t.last_on_ms < ACTIVE_MS
+                        && t.verified_ms.is_some_and(|v| self.now_ms - v < ACTIVE_MS),
                 })
             })
             .collect()
@@ -721,6 +985,14 @@ mod tests {
             .collect()
     }
 
+    /// Small random numbers in [-0.5, 0.5) from a fixed seed.
+    fn lcg(mut seed: u32) -> impl FnMut() -> f32 {
+        move || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as f32 / (1u32 << 24) as f32 - 0.5
+        }
+    }
+
     #[test]
     /// The PSK/RTTY skimmer is gated to the visible window too — and clearing
     /// the view puts the whole skim window back.
@@ -775,6 +1047,132 @@ mod tests {
             fm.process(chunk);
         }
         assert!(!fm.spots().is_empty(), "nothing decoded after moving onto 20 m");
+    }
+
+    /// A PSK31 signal, a weaker one and several kinds of carrier in one
+    /// window. Only the two PSK tracks may have the symbol clock. Run with
+    /// `--nocapture` to see the line of every track.
+    #[test]
+    fn symbol_clock_tells_psk_from_carriers() {
+        let rate = 192_000.0;
+        let center = 14_070_000.0;
+        let text = "CQ CQ DE AB1CD AB1CD PSE K THE QUICK BROWN FOX 73 ".repeat(3);
+        let strong = synth_psk(&text, 2_000.0, rate);
+        let weak = synth_psk(&text, 1_000.0, rate);
+        let n = strong.len();
+        let mut seed = 0x1357_2468u32;
+        let mut rng = move || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as f32 / (1u32 << 24) as f32 - 0.5
+        };
+        let mut wander = 0.0f32;
+        let iq: Vec<C32> = (0..n)
+            .map(|i| {
+                let t = i as f64 / rate;
+                let tone = |hz: f64| (std::f64::consts::TAU * hz * t) as f32;
+                // A clean carrier.
+                let carrier = C32::from_polar(0.5, tone(3_000.0));
+                // A carrier with 50 Hz hum on it.
+                let hum = 1.0 + 0.3 * (std::f64::consts::TAU * 50.0 * t).sin() as f32;
+                let am = C32::from_polar(0.3 * hum, tone(500.0));
+                // A weak carrier, a little above the noise.
+                let faint = C32::from_polar(0.012, tone(3_500.0));
+                // A carrier from a poor oscillator: its phase wanders.
+                wander += 0.02 * rng();
+                let jitter = C32::from_polar(0.2, tone(-1_500.0) + wander);
+                strong[i] + weak[i] * 0.15 + carrier + am + faint + jitter
+            })
+            .collect();
+        let mut sk = DigiSkimmer::new(SkimmerKind::Psk, rate, center);
+        for chunk in iq.chunks(8192) {
+            sk.process(chunk);
+        }
+        let bin_hz = rate / FFT_SIZE as f64;
+        let mut with_clock = Vec::new();
+        for t in &sk.tracks {
+            if let Decoder::Psk(d) = &t.dec {
+                if d.core.has_symbol_clock() {
+                    with_clock.push(t.bin as f64 * bin_hz);
+                }
+                println!(
+                    "track {:7.0} Hz hits {:4} line {:.3} clock {} text {:?}",
+                    t.bin as f64 * bin_hz,
+                    t.hits,
+                    d.core.baud_line(),
+                    d.core.has_symbol_clock(),
+                    &t.text[t.text.len().saturating_sub(40)..]
+                );
+            }
+        }
+        with_clock.sort_by(f64::total_cmp);
+        assert_eq!(with_clock.len(), 2, "tracks with clock: {with_clock:?}");
+        assert!((with_clock[0] - 1_000.0).abs() < 50.0, "{with_clock:?}");
+        assert!((with_clock[1] - 2_000.0).abs() < 50.0, "{with_clock:?}");
+    }
+
+    /// Runs a real IQ recording through the PSK skimmer and prints every
+    /// track. Set `SKIM_WAV` (stereo float WAV, I right, Q left),
+    /// `SKIM_CENTER` (Hz) and `SKIM_CONJ=1` for a mirrored recording, and run
+    /// with `--ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn recording_probe() {
+        let Ok(path) = std::env::var("SKIM_WAV") else { return };
+        let center: f64 = std::env::var("SKIM_CENTER").unwrap().parse().unwrap();
+        let conj = std::env::var("SKIM_CONJ").is_ok_and(|v| v == "1");
+        let b = std::fs::read(path).unwrap();
+        let rate = u32::from_le_bytes(b[24..28].try_into().unwrap()) as f64;
+        let data = b.windows(4).position(|w| w == b"data").unwrap() + 8;
+        let iq: Vec<C32> = b[data..]
+            .chunks_exact(8)
+            .map(|c| {
+                let l = f32::from_le_bytes(c[0..4].try_into().unwrap());
+                let r = f32::from_le_bytes(c[4..8].try_into().unwrap());
+                if conj { C32::new(r, -l) } else { C32::new(r, l) }
+            })
+            .collect();
+        let mut sk = DigiSkimmer::new(SkimmerKind::Psk, rate, center);
+        for chunk in iq.chunks(8192) {
+            sk.process(chunk);
+        }
+        let bin_hz = rate / FFT_SIZE as f64;
+        let spotted: Vec<f64> = sk.spots().iter().map(|s| s.freq_hz).collect();
+        for t in &sk.tracks {
+            if let Decoder::Psk(d) = &t.dec {
+                let hz = center + t.bin as f64 * bin_hz;
+                let spot = spotted.iter().any(|&f| (f - hz).abs() < 2.0 * bin_hz);
+                println!(
+                    "{:10.0} Hz hits {:5} snr {:3} line {:.3} clock {:5} spot {:5} text {:?}",
+                    hz,
+                    t.hits,
+                    t.snr_db,
+                    d.core.baud_line(),
+                    d.core.has_symbol_clock(),
+                    spot,
+                    &t.text[t.text.len().saturating_sub(40)..]
+                );
+            }
+        }
+    }
+
+    /// When the signal stops, its box stays for a few seconds, marked
+    /// inactive, so the UI can fade it out instead of it vanishing.
+    #[test]
+    fn a_psk_box_stays_to_fade_after_the_signal_stops() {
+        let rate = 192_000.0;
+        let center = 14_070_000.0;
+        let mut iq = synth_psk("CQ CQ DE AB1CD AB1CD K ", 2_000.0, rate);
+        let mut rng = lcg(3);
+        // The transmitter ends with a plain carrier for a while; the box goes
+        // inactive 2.5 s after that.
+        iq.extend((0..(rate * 5.0) as usize).map(|_| C32::new(0.03 * rng(), 0.03 * rng())));
+        let mut sk = DigiSkimmer::new(SkimmerKind::Psk, rate, center);
+        for chunk in iq.chunks(8192) {
+            sk.process(chunk);
+        }
+        let spots = sk.spots();
+        let s = spots.iter().find(|s| s.text.contains("AB1CD"));
+        assert!(s.is_some_and(|s| !s.active), "no inactive box 5 s after the end: {spots:?}");
     }
 
     #[test]
@@ -890,5 +1288,257 @@ mod tests {
 
     fn bin_tol(rate: f64) -> f64 {
         rate / FFT_SIZE as f64 // ±1 bin
+    }
+
+    /// Real RTTY audio with its middle at `tone_hz`, `secs` long. The text
+    /// repeats until the time is full.
+    fn rtty_audio(text: &str, tone_hz: f64, rate: f64, secs: f64) -> Vec<f32> {
+        let n = (rate * secs) as usize;
+        let mut tx = sdroxide_dsp::RttyTx::new(rate, tone_hz, RTTY_BAUD, RTTY_SHIFT);
+        let mut out = Vec::with_capacity(n + 4096);
+        while out.len() < n {
+            if tx.drained() {
+                tx.push_text(text);
+            }
+            let mut b = vec![0.0f32; 4096];
+            tx.next_block(&mut b);
+            out.extend_from_slice(&b);
+        }
+        out.truncate(n);
+        out
+    }
+
+    /// Real FSK at `tone_hz` with random bits at `baud`: the tones and the
+    /// rate of RTTY, but no start and stop bits.
+    fn random_fsk(tone_hz: f64, baud: f64, rate: f64, n: usize, seed: u32) -> Vec<f32> {
+        let mut rng = lcg(seed);
+        let spb = rate / baud;
+        let mut ph = 0.0f64;
+        let mut mark = true;
+        (0..n)
+            .map(|i| {
+                if (i as f64 / spb).fract() < 1.0 / spb {
+                    mark = rng() > 0.0;
+                }
+                let f = tone_hz + if mark { RTTY_SHIFT / 2.0 } else { -RTTY_SHIFT / 2.0 };
+                ph = (ph + std::f64::consts::TAU * f / rate) % std::f64::consts::TAU;
+                ph.cos() as f32
+            })
+            .collect()
+    }
+
+    /// Turns real audio into IQ: keeps only the positive frequencies.
+    fn analytic(real: &[f32]) -> Vec<C32> {
+        let n = real.len();
+        let mut buf: Vec<C32> = real.iter().map(|&x| C32::new(x, 0.0)).collect();
+        let mut planner = rustfft::FftPlanner::<f32>::new();
+        planner.plan_fft_forward(n).process(&mut buf);
+        for (k, z) in buf.iter_mut().enumerate() {
+            *z *= if k == 0 || 2 * k == n {
+                1.0 / n as f32
+            } else if 2 * k < n {
+                2.0 / n as f32
+            } else {
+                0.0
+            };
+        }
+        planner.plan_fft_inverse(n).process(&mut buf);
+        buf
+    }
+
+    /// One window with real RTTY and the kinds of signal that should not be
+    /// read as RTTY: random FSK without framing, FSK at 75 baud, a wide noise
+    /// band like a voice signal, and two plain carriers one shift apart.
+    fn rtty_test_window(rate: f64, secs: f64) -> Vec<C32> {
+        let text = "CQ CQ DE AB1CD AB1CD PSE K RYRYRY THE QUICK BROWN FOX 73 ";
+        let n = (rate * secs) as usize;
+        let strong = rtty_audio(text, 3_000.0, rate, secs);
+        let weak = rtty_audio(text, 4_500.0, rate, secs);
+        let fsk = random_fsk(6_000.0, RTTY_BAUD, rate, n, 7);
+        let fast = random_fsk(7_500.0, 75.0, rate, n, 11);
+        let mut rng = lcg(0x5eed_1234);
+        // Wide noise band: white noise through a two-pole resonator, about
+        // 400 Hz wide, at 12 kHz.
+        let (r, w) = (0.987f64, std::f64::consts::TAU * 12_000.0 / rate);
+        let (mut y1, mut y2) = (0.0f64, 0.0f64);
+        let mut real = Vec::with_capacity(n);
+        for i in 0..n {
+            let t = i as f64 / rate;
+            let y = rng() as f64 + 2.0 * r * w.cos() * y1 - r * r * y2;
+            y2 = y1;
+            y1 = y;
+            let carriers = 0.5
+                * ((std::f64::consts::TAU * 14_585.0 * t).cos()
+                    + (std::f64::consts::TAU * 14_415.0 * t).cos());
+            real.push(
+                strong[i]
+                    + 0.15 * weak[i]
+                    + fsk[i]
+                    + fast[i]
+                    + (0.02 * y) as f32
+                    + carriers as f32
+                    + 0.05 * rng(),
+            );
+        }
+        analytic(&real)
+    }
+
+    /// RTTY in white noise at falling levels. Prints how often the spot shows
+    /// and how much of the text is right. Run with `--ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn rtty_sensitivity_probe() {
+        let rate = 192_000.0;
+        let center = 28_085_000.0;
+        let text = "CQ CQ DE AB1CD AB1CD PSE K RYRYRY THE QUICK BROWN FOX 73 ";
+        let clean = rtty_audio(text, 5_000.0, rate, 20.0);
+        for noise in [8.0f32, 10.0, 12.0, 14.0, 16.0, 20.0, 24.0] {
+            let mut rng = lcg(99);
+            let real: Vec<f32> = clean.iter().map(|&x| x + noise * rng()).collect();
+            let iq = analytic(&real);
+            let mut sk = DigiSkimmer::new(SkimmerKind::Rtty, rate, center);
+            let (mut polls, mut shown) = (0, 0);
+            let mut last = String::new();
+            for chunk in iq.chunks(8192) {
+                sk.process(chunk);
+                polls += 1;
+                if let Some(s) =
+                    sk.spots().into_iter().find(|s| (s.freq_hz - center - 5_000.0).abs() < 150.0)
+                {
+                    shown += 1;
+                    last = s.text;
+                }
+            }
+            let track = sk
+                .tracks
+                .iter()
+                .any(|t| ((t.bin as f64) * rate / FFT_SIZE as f64 - 5_085.0).abs() < 150.0);
+            let raw: String = sk
+                .tracks
+                .iter()
+                .filter(|t| ((t.bin as f64) * rate / FFT_SIZE as f64 - 5_085.0).abs() < 150.0)
+                .map(|t| t.text.clone())
+                .collect();
+            println!("  track {track} raw {raw:?}");
+            let words = ["CQ", "AB1CD", "PSE", "RYRYRY", "QUICK", "BROWN", "FOX", "73"];
+            let good = words.iter().filter(|w| last.contains(*w)).count();
+            // SNR in 300 Hz: tone power 0.5, noise power noise^2/12 over rate/2.
+            let snr = 10.0 * (0.5 / ((noise * noise / 12.0) as f64 * 300.0 / (rate / 2.0))).log10();
+            println!(
+                "noise {noise:.1} snr(300 Hz) {snr:5.1} dB shown {shown:3}/{polls} words {good}/8 {last:?}"
+            );
+        }
+    }
+
+    /// IQ with one short RTTY transmission at +5 kHz: a second of nothing,
+    /// half a second of idle mark, `msg`, then three seconds of nothing. All
+    /// in white noise of peak `noise`.
+    fn rtty_burst(msg: &str, noise: f32, rate: f64) -> Vec<C32> {
+        let mut tx = sdroxide_dsp::RttyTx::new(rate, 5_000.0, RTTY_BAUD, RTTY_SHIFT);
+        let mut real = vec![0.0f32; rate as usize];
+        let mut idle = vec![0.0f32; (rate * 0.5) as usize];
+        tx.next_block(&mut idle);
+        real.extend_from_slice(&idle);
+        tx.push_text(msg);
+        while !tx.drained() {
+            let mut b = vec![0.0f32; 4096];
+            tx.next_block(&mut b);
+            real.extend_from_slice(&b);
+        }
+        real.extend(std::iter::repeat_n(0.0, (rate * 3.0) as usize));
+        let mut rng = lcg(5);
+        for x in real.iter_mut() {
+            *x += noise * rng();
+        }
+        analytic(&real)
+    }
+
+    /// An RTTY signal in the FT2 window on 20 m (14.084 to 14.087 MHz) is
+    /// spotted. This window is busy in RTTY contests.
+    #[test]
+    fn rtty_in_the_ft2_window_is_spotted() {
+        let rate = 192_000.0;
+        let center = 14_081_000.0;
+        let iq = rtty_burst("CQ TEST DL1ABC DL1ABC ", 4.0, rate);
+        let mut sk = DigiSkimmer::new(SkimmerKind::Rtty, rate, center);
+        let mut last = None;
+        for chunk in iq.chunks(8192) {
+            sk.process(chunk);
+            if let Some(s) =
+                sk.spots().into_iter().find(|s| (s.freq_hz - center - 5_000.0).abs() < 150.0)
+            {
+                last = Some(s.text);
+            }
+        }
+        let text = last.expect("no spot in the FT2 window");
+        assert!(text.contains("DL1ABC"), "read {text:?}");
+    }
+
+    /// A short contest exchange is spotted, with its text from the first
+    /// character. The track only starts after the signal has run for a
+    /// while, so this needs the history ([`RttyHistory`]). And nothing is
+    /// made up from the noise after the signal ends.
+    #[test]
+    fn a_short_rtty_exchange_is_spotted_in_full() {
+        let rate = 192_000.0;
+        let center = 28_085_000.0;
+        for (msg, noise) in [("TU DL1ABC ", 4.0), ("DL1ABC 599 15 15 DL1ABC ", 4.0)] {
+            let iq = rtty_burst(msg, noise, rate);
+            let mut sk = DigiSkimmer::new(SkimmerKind::Rtty, rate, center);
+            let mut last = None;
+            for chunk in iq.chunks(8192) {
+                sk.process(chunk);
+                if let Some(s) =
+                    sk.spots().into_iter().find(|s| (s.freq_hz - center - 5_000.0).abs() < 150.0)
+                {
+                    last = Some(s.text);
+                }
+            }
+            assert_eq!(last.as_deref(), Some(msg), "noise {noise}");
+        }
+    }
+
+    /// When the signal stops, its box stays for a few seconds, marked
+    /// inactive, so the UI can fade it out instead of it vanishing.
+    #[test]
+    fn an_rtty_box_stays_to_fade_after_the_signal_stops() {
+        let rate = 192_000.0;
+        let center = 28_085_000.0;
+        // Three seconds of noise follow the text; the box goes inactive
+        // 2.5 s after the signal.
+        let iq = rtty_burst("CQ TEST DL1ABC DL1ABC TEST ", 4.0, rate);
+        let mut sk = DigiSkimmer::new(SkimmerKind::Rtty, rate, center);
+        for chunk in iq.chunks(8192) {
+            sk.process(chunk);
+        }
+        let spots = sk.spots();
+        let s = spots.iter().find(|s| s.text.contains("DL1ABC"));
+        assert!(s.is_some_and(|s| !s.active), "no inactive box after the end: {spots:?}");
+    }
+
+    /// Real RTTY is spotted, and nothing else in [`rtty_test_window`] is:
+    /// not random FSK without framing, not FSK at 75 baud, not a wide noise
+    /// band, not two carriers one shift apart. The spots are read after every
+    /// chunk, as the UI does, so a spot that shows only for a moment counts
+    /// too.
+    #[test]
+    fn only_real_rtty_is_spotted() {
+        let rate = 192_000.0;
+        let center = 28_085_000.0;
+        let iq = rtty_test_window(rate, 20.0);
+        let mut sk = DigiSkimmer::new(SkimmerKind::Rtty, rate, center);
+        let mut seen: std::collections::BTreeMap<i64, usize> = Default::default();
+        for chunk in iq.chunks(8192) {
+            sk.process(chunk);
+            for s in sk.spots() {
+                *seen.entry((s.freq_hz - center).round() as i64).or_default() += 1;
+            }
+        }
+        for s in sk.spots() {
+            assert!(s.text.contains("AB1CD"), "garbled copy: {:?}", s.text);
+        }
+        let places: Vec<i64> = seen.keys().copied().collect();
+        assert_eq!(places.len(), 2, "spots at {seen:?}");
+        assert!((places[0] - 3_000).abs() < 150 && (places[1] - 4_500).abs() < 150, "{seen:?}");
     }
 }
