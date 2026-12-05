@@ -8,6 +8,7 @@ at the same coordinates and a QTH marker lands on the same shoreline in both.
     land.png     8 192 x 4 096, 8-bit  — *coverage*: the fraction of each texel
                                           that is land, 0 = open ocean or lake,
                                           255 = solid ground
+    relief.png   8 192 x 4 096, 8-bit  — Natural Earth shaded relief
     borders.png  4 320 x 2 160, 8-bit  — antialiased coverage of the
                                           international boundary lines
     rivers.png   4 320 x 2 160, 8-bit  — the same, for river and lake
@@ -56,7 +57,7 @@ Sources (all public domain, Natural Earth 1:10m):
 
     ne_10m_land, ne_10m_lakes, ne_10m_admin_0_boundary_lines_land,
     ne_10m_rivers_lake_centerlines_scale_rank, ne_10m_urban_areas,
-    ne_10m_populated_places
+    ne_10m_populated_places, SR_LR shaded relief
 
 Run from anywhere; it downloads into a temporary directory and writes the
 outputs next to itself. Peak memory is a few hundred MB — the land pass
@@ -126,6 +127,25 @@ def fetch(name: str, url: str, cache: str, ext: str = "shp") -> bytes:
             if member is not None:
                 open(os.path.join(cache, f"{name}.{want}"), "wb").write(z.read(member))
     return open(path, "rb").read()
+
+
+def build_relief():
+    """Resize Natural Earth's equirectangular shaded relief to the land grid."""
+    path = os.path.join(CACHE, "natural-earth-relief.tif")
+    if not os.path.exists(path):
+        url = f"{BASE}/raster/SR_LR.zip"
+        print(f"fetching {url}", file=sys.stderr)
+        with urllib.request.urlopen(url, timeout=180) as response:
+            blob = response.read()
+        with zipfile.ZipFile(io.BytesIO(blob)) as archive:
+            data = archive.read("SR_LR.tif")
+        with open(path, "wb") as file:
+            file.write(data)
+    Image.MAX_IMAGE_PIXELS = 16200 * 8100
+    with Image.open(path) as relief:
+        if relief.size != (16200, 8100) or relief.mode != "L":
+            raise ValueError(f"unexpected relief image: {relief.size}, {relief.mode}")
+        return relief.resize((LAND_W, LAND_H), Image.Resampling.LANCZOS)
 
 
 def shapes(shp: bytes):
@@ -505,6 +525,7 @@ def main():
     only = set(sys.argv[1:])
     outputs = (
         ("land.png", build_land),
+        ("relief.png", build_relief),
         ("borders.png", build_borders),
         ("rivers.png", build_rivers),
         ("cities.png", build_cities),

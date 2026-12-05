@@ -1045,6 +1045,8 @@ pub struct UiSettings {
     /// operator's. The 3D globe is untouched — its cities are night-side lights
     /// rather than markers, and nothing is written across a contact there.
     pub map_cities: bool,
+    /// Shade terrain on the flat maps instead of using the original flat land colour.
+    pub map_relief: bool,
     /// Leave out the warning banner of a radio that is switched off.
     ///
     /// A radio switched off on purpose still says so above its panadapter at
@@ -1231,6 +1233,7 @@ impl Default for UiSettings {
             decode_cq_only: false,
             decode_new_only: false,
             map_cities: true,
+            map_relief: false,
             quiet_off_radios: false,
             country: Default::default(),
             panadapter_clock: true,
@@ -1548,5 +1551,15 @@ mod off_radio_notice {
         let ui: UiSettings = serde_json::from_str(r#"{"map_cities":false}"#).unwrap();
         assert!(!ui.quiet_off_radios);
         assert!(!ui.map_cities);
+    }
+
+    #[test]
+    fn map_relief_defaults_to_base_and_round_trips() {
+        let old: UiSettings = serde_json::from_str("{}").unwrap();
+        assert!(!old.map_relief);
+        let selected = UiSettings { map_relief: true, ..old };
+        let saved = serde_json::to_string(&selected).unwrap();
+        let restored: UiSettings = serde_json::from_str(&saved).unwrap();
+        assert!(restored.map_relief);
     }
 }

@@ -279,6 +279,26 @@ fn land_ink(cov: f32, mag: f32) -> f32 {
     ((cov - 0.5) * 1.4 * mag.max(1.0) + 0.5).clamp(0.0, 1.0)
 }
 
+/// Tint relief towards the map's lighter or darker ink without changing the
+/// land mask, so highlights and shadows read on both light and dark themes.
+fn relief_color(
+    land: Color32,
+    sea: Color32,
+    border: Color32,
+    relief: f32,
+    light_map: bool,
+) -> Color32 {
+    let contrast = ((relief - 0.78) * 4.0).clamp(-1.0, 1.0);
+    let target = if (contrast >= 0.0) != light_map { border } else { sea };
+    let mix = contrast.abs() * 0.7;
+    let channel = |a: u8, b: u8| (f32::from(a) * (1.0 - mix) + f32::from(b) * mix).round() as u8;
+    Color32::from_rgb(
+        channel(land.r(), target.r()),
+        channel(land.g(), target.g()),
+        channel(land.b(), target.b()),
+    )
+}
+
 /// Walk one line layer onto the dot grid, marking every cell a line passes
 /// through with that line's rank plus one.
 ///
@@ -393,7 +413,7 @@ pub(crate) fn draw_base_cities(
     map: &theme::MapPalette,
     cities: bool,
 ) -> f32 {
-    let dot_r = draw_ground(p, rect, clat, clon, lon_span, lat_span, map);
+    let dot_r = draw_ground(p, rect, clat, clon, lon_span, lat_span, map, theme::map_relief());
     if cities {
         draw_cities(p, rect, clat, clon, lon_span, lat_span, dot_r, map);
     }
@@ -418,7 +438,7 @@ pub(crate) fn draw_base_layers(
     under_night: impl FnOnce(),
     between: impl FnOnce(),
 ) -> f32 {
-    let dot_r = draw_ground(p, rect, clat, clon, lon_span, lat_span, map);
+    let dot_r = draw_ground(p, rect, clat, clon, lon_span, lat_span, map, theme::map_relief());
     // What lies on the ground's side of the grey line and darkens with it:
     // cloud is lit by the Sun like the land under it (HDZ 2026-11-17: „die
     // Wolken musst du evtl. noch im Nachtmodus shaden“).
@@ -438,6 +458,7 @@ pub(crate) fn draw_base_layers(
 /// [`draw_base`] without the cities: land, rivers and borders. Apart for the
 /// map that shades the night side, where the ground goes under the grey line
 /// and the cities — marks and names to be read — go over it.
+#[allow(clippy::too_many_arguments)]
 fn draw_ground(
     p: &eframe::egui::Painter,
     rect: eframe::egui::Rect,
@@ -446,6 +467,7 @@ fn draw_ground(
     lon_span: f64,
     lat_span: f64,
     map: &theme::MapPalette,
+    show_relief: bool,
 ) -> f32 {
     let cols = ((rect.width() / DOT_PITCH) as usize).max(24);
     let rows = ((rect.height() / DOT_PITCH) as usize).max(12);
@@ -460,7 +482,10 @@ fn draw_ground(
     // it is the same for every cell.
     let cell_deg = lon_span / cols as f64;
     let land = crate::basemap::land().sampler(cell_deg);
+    let relief = show_relief.then(|| crate::basemap::relief().sampler(cell_deg));
     let land_mag = land.magnification();
+    let brightness = |c: Color32| u32::from(c.r()) + u32::from(c.g()) + u32::from(c.b());
+    let light_map = brightness(map.sea) > brightness(map.land);
     for row in 0..rows {
         let fy = (row as f64 + 0.5) / rows as f64; // 0 top .. 1 bottom
         let lat = clat + (0.5 - fy) * lat_span;
@@ -472,7 +497,13 @@ fn draw_ground(
             let lon = wrap180(clon + (fx - 0.5) * lon_span);
             let ground = land_ink(land.at(lon, lat), land_mag);
             if ground > 0.02 {
-                p.circle_filled(at(col, row), dot_r, alpha(map.land, 255.0 * ground));
+                let ink = match &relief {
+                    Some(relief) => {
+                        relief_color(map.land, map.sea, map.border, relief.at(lon, lat), light_map)
+                    }
+                    None => map.land,
+                };
+                p.circle_filled(at(col, row), dot_r, alpha(ink, 255.0 * ground));
             }
         }
     }
@@ -738,7 +769,7 @@ pub fn show(
         paint_world_texture(&p, rect, clat, clon, lon_span, lat_span, tex, Color32::WHITE);
     }
 
-    let dot_r = draw_ground(&p, rect, clat, clon, lon_span, lat_span, map);
+    let dot_r = draw_ground(&p, rect, clat, clon, lon_span, lat_span, map, theme::map_relief());
 
     // The grey line, over the heat and the continents: both darken on the night
     // side, so the terminator reads across land as well as sea. The cities and
@@ -1019,6 +1050,63 @@ mod tests {
         for mag in [0.05, 1.0, 30.0] {
             assert_eq!(land_ink(0.0, mag), 0.0);
             assert_eq!(land_ink(1.0, mag), 1.0);
+        }
+    }
+
+    #[test]
+    fn relief_has_light_and_shadow_on_both_map_styles() {
+        let dark = Color32::from_gray(20);
+        let mid = Color32::from_gray(100);
+        let light = Color32::from_gray(220);
+        for (sea, border, light_map) in [(dark, light, false), (light, dark, true)] {
+            let shadow = relief_color(mid, sea, border, 0.5, light_map);
+            let highlight = relief_color(mid, sea, border, 0.9, light_map);
+            assert!(shadow.r() < mid.r());
+            assert!(highlight.r() > mid.r());
+        }
+    }
+
+    #[test]
+    fn relief_changes_land_colours_without_changing_map_geometry() {
+        use eframe::egui;
+
+        fn draw(relief: bool) -> Vec<egui::epaint::CircleShape> {
+            let ctx = egui::Context::default();
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let rect =
+                    egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(640.0, 320.0));
+                draw_ground(
+                    &ui.painter_at(rect),
+                    rect,
+                    40.0,
+                    -110.0,
+                    40.0,
+                    20.0,
+                    theme::map(),
+                    relief,
+                );
+            });
+            let circles = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Circle(c) => Some(c.clone()),
+                    _ => None,
+                })
+                .collect();
+            out.textures_delta.clear();
+            circles
+        }
+
+        let base = draw(false);
+        let shaded = draw(true);
+        assert!(!base.is_empty());
+        assert_eq!(base.len(), shaded.len());
+        assert!(base.iter().zip(&shaded).any(|(a, b)| a.fill != b.fill));
+        for (a, b) in base.iter().zip(&shaded) {
+            assert_eq!(a.center, b.center);
+            assert_eq!(a.radius, b.radius);
+            assert_eq!(a.fill.a(), b.fill.a());
         }
     }
 

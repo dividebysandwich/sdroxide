@@ -1751,7 +1751,11 @@ impl SdroxideApp {
         if ui_edit != self.ui_settings {
             // Live: fps + averaging flow to the engine via the spectrum-config
             // diff next frame; waterfall speed is read each frame. Persist too.
+            let map_relief_changed = ui_edit.map_relief != self.ui_settings.map_relief;
             self.ui_settings = ui_edit;
+            if map_relief_changed {
+                self.set_map_relief(self.ui_settings.map_relief);
+            }
             persist_ui_settings(&self.ui_settings);
             // The channel plans follow on this frame, like the region below.
             crate::widgets::channels::set_country(self.ui_settings.country);

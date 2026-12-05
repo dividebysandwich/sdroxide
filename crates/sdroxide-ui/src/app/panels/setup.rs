@@ -10,6 +10,14 @@ use sdroxide_types::Command;
 
 use crate::app::SdroxideApp;
 
+/// One row of the shared flat-map preference, usable in each setup grid.
+pub(in crate::app) fn map_relief_row(ui: &mut egui::Ui, relief: &mut bool) {
+    ui.label(tr!("settings-ui-map-relief")).on_hover_text(tr!("settings-ui-map-relief", "hint"));
+    crate::chrome::checkbox(ui, relief, tr!("settings-ui-map-relief-show"))
+        .on_hover_text(tr!("settings-ui-map-relief", "hint"));
+    ui.end_row();
+}
+
 /// A six-character Maidenhead locator, in the alphabet the EU VHF contest
 /// layout allows — the sub-square letters run A..X, not A..Y.
 ///
@@ -271,6 +279,7 @@ impl SdroxideApp {
     ) {
         let mut open = self.show_digi_settings;
         let mode = self.state.rx[0].mode;
+        let mut map_relief = self.ui_settings.map_relief;
         // Per-mode parameters (RTTY/Olivia/THOR/FSQ) now live in each panel's
         // header, so this dialog only carries the shared identity + the
         // message templates the slotted QSO modes share.
@@ -301,6 +310,16 @@ impl SdroxideApp {
                 let cfg = &mut self.digi_cfg_edit;
                 let mut changed = false;
                 egui::Grid::new("digi-cfg").num_columns(2).show(ui, |ui| {
+                    if mode.is_aprs()
+                        || matches!(
+                            mode,
+                            sdroxide_types::Mode::Ft8
+                                | sdroxide_types::Mode::Ft4
+                                | sdroxide_types::Mode::Ft2
+                        )
+                    {
+                        map_relief_row(ui, &mut map_relief);
+                    }
                     ui.label(tr!("setup-my-callsign"));
                     if crate::chrome::field(ui, egui::TextEdit::singleline(&mut cfg.my_call))
                         .changed()
@@ -1189,6 +1208,10 @@ impl SdroxideApp {
             });
         if let Some(r) = &resp {
             crate::chrome::paint_window_border(ctx, &r.response);
+        }
+        if self.ui_settings.map_relief != map_relief {
+            self.set_map_relief(map_relief);
+            crate::app::persist::persist_ui_settings(&self.ui_settings);
         }
         self.show_digi_settings = open;
     }
