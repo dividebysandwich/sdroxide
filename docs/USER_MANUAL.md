@@ -438,9 +438,11 @@ popup with three sections:
 
 On a desktop or tablet layout the popup carries a **DOCK** chip. It moves the
 selector into a resizable column beside the waterfall so it stays open while you
-tune, instead of closing after every choice. **UNDOCK** in the column's header
-returns it to the popup, and **×** hides the column — the Band / Mode button then
-shows and hides it. The column is 180 to 320 points wide and always leaves the
+tune, instead of closing after every choice. The column's header has two
+buttons: **↗** takes the selector out to a window of its own, and **×** closes
+the column — the Band / Mode button then opens the popup again, whose **DOCK**
+brings the column back. A narrow column shortens its title rather than run it
+under the buttons. The column is 180 to 320 points wide and always leaves the
 waterfall at least 600, so docking needs a window of about 780 points or more,
 and never happens on a phone layout. In a narrower window the column is hidden
 and the Band / Mode button opens the popup again; widen the window and the
