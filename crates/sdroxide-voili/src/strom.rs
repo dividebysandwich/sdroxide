@@ -455,6 +455,12 @@ fn herunterladen(pfad: &Path, g: &Geteilt) -> Result<(), String> {
                     // What did arrive of this piece is on disk; go on after it.
                     datei.flush().map_err(|e| e.to_string())?;
                     n = datei.metadata().map_err(|e| e.to_string())?.len();
+                    // All of it did, despite the error: on to the next piece.
+                    // Asking again from `n` would be the range `n-bis` with
+                    // `n` past `bis`, which the CDN answers with a 400 (#1009).
+                    if n > bis {
+                        break;
+                    }
                 }
             }
         }
@@ -493,7 +499,10 @@ fn stueck_holen(
     let laenge = bis - von + 1;
     let mut lesen = antwort.body_mut().with_config().limit(laenge).reader();
     let mut k: u64 = 0;
-    loop {
+    // Stop at the piece's length rather than reading on to the end of the
+    // body: ureq's limit reader answers that last read with "body exceeds
+    // limit" once exactly `laenge` bytes have come, not with end-of-file.
+    while k < laenge {
         let m = match lesen.read(puffer) {
             Ok(0) => break,
             Ok(m) => m,
