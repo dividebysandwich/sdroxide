@@ -574,6 +574,18 @@ impl RelayConfig {
                 c.index
             ));
         }
+        // The SDR protection contact keys on every band: limited to the table,
+        // a band missing from it would leave the receiver on the antenna
+        // through the transmission.
+        if let Some(c) =
+            self.active_channels().find(|c| c.role == RelayRole::SdrAntenna && c.band_routed)
+        {
+            return Some(format!(
+                "T/R switch contact {} protects the SDR and must switch on every band, \
+                 not only the bands in the table",
+                c.index
+            ));
+        }
         // One physical bit cannot have two roles or band scopes.
         if let Some(c) = self.active_channels().find(|c| {
             c.uses_band_table()

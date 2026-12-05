@@ -288,6 +288,9 @@ pub(in crate::app) fn settings_relay_tab(
                         }
                         if ui.selectable_label(ch.role == r, r.tr()).clicked() {
                             ch.role = r;
+                            // A new job starts on every band; the band table
+                            // is chosen for it afresh, where it may be.
+                            ch.band_routed = false;
                             let (lead, hold) = r.default_timing();
                             ch.lead_ms = lead;
                             ch.hold_ms = hold;
@@ -297,7 +300,12 @@ pub(in crate::app) fn settings_relay_tab(
                 .response
                 .on_hover_text(tr!("settings-relay-decides-default-timings-what-log"));
             let decoder = ch.role == RelayRole::BandDecoder;
-            ui.add_enabled_ui(!decoder && ch.role != RelayRole::Unused, |ui| {
+            // The SDR's protection switches on every band or it protects
+            // nothing on the bands left out of the table.
+            let scoped = !decoder
+                && ch.role != RelayRole::Unused
+                && ch.role != RelayRole::SdrAntenna;
+            ui.add_enabled_ui(scoped, |ui| {
                 ComboBox::from_id_salt(("relay-band-scope", i))
                     .width(55.0)
                     .selected_text(if ch.uses_band_table() {
