@@ -86,6 +86,13 @@ pub struct BandStackEntry {
     pub mode: Mode,
     pub filter_lo: f32,
     pub filter_hi: f32,
+    /// The repeater setup (shift, tone, burst) in force when the entry was
+    /// stored, put back when a band button recalls it (#1002): a 2 m repeater
+    /// entry brings its tone back, and the SSB entry beside it leaves none
+    /// going out. `None` for an entry from before this existed, and for one
+    /// that never comes from a band button.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeater: Option<crate::RepeaterState>,
 }
 
 /// How the memory list is ordered on screen.

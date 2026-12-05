@@ -389,7 +389,9 @@ popup with three sections:
   own `6M 4M 2M 1.25M 70CM 33CM 23CM 13CM 9CM 6CM GEN`, every button the same
   width. Each
   band remembers your last frequency, mode, and filter — up to three of them,
-  a stack. Pressing the button of the band you are already on stores where you
+  a stack — and the repeater setup (shift, tone, burst) that went with each, so
+  a 2 m repeater place brings its tone back and the SSB place beside it sends
+  none. Pressing the button of the band you are already on stores where you
   are into the entry you are on and steps to the next one, so a few presses go
   round the stack and come back to exactly where you left. While the stack has
   fewer than three, the place you tuned away from stays as well, so tuning about
@@ -17927,7 +17929,7 @@ and not the station's.
 | `radio.json` | JSON | Which radio interface is selected and everything that configures it — the CAT/HPSDR/TCI/SmartSDR/RTL-SDR/rtl_tcp/SpyServer/RX-888/Airspy HF+/SDRplay/PlutoSDR sections, the converter offset and stated tuning ranges, and the radio's sound-card device names. |
 | `digi.json` | JSON | Digital-mode operator settings: your callsign and grid, FT8/FT4/FT2 TX period, auto-sequence and message templates, the transmit-frequency hold (`hold_tx_freq`) and the per-band transmit offsets it pins (`tx_audio_hz`), the per-mode transmit-audio levels (`tx_audio_levels`, with `tx_audio_level_fm` / `tx_audio_level_ssb` as the level a mode with no entry of its own inherits), and the WSPR beacon's duty cycle, power and band-hop list. |
 | `memories.json` | JSON | Saved memory channels. |
-| `bandstacks.json` | JSON | Per-band memory of your last frequency/mode/filter (up to three per band, plus the last place in each digital mode). |
+| `bandstacks.json` | JSON | Per-band memory of your last frequency/mode/filter and repeater setup (up to three per band, plus the last place in each digital mode). |
 | `profiles.json` | JSON | The saved station setups from Settings → Profiles ([6.12](#612-profiles-saved-station-setups)): each one's name, the remembered radio state (the same fields as `session.json`), the digital-mode settings and the band stacks. Shared by every radio of the station. |
 | `bandplan.json` | JSON | The band plan itself, per IARU region: band edges, the CW/data/phone/beacon/all-modes sub-segments, and the PSK and RTTY skimmer windows — all in MHz. Written from the built-in IARU tables on first start and meant to be edited; narrow a band here and the transmit lockout narrows with it. Which region applies is `region` in `config.toml`. **RELOAD BAND PLAN** on the General tab applies an edit without a restart, and deleting the file restores the defaults. See [§6.1](#61-general-station-audio-and-remote-access). |
 | `digi_presets.json` | JSON | The frequencies you have added to the digital modes' own lists yourself, as `mode` / `dial_hz` / `note` — written by the **＋ Save** button in the **⇵** picker ([§3.1](#31-general-considerations)) and readable and editable by hand, which is where a `note` comes from. Belongs to the station, so every radio and every remote client offers the same list. Absent until you save one. |

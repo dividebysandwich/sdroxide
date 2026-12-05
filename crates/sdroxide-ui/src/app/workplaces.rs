@@ -110,6 +110,7 @@ impl SdroxideApp {
             mode: rx.mode,
             filter_lo: rx.filter_lo,
             filter_hi: rx.filter_hi,
+            repeater: None,
         };
         if let Some(e) = self.workplace_track.step(cur, now) {
             let new = !self.workplaces.iter().any(|x| place_of(x) == place_of(&e));
@@ -248,7 +249,7 @@ mod tests {
     use super::*;
 
     fn at(hz: f64, mode: Mode) -> BandStackEntry {
-        BandStackEntry { freq_hz: hz, mode, filter_lo: 100.0, filter_hi: 2800.0 }
+        BandStackEntry { freq_hz: hz, mode, filter_lo: 100.0, filter_hi: 2800.0, repeater: None }
     }
 
     #[test]

@@ -2827,6 +2827,7 @@ mod tests {
                 mode: Mode::Lsb,
                 filter_lo: -2850.0,
                 filter_hi: -150.0,
+                repeater: None,
             }],
         );
         let text = serde_json::to_string(&stacks).unwrap();

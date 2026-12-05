@@ -72,7 +72,7 @@ fn wait_for(
 
 fn entry(freq_hz: f64, mode: Mode) -> BandStackEntry {
     let (filter_lo, filter_hi) = mode.default_filter_at(freq_hz);
-    BandStackEntry { freq_hz, mode, filter_lo, filter_hi }
+    BandStackEntry { freq_hz, mode, filter_lo, filter_hi, repeater: None }
 }
 
 #[test]

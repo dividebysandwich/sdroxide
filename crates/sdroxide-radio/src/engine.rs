@@ -9473,6 +9473,7 @@ impl Engine {
                             mode: rx.mode,
                             filter_lo: rx.filter_lo,
                             filter_hi: rx.filter_hi,
+                            repeater: Some(self.state.repeater),
                         },
                     )
                 });
@@ -10410,6 +10411,7 @@ impl Engine {
                         mode: m.mode,
                         filter_lo: m.filter_lo,
                         filter_hi: m.filter_hi,
+                        repeater: None,
                     });
                     // After the dial, not before it: a memory stored with AUTO
                     // on resolves its shift against the frequency it is being
@@ -16309,6 +16311,7 @@ impl Engine {
             mode: rx.mode,
             filter_lo: rx.filter_lo,
             filter_hi: rx.filter_hi,
+            repeater: Some(self.state.repeater),
         };
 
         // A band button brings the operator to a band, the way tuning out of
@@ -16352,11 +16355,21 @@ impl Engine {
             .unwrap_or_else(|| {
                 let (freq_hz, mode) = band.default_entry();
                 let (filter_lo, filter_hi) = mode.default_filter_at(freq_hz);
-                BandStackEntry { freq_hz, mode, filter_lo, filter_hi }
+                BandStackEntry { freq_hz, mode, filter_lo, filter_hi, repeater: None }
             });
 
         self.state.band = band;
         self.apply_entry(entry);
+        // After the dial, as a memory recall does: AUTO resolves its shift
+        // against where the entry is. An entry with no setup of its own (from
+        // before entries kept one) keeps the operator's but sends no tone and
+        // no shift, so an SSB entry never inherits a repeater's tone (#1002).
+        let r = entry.repeater.unwrap_or(RepeaterState {
+            shift: sdroxide_types::Shift::Simplex,
+            tone: sdroxide_types::ToneMode::Off,
+            ..self.state.repeater
+        });
+        self.set_repeater(r.clamped());
         if let Err(e) = sdroxide_config::save_bandstacks(&self.stacks) {
             warn!("saving band stacks: {e}");
         }
@@ -17298,6 +17311,7 @@ impl Engine {
                     mode: m.mode,
                     filter_lo: m.filter_lo,
                     filter_hi: m.filter_hi,
+                    repeater: None,
                 };
                 // The setup the channel was stored with, read exactly as
                 // `RecallMemory` reads it — an absent one as plain simplex with
@@ -18164,7 +18178,13 @@ impl Engine {
             .and_then(|st| st.first())
             .map(|e| (e.filter_lo, e.filter_hi))
             .unwrap_or_else(|| mode.default_filter_at(active_hz));
-        self.apply_entry(BandStackEntry { freq_hz: active_hz, mode, filter_lo, filter_hi });
+        self.apply_entry(BandStackEntry {
+            freq_hz: active_hz,
+            mode,
+            filter_lo,
+            filter_hi,
+            repeater: None,
+        });
 
         // The inactive VFO has no dial of its own to retune; it is placed
         // exactly as it was left — the other dial, the mode and the socket
