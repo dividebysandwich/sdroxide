@@ -83,6 +83,12 @@ pub struct SpectrumAnalyzer {
     /// row from how many columns one bin is drawn across, so a line can be as
     /// thin as a column where a bin is wider than one.
     ra_up: usize,
+    /// The last reassigned row as drawn, for a row no transform finished in.
+    /// A zoom lane runs a long window at a low rate and can finish fewer
+    /// transforms a second than the waterfall takes rows; such a row repeats
+    /// this one instead of reading the running average, which is neither
+    /// reassigned nor dimmed and would draw as a bright stripe.
+    ra_last: Vec<f32>,
     /// Whether [`Self::make_frame`] pools from [`Self::hold`] instead of
     /// [`Self::avg_power`]. Set for the length of one row build — see
     /// [`Self::set_read_hold`].
@@ -292,7 +298,12 @@ crate::simd::kernel! {
 /// `[i/up − ½, (i+1)/up − ½)`. A cell that stays where it is fills its `up`
 /// points at its power; a moved one puts `up` times its power, split between
 /// the two points either side of k̂ — the same energy, concentrated, so the
-/// mean over a column reads the same level in both cases. A cell that stays
+/// mean over a column reads the same level in both cases. A moved cell is
+/// further weighed by `spread`, the window's length over the transform's: a
+/// zero-padded transform interpolates, so a carrier's main lobe covers that
+/// many times more cells, and every one of them lands on the same k̂. Summed
+/// unweighed, the line would climb 3 dB with each doubling of the padding,
+/// and the padding follows the zoom. A cell that stays
 /// is drawn at `keep` times its power. A cell at or under
 /// `floor` times the transform's median, or one that would move further than
 /// `reach` bins or past a band edge, stays.
@@ -306,6 +317,7 @@ fn scatter_reassigned(
     floor: f32,
     reach: f32,
     keep: f32,
+    spread: f32,
 ) {
     let n = x.len();
     if n < 4 || xd.len() != n || hold.len() < n || !hold.len().is_multiple_of(n) {
@@ -331,7 +343,7 @@ fn scatter_reassigned(
             hold[d0 * up..(d0 + 1) * up].iter_mut().for_each(|h| *h += p);
             continue;
         }
-        let e = p * up as f32;
+        let e = p * up as f32 * spread;
         let j = f.floor() as usize;
         let t = f - j as f32;
         hold[j] += e * (1.0 - t);
@@ -424,6 +436,7 @@ impl SpectrumAnalyzer {
             work_d: Vec::new(),
             rank: Vec::new(),
             ra_up: 1,
+            ra_last: Vec::new(),
             read_hold: false,
             hold_read: false,
             drew_empty_flag: false,
@@ -490,6 +503,7 @@ impl SpectrumAnalyzer {
         self.pending.clear();
         self.avg_power.iter_mut().for_each(|p| *p = 0.0);
         self.hold.iter_mut().for_each(|p| *p = 0.0);
+        self.ra_last.clear();
         self.primed = false;
         self.peak_abs = 0.0;
     }
@@ -666,6 +680,7 @@ impl SpectrumAnalyzer {
         self.reassign_floor = 10f32.powf(floor_db.clamp(0.0, 60.0) / 10.0);
         if on != self.reassign {
             self.reassign = on;
+            self.ra_last.clear();
             self.reset_hold();
         }
     }
@@ -759,6 +774,12 @@ impl SpectrumAnalyzer {
                     self.reassign_floor,
                     reach,
                     self.reassign_keep,
+                    // Why: HDZ 2026-12-01: "bei reassign zoomstufen die
+                    //      abwechseln heller und dunkler werden so als wenn
+                    //      die zoomstufe gerne mal einen rechen bezugsfehler
+                    //      bringt" (the zoom lane's window follows the zoom
+                    //      and the transform does not, so the padding does).
+                    self.window_len as f32 / self.fft_size as f32,
                 );
                 self.hold_n += 1;
             } else if self.smooth {
@@ -849,18 +870,31 @@ impl SpectrumAnalyzer {
         // A summed row is turned into its mean once, here; a row with no
         // transform in it reads as the current spectrum, as the peak does.
         if self.read_hold && (self.smooth || self.reassign) && !self.hold.is_empty() {
-            if self.hold_n == 0 && self.reassign {
+            if self.hold_n == 0 && self.reassign && self.ra_last.len() == self.hold.len() {
+                // No transform finished in this row: the last one again.
+                // Why: HDZ 2026-12-01: "bei reassign ist wenn man reinzoomt
+                //      ein loch wo nicht abgedunkelt wird im
+                //      ausschnittspektrum … beim vollspektrum gibts das nicht".
+                self.hold.copy_from_slice(&self.ra_last);
+            } else if self.hold_n == 0 && self.reassign {
+                // Nothing to repeat yet: the current spectrum, dimmed as the
+                // cells REASSIGN leaves in place are, so the ground matches.
                 // The reassigned grid is in display order and `up` points a bin.
                 let up = (self.hold.len() / n).max(1);
+                let keep = self.reassign_keep;
                 for (i, h) in self.hold.iter_mut().enumerate() {
                     let d = (i / up).min(n - 1);
-                    *h = self.avg_power[if d >= half { d - half } else { d + half }];
+                    *h = self.avg_power[if d >= half { d - half } else { d + half }] * keep;
                 }
             } else if self.hold_n == 0 {
                 self.hold.copy_from_slice(&self.avg_power);
             } else {
                 let k = 1.0 / self.hold_n as f32;
                 self.hold.iter_mut().for_each(|h| *h *= k);
+                if self.reassign {
+                    self.ra_last.clear();
+                    self.ra_last.extend_from_slice(&self.hold);
+                }
             }
             self.hold_n = 1;
         }
@@ -1594,5 +1628,87 @@ mod tests {
         let drop = ground(&plain) - ground(&dim);
         assert!((30.0..42.0).contains(&drop), "ground dropped {drop} steps");
         assert!((top(&plain) - top(&dim)).abs() <= 2.0, "line {} vs {}", top(&plain), top(&dim));
+    }
+
+    /// A row no transform finished in repeats the last reassigned row: a
+    /// zoom lane's long window can finish fewer transforms than the waterfall
+    /// takes rows, and such a row used to read the undimmed running average.
+    #[test]
+    fn an_empty_reassigned_row_repeats_the_last_one() {
+        let fs = 48_000.0;
+        let n = 1024;
+        let tone_hz = 37.3 * fs as f32 / n as f32;
+        let mut seed: u32 = 11;
+        let mut rnd = move || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as f32 / (1u32 << 24) as f32 - 0.5
+        };
+        let input: Vec<Complex32> = (0..n * 16)
+            .map(|i| {
+                let ph = TAU * tone_hz * i as f32 / fs as f32;
+                Complex32::new(0.1 * ph.cos() + 0.01 * rnd(), 0.1 * ph.sin() + 0.01 * rnd())
+            })
+            .collect();
+        let mut an = SpectrumAnalyzer::new(n, fs, 0.0);
+        an.set_dc_suppress(false);
+        an.set_reassign(true, 12.0);
+        an.set_reassign_dim(20.0);
+        an.set_row_hold(true);
+        let mut row = |an: &mut SpectrumAnalyzer| {
+            an.set_read_hold(true);
+            let f = an.make_frame(0.0, fs, -140.0, 0.0, n, None);
+            an.set_read_hold(false);
+            an.reset_hold();
+            f.bins
+        };
+        an.reset_hold();
+        an.process(&input);
+        let full = row(&mut an);
+        // Nothing processed between the two rows.
+        let empty = row(&mut an);
+        let ground = |b: &[u8]| b[..n / 4].iter().map(|v| *v as f32).sum::<f32>() / (n / 4) as f32;
+        assert!(
+            (ground(&full) - ground(&empty)).abs() <= 1.0,
+            "ground {} after a transform, {} in an empty row",
+            ground(&full),
+            ground(&empty)
+        );
+    }
+
+    /// A reassigned line keeps its level when only the zero-padding changes:
+    /// the zoom lane's window follows the zoom while its transform stays, so
+    /// one view is drawn at one padding and the next at twice it.
+    #[test]
+    fn a_reassigned_line_keeps_its_level_across_the_padding() {
+        let fs = 48_000.0;
+        let fft = 4096;
+        let tone_hz = 1234.5;
+        let mut seed: u32 = 7;
+        let mut rnd = move || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as f32 / (1u32 << 24) as f32 - 0.5
+        };
+        let input: Vec<Complex32> = (0..fft * 8)
+            .map(|i| {
+                let ph = TAU * tone_hz * i as f32 / fs as f32;
+                Complex32::new(0.1 * ph.cos() + 0.001 * rnd(), 0.1 * ph.sin() + 0.001 * rnd())
+            })
+            .collect();
+        let top = |window: usize| {
+            let mut an = SpectrumAnalyzer::with_window(fft, window, fs, 0.0, 2);
+            an.set_dc_suppress(false);
+            an.set_reassign(true, 12.0);
+            an.set_row_hold(true);
+            an.reset_hold();
+            an.process(&input);
+            an.set_read_hold(true);
+            let f = an.make_frame(0.0, fs, -140.0, 0.0, 512, None);
+            an.set_read_hold(false);
+            *f.bins.iter().max().unwrap() as f32
+        };
+        let (full, quarter, eighth) = (top(4096), top(1024), top(512));
+        // 3 dB is about 5.5 steps of 140 dB over 255.
+        assert!((full - quarter).abs() <= 2.0, "line {full} unpadded vs {quarter} at 4x padding");
+        assert!((full - eighth).abs() <= 2.0, "line {full} unpadded vs {eighth} at 8x padding");
     }
 }
