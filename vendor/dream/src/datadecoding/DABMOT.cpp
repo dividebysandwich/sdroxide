@@ -652,11 +652,18 @@ CMOTDABDec::DeliverIfReady(TTransportID TransportID)
 		qiNewObjects.push(TransportID);
 		blocker.wakeOne();
 		guard.unlock();
+#elif defined(SDROXIDE_NO_DATA_FILES)
+		/* Not written out. `strName` is the object's ContentName, straight off
+		   the air: a broadcast naming its slide `.bashrc`, `/tmp/x` or
+		   `\\host\share\x` would have had it written there, relative to the
+		   host's working directory or anywhere absolute. sdroxide surfaces no
+		   MOT objects, so there is nothing to keep. */
+		(void)ss;
 #else
 		ofstream file;
 		file.open(o.strName.c_str());
 		file.write((char*)&o.Body.vecData[0], o.Body.vecData.Size());
-		file.close();		
+		file.close();
 #endif
 	}
 }

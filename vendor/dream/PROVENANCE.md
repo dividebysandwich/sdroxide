@@ -141,12 +141,24 @@ on most stations and kills the radio on one".
 decoded EPG object is no longer written out, and the `fwrite` of an empty
 object's `front()` is guarded.
 
-This was the only place in the whole receiver that touched the filesystem, and
-it took the filename from the broadcast. With the data directory set to `"."`
+This was believed to be the only place in the receiver that touched the
+filesystem, and it took the filename from the broadcast. With the data directory set to `"."`
 — which is what the shim asks for — a station carrying an EPG would create
 `./EPG/…` in whatever the host's working directory happened to be, under a
 name the transmission chose. sdroxide surfaces no EPG, so there was nothing to
 write in the first place.
+
+**`src/datadecoding/DABMOT.cpp`** — under `SDROXIDE_NO_DATA_FILES`,
+`CMOTDABDec::DeliverIfReady` no longer writes a finished MOT object to disk.
+
+Upstream writes it when Qt is absent, which it always is here, and names the
+file from the object's ContentName — again straight from the broadcast, and
+not under the data directory but relative to the working directory, or
+anywhere at all when the name is absolute. Any station carrying a slideshow,
+EPG or broadcast website as its first data service could put a file of its
+choosing wherever the user can write (`.bashrc`, an autostart entry, or on
+Windows a UNC path that hands out the user's NTLM hash). sdroxide surfaces no
+MOT objects either.
 
 **`src/datadecoding/journaline/NML.cpp`** — `#include <zlib.h>` made
 conditional on `HAVE_LIBZ`, which is how its sibling `DABMOT.cpp` already

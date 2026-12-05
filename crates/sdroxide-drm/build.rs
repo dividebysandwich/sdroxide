@@ -217,8 +217,10 @@ fn common_defines(build: &mut cc::Build) {
     build.define("HAVE_LIBFDK_AAC", None);
     build.define("HAVE_USAC", None);
     build.define("SDROXIDE_FDK_DLOPEN", None);
-    // The EPG decoder is the one place in the receiver that writes to disk, and
-    // it names the file from the broadcast. Nothing here reads those files back.
+    // The EPG decoder and the MOT object carousel are the places in the
+    // receiver that write to disk, and both name the file from the broadcast —
+    // the carousel without even a directory in front of it. Nothing here reads
+    // those files back.
     build.define("SDROXIDE_NO_DATA_FILES", None);
     // Dream announces every codec library it probes for on stderr; the
     // host has its own logging and a GUI has no terminal to print to.
