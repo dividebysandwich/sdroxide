@@ -10073,8 +10073,17 @@ only.
 - **Force RTS** / **Force DTR** — hold a control line high or low (some
   interfaces need this).
 - **PTT method** — `CAT`, `DTR`, `RTS`, or `VOX` (how transmit is keyed).
-- **Mode control** — `CAT` (sdroxide sets the radio's mode to match) or
-  `Radio controlled` (you set the mode on the radio and sdroxide follows).
+- **Mode control** — one of:
+  - `CAT`: sdroxide sets the radio's mode to match.
+  - `CAT, SSB via DATA (DIG-U/L)`: like `CAT`, but USB and LSB are sent to the
+    radio as its data modes (DIG-U/DIG-L, USB-D, PKTUSB). Use this if your
+    radio only takes audio from the computer in its data modes, like the
+    Xiegu G90 under `rigctld`. sdroxide itself still shows USB or LSB, and
+    that is also what goes into the logbook. To talk into the radio's own
+    microphone, press USB or LSB on the radio. sdroxide accepts that until
+    you change the mode or band in sdroxide. With the built-in Xiegu family
+    this setting works like `CAT`, because there is no data mode command.
+  - `Radio controlled`: you set the mode on the radio and sdroxide follows.
 - **Digimode mode** — what to switch the rig to for a mode sdroxide modulates
   through its sound card: `USB` (the plain sideband), `DIGI` (the rig's DATA /
   PKT position, so the over is taken from the data input with the microphone

@@ -5439,6 +5439,7 @@ rtl-sdr-agc-rtl = RTL dijital AGC
 rtl-sdr-agc-both = Tuner + RTL AGC
 mode-control-cat = CAT
 mode-control-radio = Radyo denetimli
+mode-control-cat-data = CAT, DATA üzerinden SSB (DIG-U/L)
 line-state-none = Yok
 line-state-high = Yüksek
 line-state-low = Düşük
