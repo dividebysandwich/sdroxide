@@ -11933,8 +11933,7 @@ mod tests {
         }
     }
 
-    /// The menu opens on the tab of the mode in use; a tab picked by hand
-    /// stays while that mode does, and gives way when the mode changes.
+    /// SAM and SAM-MRC switch into SAM first, then pick the sideband.
     #[test]
     fn sam_and_sam_mrc_chips_set_the_mode_then_the_sideband() {
         use sdroxide_types::SamSideband as S;
@@ -11952,6 +11951,8 @@ mod tests {
         assert_eq!(sideband(&cmds), Some(S::Both));
     }
 
+    /// The menu opens on the tab of the mode in use; a tab picked by hand
+    /// stays while that mode does, and gives way when the mode changes.
     #[test]
     fn mode_tab_follows_the_current_mode() {
         let ctx = egui::Context::default();
