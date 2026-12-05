@@ -1874,7 +1874,11 @@ use sdroxide_types::{
 /// v244: RSID. `SkimmerKind` gains `Rsid` at its end, `SkimmerSettings` gains
 /// `rsid` and `DigiConfig` gains `rsid_tx` at their tails. A v243 peer cannot
 /// read an RSID spot, and reads the settings and the state out of step.
-pub const PROTO_VERSION: u16 = 244;
+///
+/// v245: [`sdroxide_types::Backend`] gains `SoundCard`, the computer's sound
+/// card as a direct-sampling (real, 0…fs/2) receiver for VLF/LF, and
+/// [`sdroxide_types::RadioConfig`] gains `soundcard`, appended.
+pub const PROTO_VERSION: u16 = 245;
 const VERSION_BYTE: u8 = 0x13;
 
 #[derive(Debug, thiserror::Error)]

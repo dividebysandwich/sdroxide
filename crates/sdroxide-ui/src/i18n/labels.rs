@@ -11,7 +11,8 @@ use sdroxide_types::{
     ChromeStyle, CwKeying, DigiMode, EladTxInput, ExternalPtt, FontSize, FreqStyle, IcomModel,
     KenwoodSend, LayoutMode, LineState, ModeControl, PanadapterAudio, PanadapterTap, Parity,
     PlutoAgc, PlutoDuplex, PlutoPtt, RotatorProtocol, RtlSdrAgc, RtlSdrHfMode, SdrPlayAgc,
-    SdrPlayDuoRole, SdrPlayDuoTuner, SoundFormat, SpyServerFormat, TrUsdxAudio, UiTheme, Verbosity,
+    SdrPlayDuoRole, SdrPlayDuoTuner, SoundCardChannel, SoundFormat, SpyServerFormat, TrUsdxAudio,
+    UiTheme, Verbosity,
 };
 
 use sdroxide_types::{
@@ -213,6 +214,15 @@ impl Tr for SpyServerFormat {
             SpyServerFormat::Uint8 => tr!("spy-server-format-uint8"),
             SpyServerFormat::Int16 => tr!("spy-server-format-int16"),
             SpyServerFormat::Float32 => tr!("spy-server-format-float32"),
+        }
+    }
+}
+
+impl Tr for SoundCardChannel {
+    fn tr(self) -> String {
+        match self {
+            SoundCardChannel::Left => tr!("sound-card-channel-left"),
+            SoundCardChannel::Right => tr!("sound-card-channel-right"),
         }
     }
 }
@@ -441,6 +451,7 @@ impl Tr for Backend {
             Backend::Fobos => tr!("backend-fobos"),
             Backend::Perseus => tr!("backend-perseus"),
             Backend::UsbAudio => tr!("backend-usb-audio"),
+            Backend::SoundCard => tr!("backend-sound-card"),
             Backend::None => tr!("backend-none"),
         }
     }
@@ -1115,6 +1126,7 @@ mod tests {
         check(&TrUsdxAudio::ALL, TrUsdxAudio::label);
         check(&SpyServerFormat::ALL, SpyServerFormat::label);
         check(&SoundFormat::ALL, SoundFormat::label);
+        check(&SoundCardChannel::ALL, SoundCardChannel::label);
         check(&SdrPlayDuoTuner::ALL, SdrPlayDuoTuner::label);
         check(&SdrPlayDuoRole::ALL, SdrPlayDuoRole::label);
         check(&SdrPlayAgc::ALL, SdrPlayAgc::label);

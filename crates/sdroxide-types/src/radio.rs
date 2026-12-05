@@ -178,10 +178,17 @@ pub enum Backend {
     /// backends). Receive only. Appended last, for the same reason as
     /// `SmartSdr` above.
     Perseus,
+    /// The computer's own sound card as a direct-sampling receiver: an
+    /// antenna (VLF/LF, usually through a preamp) on one channel of the line
+    /// input, sampled as a *real* signal from 0 Hz up to half the card's rate.
+    /// No radio in front of it and nothing to tune — the span is fixed at
+    /// 0…fs/2 and the dial moves only inside it. Receive only. Appended last,
+    /// for the same reason as `SmartSdr` above.
+    SoundCard,
 }
 
 impl Backend {
-    pub const ALL: [Backend; 24] = [
+    pub const ALL: [Backend; 25] = [
         Backend::Auto,
         Backend::Soapy,
         Backend::Cat,
@@ -206,6 +213,7 @@ impl Backend {
         Backend::Fobos,
         Backend::UsbAudio,
         Backend::Perseus,
+        Backend::SoundCard,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -233,6 +241,7 @@ impl Backend {
             Backend::Fobos => "RigExpert Fobos SDR (USB)",
             Backend::UsbAudio => "USB audio radio (sound card)",
             Backend::Perseus => "Microtelecom Perseus (USB)",
+            Backend::SoundCard => "Sound card receiver (direct sampling, VLF/LF)",
             Backend::None => "Not configured",
         }
     }
@@ -7480,6 +7489,48 @@ impl PerseusDevice {
     }
 }
 
+/// Which channel of the line input carries the antenna on a
+/// [`Backend::SoundCard`] receiver.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum SoundCardChannel {
+    #[default]
+    Left,
+    Right,
+}
+
+impl SoundCardChannel {
+    pub const ALL: [SoundCardChannel; 2] = [SoundCardChannel::Left, SoundCardChannel::Right];
+    pub fn label(self) -> &'static str {
+        match self {
+            SoundCardChannel::Left => "Left",
+            SoundCardChannel::Right => "Right",
+        }
+    }
+}
+
+/// The sound card as a direct-sampling receiver ([`Backend::SoundCard`]): the
+/// input device is [`RadioConfig::radio_audio_in`], and this carries the rest.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SoundCardConfig {
+    /// The card's capture rate. The receiver covers 0…rate/2, so 192 kHz
+    /// reaches 96 kHz (all of VLF and the bottom of LF); a card that will not
+    /// run at the rate asked for opens at the nearest one it offers.
+    pub rate_hz: u32,
+    /// The input channel the antenna is wired to.
+    pub channel: SoundCardChannel,
+}
+
+impl SoundCardConfig {
+    pub const RATES: [u32; 4] = [48_000, 96_000, 192_000, 384_000];
+}
+
+impl Default for SoundCardConfig {
+    fn default() -> Self {
+        SoundCardConfig { rate_hz: 192_000, channel: SoundCardChannel::Left }
+    }
+}
+
 /// Microtelecom Perseus (USB) backend configuration. Receive only, through the
 /// vendor's `libperseus-sdr` — LGPL-2.1-or-later, found with dlopen at runtime
 /// the way the SDRplay, LimeSDR and Fobos backends find theirs, so this crate
@@ -7821,6 +7872,10 @@ pub struct RadioConfig {
     /// `Command::SetRadioConfig` **whole**, so a peer one field short reads the
     /// tail of every one of them out of step (`PROTO_VERSION` 226).
     pub perseus: PerseusConfig,
+    /// The sound card as a direct-sampling receiver ([`Backend::SoundCard`]).
+    /// Appended last for the same reason as `perseus` above
+    /// (`PROTO_VERSION` 234).
+    pub soundcard: SoundCardConfig,
 }
 
 impl RadioConfig {

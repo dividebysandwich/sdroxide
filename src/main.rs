@@ -25,6 +25,7 @@ mod sdrplay_source;
 mod server_main;
 mod session_trace;
 mod smartsdr_source;
+mod soundcard_source;
 mod spyserver_source;
 mod tci_source;
 mod usb_audio_source;
@@ -1557,6 +1558,7 @@ fn open_configured_source(
         Backend::Lime => open_lime_source(radio, cli.center_hz(), cli.rate),
         Backend::Fobos => open_fobos_source(radio, cli.center_hz()),
         Backend::Perseus => open_perseus_source(radio, cli.center_hz()),
+        Backend::SoundCard => open_soundcard_source(radio),
         Backend::Soapy => open_soapy_source(cli, settings, radio),
         Backend::Auto => {
             #[cfg(feature = "soapy")]
@@ -2102,6 +2104,27 @@ fn open_perseus_source(
     let src = perseus_source::PerseusSource::open(&radio.perseus, center_hz)
         .context("opening Perseus SDR")?;
     let caps = perseus_caps(&src);
+    Ok((Box::new(src), caps))
+}
+
+/// Open the sound card as a direct-sampling receiver: the antenna on one
+/// channel of the line input, 0…fs/2 of real spectrum, nothing to tune.
+fn open_soundcard_source(radio: &RadioConfig) -> anyhow::Result<(Box<dyn IqSource>, DeviceCaps)> {
+    let src =
+        soundcard_source::SoundCardSource::open(radio.radio_audio_in.as_deref(), &radio.soundcard)
+            .context("opening sound-card receiver")?;
+    let centre = src.centre_hz();
+    let caps = DeviceCaps {
+        driver: "soundcard".into(),
+        label: src.describe(),
+        rx_channels: 1,
+        tx_channels: 0,
+        audio_mode: false,
+        // The one place the "LO" can be: the span is fixed by the sampling,
+        // so the engine tunes inside it and never asks the card to move.
+        freq_ranges_rx: vec![(centre, centre)],
+        ..DeviceCaps::default()
+    };
     Ok((Box::new(src), caps))
 }
 
