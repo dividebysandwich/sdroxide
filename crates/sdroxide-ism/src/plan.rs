@@ -268,7 +268,7 @@ pub fn window_plan(
     if cfg.rtl433_enabled() {
         for b in crate::rtl433::bands::all() {
             if cfg.rtl433.band_enabled(b.bit) {
-                let r = crate::rtl433::bands::rate_for(b, &cfg.rtl433);
+                let r = crate::rtl433::bands::lane_width(b, &cfg.rtl433, hw_rate_hz);
                 bands.push((b.center_hz - r / 2.0, b.center_hz + r / 2.0));
             }
         }

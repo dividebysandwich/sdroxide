@@ -32,6 +32,27 @@ this: each was written from its protocol's published specification, cites that
 specification in its own header, and remains clean-room. None of them came from
 rtl_433, before or after this submodule was added.
 
+## Timing tables for the receive ledger's "timing fits"
+
+`src/catalog.rs` matches a burst nothing decoded against published decoder
+timings. Its sources, and how each gets in:
+
+| Source | What is used | How | Licence |
+|---|---|---|---|
+| rtl_433 built-in decoders | each `r_device`'s name, modulation, short and long width, tolerance, default state | read at run time from the linked library (`sdrx_rtl433_get_device_info` in the shim) | GPL-2.0-or-later |
+| rtl_433 `conf/*.conf` | each flex decoder's name, modulation, short and long width | embedded at build time by `build.rs` (`include_str!` of the submodule's files, unmodified); not registered as decoders | GPL-2.0-or-later |
+| Flipper Zero, `lib/subghz/protocols/*.c` (<https://github.com/flipperdevices/flipperzero-firmware>) | protocol name, `te_short`, `te_long`, `te_delta` — 51 protocols, RAW and BinRAW left out | constants transcribed into `FLIPPER` in `catalog.rs` | GPL-3.0 |
+| Flipper-ARF, `lib/subghz/protocols/*.c` (<https://github.com/D4C1-Labs/Flipper-ARF>) | the 34 protocols with timing that stock Flipper firmware lacks (car keys, Beninca, Jarolift, Nord ICE …): name, AM/FM flag, `te_short`, `te_long`, `te_delta` | transcribed into `FLIPPER_ARF` in `catalog.rs` | GPL-3.0 |
+| rc-switch, `RCSwitch.cpp` (<https://github.com/sui77/rc-switch>) | the 12-entry protocol table, as carrier-on widths (base pulse × the high, or for an inverted protocol the low, parts of its "0" and "1") | transcribed into `RC_SWITCH` in `catalog.rs` | LGPL-2.1-or-later |
+
+Timing constants are facts about how devices transmit; the tables still name
+their source row by row, and every licence above is compatible with the
+workspace's GPL-3.0-or-later. Flipper's manufacturer key file is not used.
+
+Not used: urh-ng's `protocol_db.py` (GPL-3.0, <https://github.com/PentHertz/urh-ng>) is built from rtl_433 and Flipper-ARF, both taken from their originals here; its gap and bit-length values for the ARF rows are its own estimates. hydrasdr_433 (<https://github.com/hydrasdr/hydrasdr_433>) adds one decoder, a VDO TG1C tyre sensor with the timing of two upstream ones. Linked only: rtl_433's test captures
+(<https://github.com/merbanan/rtl_433_tests>), which carry no licence; RFLink,
+whose licence forbids commercial use.
+
 ## Why a master commit rather than a release tag
 
 The pinned commit is on `master`, not on the `25.12` release tag. That is

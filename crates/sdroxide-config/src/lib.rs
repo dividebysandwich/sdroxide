@@ -434,6 +434,20 @@ pub fn load_rtl433_flex() -> String {
     }
 }
 
+/// Append one flex spec to `rtl433_flex.conf`, after a comment saying where it
+/// came from. The rest of the file is left exactly as it was: it is a document
+/// somebody authors by hand (see [`load_rtl433_flex`]).
+pub fn append_rtl433_flex(spec: &str, note: &str) -> Result<(), ConfigError> {
+    let dir = config_dir()?;
+    let mut text = load_rtl433_flex();
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(&format!("\n# {note}\ndecoder {spec}\n"));
+    write_atomic(&dir, RTL433_FLEX_FILE, &text)?;
+    Ok(())
+}
+
 /// What a fresh `rtl433_flex.conf` says.
 ///
 /// Entirely commented out: a new file must add no decoders until the operator

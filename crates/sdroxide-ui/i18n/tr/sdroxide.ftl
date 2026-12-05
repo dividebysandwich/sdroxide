@@ -4472,10 +4472,6 @@ ism-waiting-decoder = çözücü bekleniyor…
 ism-where-decoder-actually-listening-follows = Çözücünün gerçekte nerede dinlediği. Bu, VFO'yu değil alıcının donanım merkezini izler — geniş bir ön uçta ikisi çok uzakta olabilir ve hangi kanalların ulaşılabilir olduğuna karar veren pencere odur.
 ism-transmissions-gate-opened-how-many = Kapının açıldığı yayınlar ve kaçının geçerli bir çerçeve ürettiği. Birçok patlama ve hiç çözüm yok, bandın sdroxide'ın henüz okuyamadığı aygıtlarla meşgul olduğu anlamına gelir. Hiç yoksa, hiçbir şeyin eşiğe ulaşmadığı anlamına gelir — onu düşürün ya da skalanın bantta olduğunu denetleyin.
 ism-nothing-heard-yet = henüz hiçbir şey duyulmadı
-ism-click-tune-receiver =
-    {""}
-
-    Alıcıyı ona ayarlamak için tıklayın
 
 ## app (src/app/mod.rs)
 
@@ -4874,7 +4870,6 @@ ais-row-signal = sinyal
 ais-row-type = tür
 ais-row-position = konum
 ais-row-messages = iletiler
-ism-off = KAPALI
 textmodem-frequency-shifted = frekans kaydırmalı
 winlink-to-heading = KİME
 

@@ -469,6 +469,26 @@ pub struct Rtl433Settings {
     /// would change the wire layout each time a band was added — the same
     /// reasoning as the bitmask above.
     pub bandwidth_hz: u32,
+    /// Find the bursts first, then decode each one in a channel of its own.
+    ///
+    /// Off, rtl_433 reads the whole window as one stream, as the command-line
+    /// tool does. It then measures every burst against the noise of the whole
+    /// window and wants 9 dB above it, so a narrow sensor drowns: one 5 kHz wide
+    /// and 10 dB above the floor in its own channel sits about 7 dB *below* the
+    /// noise of a 250 kHz window. On, a burst finder looks at the window as a
+    /// spectrogram, and each burst it finds is cut out at its own width and
+    /// handed to rtl_433 alone. Measured on three minutes of 433.92 MHz
+    /// (RSP1A, 1 Msps): 12 decodes through the window, 16 per burst — a
+    /// Nexus-TH and a Schrader tyre sensor only appear the second way.
+    ///
+    /// It also makes the window's width free: wider no longer means noisier,
+    /// so AUTO opens the window as wide as the receiver allows, up to 2 MHz.
+    /// And every burst becomes a line in [`IsmLedger`], decoded or not.
+    pub per_burst: bool,
+    /// How far (dB) a burst must stand above the noise in its own bins before
+    /// the finder hands it on. The operator's lever on CPU: finding bursts costs
+    /// the same at any setting, decoding them is what this limits.
+    pub burst_snr_db: u8,
 }
 
 /// The European 868 MHz band — where the native decoders already listen, so a
@@ -479,6 +499,17 @@ pub struct Rtl433Settings {
 /// several, in which case whichever one the receiver can currently reach is the
 /// one that runs. The panel selects exactly one.
 pub const RTL433_BANDS_DEFAULT: u32 = 1 << 1;
+
+/// Where the burst finder's threshold starts, dB above the noise in a burst's
+/// own bins.
+///
+/// From the same three-minute 433.92 MHz capture: at 8 dB 159 of the 268 bursts
+/// nothing decoded sat between 8 and 10 dB, the band where noise alone starts to
+/// clear the threshold; every burst that decoded stood at 19 dB or more.
+pub const RTL433_BURST_SNR_DEFAULT_DB: u8 = 10;
+
+/// The range the panel's MIN S/N slider covers, dB.
+pub const RTL433_BURST_SNR_RANGE_DB: (u8, u8) = (6, 30);
 
 /// [`Rtl433Settings::bandwidth_hz`] meaning "whatever the band itself asks for".
 ///
@@ -513,7 +544,12 @@ pub const RTL433_BANDWIDTHS: [(u32, &str); 5] = [
 
 impl Default for Rtl433Settings {
     fn default() -> Self {
-        Rtl433Settings { bands: RTL433_BANDS_DEFAULT, bandwidth_hz: RTL433_BANDWIDTH_AUTO }
+        Rtl433Settings {
+            bands: RTL433_BANDS_DEFAULT,
+            bandwidth_hz: RTL433_BANDWIDTH_AUTO,
+            per_burst: true,
+            burst_snr_db: RTL433_BURST_SNR_DEFAULT_DB,
+        }
     }
 }
 
@@ -523,8 +559,12 @@ impl Rtl433Settings {
     /// No band selected, which is the only way to have the lane not run now that
     /// it has no switch of its own — the counterpart of `families: 0` in
     /// [`IsmSettings::OFF`].
-    pub const OFF: Rtl433Settings =
-        Rtl433Settings { bands: 0, bandwidth_hz: RTL433_BANDWIDTH_AUTO };
+    pub const OFF: Rtl433Settings = Rtl433Settings {
+        bands: 0,
+        bandwidth_hz: RTL433_BANDWIDTH_AUTO,
+        per_burst: true,
+        burst_snr_db: RTL433_BURST_SNR_DEFAULT_DB,
+    };
 
     pub fn band_enabled(&self, bit: u32) -> bool {
         self.bands & bit != 0
@@ -726,4 +766,186 @@ pub struct Rtl433Status {
     pub unavailable: Option<String>,
     /// The vendored rtl_433's version, for the status line.
     pub version: String,
+    /// What the burst finder saw and what became of it, when
+    /// [`Rtl433Settings::per_burst`] is on. Default (all zero, nothing new)
+    /// otherwise.
+    pub ledger: IsmLedger,
+}
+
+/// The receive ledger: every burst the finder saw, sorted into the sources
+/// that sent it.
+///
+/// The device table answers "what is around me" for the devices a decoder can
+/// read. The ledger answers it for everything on the air: each burst is an
+/// observation, and each observation is filed under a source — a device whose
+/// own frame named it (rtl_433 decoded it), or a *putative* device, inferred
+/// from bursts that share a frequency, a width and a keying. A decoder that
+/// silently drops what it cannot read looks the same as one that hears
+/// nothing; this is what tells the two apart.
+///
+/// Counters are totals since the book was opened ([`IsmLedger::started_ms`]),
+/// across retunes and band changes, until the operator clears it. `new` and `changed` carry only what happened since
+/// the previous status, so the status stays small on a busy band: they are
+/// deltas, and the window accumulates them (the way [`crate::RdsData::groups`]
+/// is).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct IsmLedger {
+    /// Counts the operator's clears ([`crate::Command::ClearIsmBook`]). A
+    /// window holding a copy of the book drops it when this changes; nothing
+    /// else empties the book — not a retune, a band change or the decoder
+    /// being switched off and on.
+    pub epoch: u32,
+    /// When this book was opened (its first burst), Unix milliseconds. 0 while
+    /// empty.
+    pub started_ms: i64,
+    /// Bursts the finder handed on (at or above the S/N threshold).
+    pub seen: u64,
+    /// Of those, how many rtl_433 decoded.
+    pub decoded: u64,
+    /// Bursts the finder found but did not decode because the worker was over
+    /// its time budget. Should stay at zero; if it does not, raise the
+    /// threshold.
+    pub skipped: u64,
+    /// Sources so far, identified and putative.
+    pub sources: u32,
+    /// Of those, how many a decoder has named.
+    pub identified: u32,
+    /// Share of wall time the lane spent working over the last second, 0..1.
+    pub load: f32,
+    /// Bursts finished since the previous status.
+    pub new: Vec<IsmBurst>,
+    /// Sources that changed since the previous status, whole. The window
+    /// replaces its copy by [`IsmSource::id`].
+    pub changed: Vec<IsmSource>,
+}
+
+/// One transmitter, as far as the ledger can tell it apart.
+///
+/// Identified when a decoder read its identity out of its own frame
+/// ([`IsmSource::device_id`] is set and points at the device-table row).
+/// Putative otherwise: a group of bursts at one frequency (±5 kHz), level
+/// (within 10 dB of its S/N range) and width (within a factor of 2.5) with one keying (line code, short and long within
+/// 15 %); a burst too weak for its keying to be read goes by frequency and
+/// width alone. A putative source that later decodes keeps
+/// its number and becomes identified; an identified source keeps the bursts of
+/// its own that failed to decode, marked as such.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct IsmSource {
+    /// Running number for the book, from 1 in the order first heard. Shown as
+    /// `P7` while putative.
+    pub id: u32,
+    /// The device-table row, once a decoder named it.
+    pub device_id: Option<u64>,
+    /// What the decoder called it: `"Nexus-TH #193"`. Empty while putative.
+    pub label: String,
+    /// Where it sends, Hz: a running mean that follows a drifting sender.
+    pub freq_hz: f64,
+    /// The lowest and highest burst centre heard from it, Hz.
+    pub freq_min_hz: f64,
+    pub freq_max_hz: f64,
+    /// Occupied width, Hz, a running mean. For FSK this is both tones, so about
+    /// twice the deviation plus the keying sidebands.
+    pub width_hz: f32,
+    /// Weakest and strongest burst, dB S/N in its own bins.
+    pub snr_min_db: f32,
+    pub snr_max_db: f32,
+    /// First and last burst, Unix milliseconds.
+    pub first_ms: i64,
+    pub last_ms: i64,
+    /// Bursts filed under it.
+    pub count: u32,
+    /// Of those, how many decoded.
+    pub decoded: u32,
+    /// The keying as read off its latest readable burst: `OOK_PWM 400/1200 µs,
+    /// 3×24 bits`. Empty when none could be read.
+    pub keying: String,
+    /// rtl_433's modulation name for it, `OOK_PWM`; empty when unread.
+    pub modulation: String,
+    /// The bit rows of the latest readable burst, rtl_433 style: `{24}a5c3f0`.
+    pub bits: Vec<String>,
+    /// An rtl_433 flex spec that would decode it, named `P<id>`.
+    pub flex: String,
+    /// Published decoders whose timing fits its keying, best first. A hint,
+    /// not an identification: many devices share a timing.
+    pub candidates: Vec<IsmCandidate>,
+    /// Transmissions heard: bursts closer than 3 s together are one (a sensor
+    /// repeating its frame), so this counts what the sender meant to send.
+    pub transmissions: u32,
+    /// How often it transmits, seconds — 0 until at least three intervals
+    /// agree. A gap of two to four periods (a missed transmission) counts for
+    /// the period.
+    pub cadence_s: f32,
+    /// Intervals that agree with the cadence.
+    pub cadence_n: u32,
+    /// Other sources that transmit at the same moments as this one, again and
+    /// again: one device seen as several (two frequencies, two frame types).
+    pub linked: Vec<u32>,
+}
+
+impl IsmSource {
+    /// `"Nexus-TH #193"` when identified, `"P7"` while putative.
+    pub fn name(&self) -> String {
+        if self.label.is_empty() { format!("P{}", self.id) } else { self.label.clone() }
+    }
+}
+
+/// A published decoder whose timing fits a source's keying.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct IsmCandidate {
+    /// The decoder's name as it publishes it: `"Nexus-TH"`, `"EV1527-PIR"`.
+    pub name: String,
+    /// Where the timing comes from: `"rtl_433"` (built-in decoder), `"rtl_433
+    /// conf"` (community flex decoder shipped in rtl_433's `conf/`), or another
+    /// published table.
+    pub origin: String,
+    /// The decoder's own modulation and timing, `OOK_PPM 1000/2000 µs`.
+    pub timing: String,
+    /// How far the measured timing is off the published one, percent.
+    pub off_pct: f32,
+    /// rtl_433 ships this decoder switched off (noisy or ambiguous), so it
+    /// cannot have been the one that failed to decode.
+    pub off_by_default: bool,
+}
+
+/// One transmission, as the burst finder measured it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct IsmBurst {
+    /// Running number for the session, starting at 1. Shown as `B0042`.
+    pub id: u64,
+    /// When it started, Unix milliseconds.
+    pub at_ms: i64,
+    /// Middle of the occupied bins (power-weighted), Hz.
+    pub freq_hz: f64,
+    /// Occupied width, Hz. A two-tone FSK burst counts both tones.
+    pub width_hz: f32,
+    /// Length, milliseconds.
+    pub len_ms: f32,
+    /// Peak S/N in its own bins, dB.
+    pub snr_db: f32,
+    /// How far the noise across the whole window had risen while it was on, dB.
+    /// A strong burst that lifts the floor everywhere is either splattering or
+    /// overloading the receiver, and the smaller bursts under it are masked.
+    pub rise_db: f32,
+    /// What rtl_433 made of it: "Nexus-TH #193". Empty when nothing decoded.
+    pub decoded: String,
+    /// The device-table row it updated, when it decoded.
+    pub device_id: Option<u64>,
+    /// Decoders that also read this burst but checked nothing, where one that
+    /// did check read it: `"Nexus-TH"`. Misreadings, kept out of the device
+    /// table. Empty otherwise.
+    pub also_read_as: String,
+    /// The [`IsmSource`] it was filed under. 0 when it was skipped (over the
+    /// time budget) and so could not be told apart.
+    pub source: u32,
+    /// Longer than the finder holds (about two seconds): only the start was
+    /// decoded.
+    pub truncated: bool,
+    /// No cell of it cleared the S/N threshold: found by its extent (a large,
+    /// dense patch of cells just under it).
+    pub weak: bool,
+    /// Its pulses read off the burst — `OOK_PWM 400/1200 µs, 3×24 bits`. Empty
+    /// when nothing could be told.
+    pub analysis: String,
+    /// Its bit rows, rtl_433 style: `{24}a5c3f0`. Empty when unread.
+    pub bits: Vec<String>,
 }

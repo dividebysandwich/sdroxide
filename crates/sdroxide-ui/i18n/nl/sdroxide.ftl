@@ -4474,10 +4474,6 @@ ism-waiting-decoder = wachten op de decoder…
 ism-where-decoder-actually-listening-follows = Waar de decoder werkelijk luistert. Dit volgt het hardwarecentrum van de ontvanger, niet de VFO — op een breedband-front-end kunnen de twee ver uit elkaar liggen, en het is het venster dat bepaalt welke kanalen bereikbaar zijn.
 ism-transmissions-gate-opened-how-many = Zendingen waarop de poort openging, en hoeveel er een geldig frame opleverden. Veel bursts en geen decoderingen betekent dat de band bezet is met apparaten die sdroxide nog niet kan lezen. Helemaal niets betekent dat niets de drempel bereikt — verlaag hem, of controleer of de dial op de band staat.
 ism-nothing-heard-yet = nog niets gehoord
-ism-click-tune-receiver =
-    {""}
-
-    Klik om de ontvanger erop af te stemmen
 
 ## app (src/app/mod.rs)
 
@@ -4882,7 +4878,6 @@ ais-row-signal = signaal
 ais-row-type = type
 ais-row-position = positie
 ais-row-messages = berichten
-ism-off = UIT
 textmodem-frequency-shifted = frequentieverschoven
 winlink-to-heading = AAN
 

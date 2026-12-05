@@ -133,6 +133,32 @@ fn main() {
         .expect("bindgen over shim.h");
 
     bindings.write_to_file(out.join("bindings.rs")).expect("write bindings.rs");
+
+    write_conf_catalog(&vendor.join("conf"), &out.join("conf_catalog.rs"));
+}
+
+/// The community flex decoders rtl_433 ships in `conf/`, embedded as
+/// `(file name, text)` pairs for the ledger's "could be" matching. They are
+/// not registered as decoders — upstream leaves them out of the default set
+/// because several would fire on any remote of the same encoder chip — only
+/// their declared timing is compared.
+fn write_conf_catalog(conf: &Path, dst: &Path) {
+    println!("cargo:rerun-if-changed={}", conf.display());
+    let mut files: Vec<PathBuf> = fs::read_dir(conf)
+        .map(|rd| rd.filter_map(|e| e.ok().map(|e| e.path())).collect())
+        .unwrap_or_default();
+    files.retain(|p| {
+        p.extension().is_some_and(|x| x == "conf")
+            && p.file_name().is_some_and(|n| n != "rtl_433.example.conf")
+    });
+    files.sort();
+    let mut src = String::from("pub static CONF: &[(&str, &str)] = &[\n");
+    for f in &files {
+        let name = f.file_name().unwrap().to_string_lossy();
+        src.push_str(&format!("    ({name:?}, include_str!({:?})),\n", f.display().to_string()));
+    }
+    src.push_str("];\n");
+    fs::write(dst, src).expect("write conf_catalog.rs");
 }
 
 /// Whether `build` holds a CMake cache from a build of some *other* source

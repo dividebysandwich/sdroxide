@@ -24,7 +24,16 @@ pub struct Mapped {
     /// centre, which is what puts the row on the waterfall.
     pub freq_hz: f64,
     pub snr_db: Option<f32>,
+    /// The decoder verified an integrity check (rtl_433's `mic` field: CRC,
+    /// checksum, parity). A decoder without one accepts any frame of the right
+    /// shape, and is the one that misreads another device's burst.
+    pub checked: bool,
 }
+
+/// Wireless M-Bus header and link-layer fields, after `pretty_key`: shown in
+/// no row. Maker and type go into the model name instead.
+const MBUS_HEADER_KEYS: &[&str] =
+    &["mode", "M", "version", "type", "type string", "C", "ell ci", "ell cc", "ell acc", "CI"];
 
 /// Keys that identify the device rather than describe a reading.
 const IDENTITY_KEYS: &[&str] = &["model", "id", "channel", "subtype", "type"];
@@ -129,6 +138,25 @@ pub fn map_event(kvs: &[Kv], window_center_hz: f64) -> Option<Mapped> {
         };
     }
 
+    // Wireless M-Bus: who made the device and what it is stand in the clear
+    // header, and are part of its name ("Wireless-MBus FAC Smoke detector").
+    // The rest of the header (mode, version, control and link-layer fields)
+    // is the same on every frame of every device and said nothing in a row
+    // that had room for twelve of them.
+    let mut model = model;
+    if model == "Wireless-MBus" {
+        let take = |extra: &[(String, String)], k: &str| {
+            extra.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone()).unwrap_or_default()
+        };
+        for part in [take(&extra, "M"), take(&extra, "type string")] {
+            if !part.is_empty() {
+                model.push(' ');
+                model.push_str(&part);
+            }
+        }
+        extra.retain(|(k, _)| !MBUS_HEADER_KEYS.contains(&k.as_str()));
+    }
+
     Some(Mapped {
         decoded: Decoded {
             protocol: IsmProtocol::Rtl433,
@@ -144,6 +172,7 @@ pub fn map_event(kvs: &[Kv], window_center_hz: f64) -> Option<Mapped> {
         },
         freq_hz: freq_hz.unwrap_or(window_center_hz),
         snr_db,
+        checked: get("mic").is_some(),
     })
 }
 
@@ -391,5 +420,28 @@ mod tests {
         let kvs = [s("model", "TPMS"), s("id", "3f7a91"), dbl("temperature_C", 30.0)];
         let m = map_event(&kvs, 433_920_000.0).unwrap();
         assert_eq!(m.decoded.device, "3f7a91");
+    }
+
+    #[test]
+    fn a_wireless_mbus_frame_is_named_by_maker_and_type() {
+        let kvs = vec![
+            s("model", "Wireless-MBus"),
+            s("mode", "C"),
+            s("M", "FAC"),
+            int("id", 373899),
+            int("version", 125),
+            s("type", "0x1A"),
+            s("type_string", "Smoke detector"),
+            s("C", "0x44"),
+            s("ell_ci", "0x8C"),
+            s("ell_cc", "0x00"),
+            s("ell_acc", "0xF7"),
+            s("CI", "0xAF"),
+            s("mic", "CRC"),
+        ];
+        let m = map_event(&kvs, 868.95e6).expect("maps");
+        assert_eq!(m.decoded.model.as_deref(), Some("Wireless-MBus FAC Smoke detector"));
+        assert!(m.decoded.extra.is_empty(), "{:?}", m.decoded.extra);
+        assert!(m.checked);
     }
 }

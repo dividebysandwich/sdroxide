@@ -115,7 +115,15 @@ fn ism_on(bands: u32, bandwidth_hz: u32) -> IsmSettings {
         // The native decoders switched off: they listen on 868 MHz whatever the
         // dial says, and this is about the lane that follows it.
         families: 0,
-        rtl433: sdroxide_types::Rtl433Settings { bands, bandwidth_hz },
+        // Through the whole window, as before the receive ledger: these tests
+        // are about where that window goes, which per burst (AUTO opens it as
+        // wide as the receiver allows) is a different question.
+        rtl433: sdroxide_types::Rtl433Settings {
+            bands,
+            bandwidth_hz,
+            per_burst: false,
+            ..Default::default()
+        },
         ..IsmSettings::default()
     }
 }
@@ -276,7 +284,12 @@ fn one_window_serves_both_lanes_when_the_front_end_has_room() {
         send(Command::SetIsmConfig(IsmSettings {
             enabled: true,
             families: u32::MAX,
-            rtl433: sdroxide_types::Rtl433Settings { bands: BAND_868, bandwidth_hz },
+            rtl433: sdroxide_types::Rtl433Settings {
+                bands: BAND_868,
+                bandwidth_hz,
+                per_burst: false,
+                ..Default::default()
+            },
             ..IsmSettings::default()
         }));
 

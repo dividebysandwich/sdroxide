@@ -910,19 +910,37 @@ impl SdroxideApp {
     /// age cut: these transmitters sleep for a minute at a time between frames,
     /// so anything that faded on silence would spend most of its life invisible,
     /// and a label saying where a meter is stays true while it is asleep.
+    ///
+    /// Putative sources from the receive ledger join them, grey, one label per
+    /// source rather than per burst — a remote repeating its frame six times is
+    /// one thing on the air — and only while it has been heard in the last ten
+    /// minutes. Either kind can be switched off in the window (LABELS).
     pub(in crate::app) fn ism_overlay(&self) -> Vec<crate::widgets::spectrum_view::IsmLabel> {
-        self.ism_reports
+        let mut out: Vec<_> = self
+            .ism_reports
             .iter()
+            .filter(|_| self.ism_show_known)
             .map(|r| crate::widgets::spectrum_view::IsmLabel {
                 freq_hz: r.freq_hz,
                 // The id gets a `#` in front of it. The window can put it in a
                 // column of its own; here it is run together with the model
                 // name, and a model ending in a digit — "7-in-1" — reads as one
                 // number with the id when only a space separates them.
-                text: format!("{} #{}  {}", r.fmt_kind(), r.device, r.fmt_readings()),
+                text: {
+                    let t = format!("{} #{}  {}", r.fmt_kind(), r.device, r.fmt_readings());
+                    // How often it sends, once the book has seen enough of it.
+                    match self.ism_cadence_of_device(r.id) {
+                        c if c > 0.0 => format!("{t}  · {}", super::ism::fmt_cadence(c)),
+                        _ => t,
+                    }
+                },
                 encrypted: r.encrypted,
+                unknown: false,
             })
-            .collect()
+            .collect();
+        // The putative ones by their own chips (VERMUTET, UNLESBAR).
+        out.extend(self.ism_unknown_labels());
+        out
     }
 
     /// The stored memories to mark along the bottom of the waterfall.

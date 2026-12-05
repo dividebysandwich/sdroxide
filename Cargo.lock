@@ -8952,6 +8952,7 @@ dependencies = [
  "cmake",
  "crossbeam-channel",
  "num-complex",
+ "rustfft",
  "sdroxide-dsp",
  "sdroxide-types",
  "tracing",

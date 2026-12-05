@@ -2025,7 +2025,7 @@ impl SdroxideApp {
                 // — first heard, times heard — that a merge here would be
                 // reconstructing badly.
                 RadioEvent::IsmReports(r) => self.ism_reports = r,
-                RadioEvent::IsmStatus(st) => self.ism_status = Some(st),
+                RadioEvent::IsmStatus(st) => self.on_ism_status(st),
                 RadioEvent::Recordings(listing) => self.playback.accept(listing),
                 RadioEvent::WxsatStatus(st) => self.wxsat.accept(st),
                 RadioEvent::SondeStatus(st) => self.sonde.accept(st),

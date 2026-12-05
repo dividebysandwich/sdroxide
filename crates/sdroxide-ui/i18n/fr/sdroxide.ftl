@@ -4481,10 +4481,6 @@ ism-waiting-decoder = en attente du décodeur…
 ism-where-decoder-actually-listening-follows = L'endroit où le décodeur écoute réellement. Ceci suit le centre matériel du récepteur, non le VFO — sur un étage d'entrée large, les deux peuvent être très éloignés, et c'est la fenêtre qui décide des canaux qui sont atteignables.
 ism-transmissions-gate-opened-how-many = Les transmissions sur lesquelles la porte s'est ouverte, et combien ont produit une trame valide. Beaucoup de rafales et aucun décodage signifie que la bande est occupée par des appareils que sdroxide ne sait pas encore lire. Aucune du tout signifie que rien n'atteint le seuil — baissez-le, ou vérifiez que le cadran est sur la bande.
 ism-nothing-heard-yet = rien d'entendu pour l'instant
-ism-click-tune-receiver =
-    {""}
-
-    Cliquez pour accorder le récepteur dessus
 
 ## app (src/app/mod.rs)
 
@@ -4889,7 +4885,6 @@ ais-row-signal = signal
 ais-row-type = type
 ais-row-position = position
 ais-row-messages = messages
-ism-off = ARRÊT
 textmodem-frequency-shifted = décalée en fréquence
 winlink-to-heading = À
 

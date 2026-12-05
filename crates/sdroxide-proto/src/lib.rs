@@ -1834,7 +1834,15 @@ use sdroxide_types::{
 /// v235: a panorama sums a set number of frames at each place. `ScannerConfig`
 /// gains `pano_frames` and `pano_settle_ms` after `pano_flatten`, which changes
 /// `Command::SetScannerConfig` and `ServerMsg::Scanner`.
-pub const PROTO_VERSION: u16 = 235;
+///
+/// v236: the ISM receive ledger. `Rtl433Settings` gains `per_burst` and
+/// `burst_snr_db` on its tail, and `IsmSettings` rides whole inside
+/// `RadioState`, so a v235 peer fails to decode every state. `Rtl433Status`
+/// gains `ledger` (`IsmLedger`, with its `IsmBurst` rows and `IsmSource`
+/// entries) on its tail, which changes `ServerMsg::IsmStatus`. `Command` gains
+/// a trailing `AddIsmFlexDecoder` and `ClearIsmBook`, which a v235 engine
+/// would answer with a protocol error.
+pub const PROTO_VERSION: u16 = 236;
 const VERSION_BYTE: u8 = 0x13;
 
 #[derive(Debug, thiserror::Error)]

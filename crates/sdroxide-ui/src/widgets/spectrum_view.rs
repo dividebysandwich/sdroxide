@@ -970,6 +970,21 @@ pub struct IsmLabel {
     /// The frame validated but its payload is encrypted, so it is tinted like a
     /// warning rather than like a reading.
     pub encrypted: bool,
+    /// A sender nothing decoded (the receive ledger's `U7`), drawn grey: it is
+    /// there, but nothing is known about it beyond where and how long.
+    pub unknown: bool,
+}
+
+impl IsmLabel {
+    fn tint(&self) -> Color32 {
+        if self.unknown {
+            crate::theme::CYAN_DIM()
+        } else if self.encrypted {
+            crate::theme::YELLOW()
+        } else {
+            crate::theme::GREEN()
+        }
+    }
 }
 
 const ISM_LANE_GAP: f32 = 3.0;
@@ -1095,7 +1110,7 @@ fn layout_ism_labels(
 /// Draw one ISM label box: the formatted device line, tinted green for a reading
 /// and amber for a frame whose payload is encrypted.
 fn draw_ism_box(p: &egui::Painter, b: &IsmBox, label: &IsmLabel, hovered: bool) {
-    let tint = if label.encrypted { crate::theme::YELLOW() } else { crate::theme::GREEN() };
+    let tint = label.tint();
     let border = if hovered {
         tint
     } else {
@@ -3112,7 +3127,7 @@ pub fn show_ext(
     for b in &ism_boxes {
         let label = &ism[b.idx];
         let hovered = hover_pos.is_some_and(|p| b.rect.contains(p));
-        let tint = if label.encrypted { crate::theme::YELLOW() } else { crate::theme::GREEN() };
+        let tint = label.tint();
         let cy = b.rect.center().y;
         painter.vline(
             b.sig_x,

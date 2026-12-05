@@ -4454,10 +4454,6 @@ ism-waiting-decoder = デコーダーを待っています…
 ism-where-decoder-actually-listening-follows = デコーダーが実際に聴いている場所です。これは VFO ではなく、受信機のハードウェアの中心に従います。広帯域のフロントエンドでは両者は大きく離れることがあり、どのチャンネルに届くかを決めるのはこの窓です。
 ism-transmissions-gate-opened-how-many = ゲートが開いた送信の数と、そのうち有効なフレームを生んだ数です。バーストが多いのにデコードがない場合は、sdroxide がまだ読めない機器でバンドが混み合っています。まったくない場合は、何もしきい値に届いていません。しきい値を下げるか、ダイヤルがバンドに合っているか確認してください。
 ism-nothing-heard-yet = まだ何も聞こえていません
-ism-click-tune-receiver =
-    {""}
-
-    クリックして、受信機をそれに同調させます
 
 ## アプリ（src/app/mod.rs）
 
@@ -4841,7 +4837,6 @@ ais-row-signal = 信号
 ais-row-type = 種類
 ais-row-position = 位置
 ais-row-messages = メッセージ
-ism-off = オフ
 textmodem-frequency-shifted = 周波数偏移
 winlink-to-heading = 宛先
 

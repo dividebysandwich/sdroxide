@@ -521,6 +521,23 @@ pub struct SdroxideApp {
     /// How the device list is ordered, and which way round.
     ism_sort: ism::IsmSort,
     ism_sort_desc: bool,
+    /// The receive ledger's book: every source the rtl_433 lane has filed a
+    /// burst under, identified or putative, by id — accumulated from the
+    /// deltas in `IsmStatus` (see [`sdroxide_types::IsmLedger`]).
+    ism_sources: std::collections::BTreeMap<u32, sdroxide_types::IsmSource>,
+    /// Each source's bursts, newest first, capped at [`ism::MSGS_PER_SOURCE`].
+    ism_msgs: std::collections::HashMap<u32, std::collections::VecDeque<sdroxide_types::IsmBurst>>,
+    /// The engine's clear counter for the book this window holds
+    /// ([`sdroxide_types::IsmLedger::epoch`]); `None` before the first status.
+    ism_book_epoch: Option<u32>,
+    /// Putative sources whose keying could not be read are listed too.
+    ism_show_unread: bool,
+    /// Rows unfolded in the device list: `d<id>` for a device-table row, `s<id>`
+    /// for a putative source.
+    ism_open: std::collections::HashSet<String>,
+    /// Waterfall labels for identified devices, and for putative sources.
+    ism_show_known: bool,
+    ism_show_unknown: bool,
     /// The QO-100 beacon decoder's live status — lock state, measured
     /// frequency offset, decoded telemetry — as last reported by the engine.
     /// `None` until the decoder has been enabled at least once this session.
@@ -1835,6 +1852,13 @@ impl SdroxideApp {
             ism_status: None,
             ism_sort: ism::IsmSort::default(),
             ism_sort_desc: true,
+            ism_sources: std::collections::BTreeMap::new(),
+            ism_msgs: std::collections::HashMap::new(),
+            ism_book_epoch: None,
+            ism_show_unread: false,
+            ism_open: std::collections::HashSet::new(),
+            ism_show_known: true,
+            ism_show_unknown: true,
             qo100_status: None,
             hfdl_status: None,
             hfdl_map: crate::hfdl_map::HfdlMapState::default(),

@@ -35,6 +35,9 @@ use crate::proto::{self, Scratch};
 struct Rtl433Lane {
     inst: crate::rtl433::sys::Instance,
     band: &'static crate::rtl433::bands::Band,
+    /// Where the lane is centred: the band's centre, or — every burst found,
+    /// AUTO width — the receiver's window, wherever that sits.
+    center_hz: f64,
     /// The window it is actually decoding, which is the width asked for rounded
     /// to what an integer decimation of the stream can give.
     rate_hz: f64,
@@ -44,6 +47,10 @@ struct Rtl433Lane {
     /// The same samples as interleaved cs16, which is what rtl_433 reads.
     cs16: Vec<i16>,
     decodes: u64,
+    /// Find bursts first and decode each in its own channel
+    /// ([`sdroxide_types::Rtl433Settings::per_burst`]). `None`: the window goes
+    /// to `inst` as one stream, as before.
+    ledger: Option<crate::ledger::Ledger>,
 }
 
 /// How often a snapshot goes out. Fast enough that a sensor's reading appears
@@ -71,6 +78,8 @@ enum Ctl {
     /// A freshly read `rtl433_flex.conf`, sent when the operator asks for a
     /// reload after editing it.
     Flex(String),
+    /// Empty the receive ledger's book and the device table.
+    ClearBook,
     Stop,
 }
 
@@ -78,7 +87,7 @@ pub struct IsmController {
     iq_tx: Sender<Iq>,
     ctl_tx: Sender<Ctl>,
     res_rx: Receiver<IsmAction>,
-    worker: Option<JoinHandle<()>>,
+    worker: Option<JoinHandle<crate::Book>>,
 }
 
 impl IsmController {
@@ -94,6 +103,7 @@ impl IsmController {
         window_rate_hz: f64,
         cfg: IsmSettings,
         flex_conf: String,
+        book: crate::Book,
     ) -> IsmController {
         let (iq_tx, iq_rx) = bounded::<Iq>(64);
         let (ctl_tx, ctl_rx) = unbounded::<Ctl>();
@@ -103,6 +113,9 @@ impl IsmController {
             .name("sdroxide-ism".into())
             .spawn(move || {
                 let mut w = Worker::new(window_center_hz, window_rate_hz, cfg, flex_conf);
+                let mut book = book;
+                w.devices = std::mem::take(&mut book.devices);
+                w.book = book;
                 let mut last_emit = Instant::now();
                 loop {
                     select! {
@@ -112,6 +125,7 @@ impl IsmController {
                             }
                             Ok(Ctl::Config(next)) => w.set_config(next),
                             Ok(Ctl::Flex(conf)) => w.set_flex_conf(conf),
+                            Ok(Ctl::ClearBook) => w.clear_book(),
                             Ok(Ctl::Stop) | Err(_) => break,
                         },
                         recv(iq_rx) -> msg => match msg {
@@ -122,7 +136,11 @@ impl IsmController {
                                     if res_tx.send(IsmAction::Reports(w.snapshot())).is_err() {
                                         break;
                                     }
-                                    if res_tx.send(IsmAction::Status(w.status())).is_err() {
+                                    let mut st = w.status();
+                                    if let Some(rt) = st.rtl433.as_mut() {
+                                        (rt.ledger.new, rt.ledger.changed) = w.take_ledger_delta();
+                                    }
+                                    if res_tx.send(IsmAction::Status(st)).is_err() {
                                         break;
                                     }
                                 }
@@ -131,6 +149,9 @@ impl IsmController {
                         },
                     }
                 }
+                let mut book = std::mem::take(&mut w.book);
+                book.devices = std::mem::take(&mut w.devices);
+                book
             })
             .expect("spawn ism worker");
 
@@ -159,6 +180,19 @@ impl IsmController {
     /// them the sensors already on screen.
     pub fn set_flex_conf(&self, conf: String) {
         let _ = self.ctl_tx.send(Ctl::Flex(conf));
+    }
+
+    /// Empty the receive ledger's book and the device table — the operator's
+    /// "clear", and the only thing that does.
+    pub fn clear_book(&self) {
+        let _ = self.ctl_tx.send(Ctl::ClearBook);
+    }
+
+    /// Stop the worker and hand back its book, so a decoder switched off and
+    /// on again — or rebuilt for a new front-end rate — picks up where it was.
+    pub fn stop(mut self) -> crate::Book {
+        let _ = self.ctl_tx.send(Ctl::Stop);
+        self.worker.take().and_then(|h| h.join().ok()).unwrap_or_default()
     }
 
     /// Drain whatever the worker has produced since the last poll. Non-blocking.
@@ -196,6 +230,9 @@ struct Worker {
     /// rebuilt whenever the window or the settings change.
     status_chans: Vec<IsmChannelStatus>,
     devices: HashMap<u64, IsmReport>,
+    /// The receive ledger's book. Outlives every lane rebuild (see
+    /// [`crate::book`]).
+    book: crate::Book,
     scratch: Scratch,
     bursts_out: Vec<Burst>,
     decodes: u64,
@@ -226,6 +263,7 @@ impl Worker {
             chans: Vec::new(),
             status_chans: Vec::new(),
             devices: HashMap::new(),
+            book: crate::Book::default(),
             scratch: Scratch::default(),
             bursts_out: Vec::new(),
             decodes: 0,
@@ -255,8 +293,19 @@ impl Worker {
     fn set_config(&mut self, next: IsmSettings) {
         let families_changed = next.families != self.cfg.families;
         let threshold_changed = next.threshold_db != self.cfg.threshold_db;
-        let rtl433_changed = next.rtl433 != self.cfg.rtl433;
+        // The finder's threshold alone is a slider, not a rebuild: the noise it
+        // has learned did not move because the operator nudged it.
+        let snr_only = {
+            let mut a = next.rtl433;
+            a.burst_snr_db = self.cfg.rtl433.burst_snr_db;
+            a == self.cfg.rtl433 && next.rtl433.burst_snr_db != self.cfg.rtl433.burst_snr_db
+        };
+        let rtl433_changed = next.rtl433 != self.cfg.rtl433 && !snr_only;
         self.cfg = next;
+        #[cfg(feature = "rtl433")]
+        if snr_only && let Some(l) = self.rtl433.as_mut().and_then(|l| l.ledger.as_mut()) {
+            l.set_threshold_db(f32::from(self.cfg.rtl433.burst_snr_db));
+        }
         if families_changed || rtl433_changed {
             // The rtl_433 lane decides which native decoders stand down, so a
             // change to either has to go through the same rebuild.
@@ -270,6 +319,12 @@ impl Worker {
             }
         }
         self.trim();
+    }
+
+    /// The operator's clear: the book and the device table, nothing else.
+    fn clear_book(&mut self) {
+        self.book.clear();
+        self.devices.clear();
     }
 
     /// Replace the decoder file and restart the lane on it.
@@ -286,7 +341,7 @@ impl Worker {
     /// actually in a position to hear it.
     #[cfg(feature = "rtl433")]
     fn rtl433_covers(&self, freq_hz: f64) -> bool {
-        self.rtl433.as_ref().is_some_and(|l| (freq_hz - l.band.center_hz).abs() <= l.rate_hz / 2.0)
+        self.rtl433.as_ref().is_some_and(|l| (freq_hz - l.center_hz).abs() <= l.rate_hz / 2.0)
     }
 
     #[cfg(not(feature = "rtl433"))]
@@ -410,28 +465,68 @@ impl Worker {
             return;
         }
 
-        let Some(band) = bands::pick(&self.cfg.rtl433, self.window_center_hz, self.window_rate_hz)
-        else {
-            // Two ways to reach here and only one of them is about the dial: a
-            // band that would have fitted at its own width and does not at the
-            // one the operator chose is a bandwidth to turn down, not a
-            // frequency to tune to.
-            self.rtl433_unavailable = Some(
-                if bands::fits_at_default(
-                    &self.cfg.rtl433,
-                    self.window_center_hz,
-                    self.window_rate_hz,
-                ) {
-                    format!(
-                        "the receiver's window is too narrow for {} kHz — choose a narrower \
-                         bandwidth, or AUTO",
-                        self.cfg.rtl433.bandwidth_hz / 1000
-                    )
-                } else {
-                    "no enabled band is inside the receiver's window".to_string()
-                },
-            );
-            return;
+        // Per burst, a wider window costs no sensitivity (see `Rtl433Settings::
+        // per_burst`), so AUTO opens it as wide as the receiver allows: the
+        // 433 MHz band alone is 1.74 MHz across. Widest first, down to the
+        // band's own default.
+        let lane_cfg = self.cfg.rtl433;
+        let (band, lane_center_hz, want) = if lane_cfg.per_burst
+            && lane_cfg.bandwidth_hz == sdroxide_types::RTL433_BANDWIDTH_AUTO
+        {
+            // Every burst is cut to its own width (see `Rtl433Settings::
+            // per_burst`), so the lane needs no band to be centred on: it takes
+            // the window the receiver delivers, whole, wherever it sits, as soon
+            // as an enabled band reaches into it. Centring it on the band
+            // instead gave up whenever the receiver was not centred there too —
+            // a SpyServer whose window follows the VFO to 868.90 MHz left the
+            // 868 MHz band (centre 868.65) a few kHz short of fitting, and
+            // nothing at all was decoded while the meters at 868.95 MHz were in
+            // plain view.
+            let width =
+                (self.window_rate_hz * plan::USABLE_FRACTION * 0.98).min(bands::PER_BURST_MAX_HZ);
+            let near = bands::all()
+                .iter()
+                .filter(|b| lane_cfg.band_enabled(b.bit))
+                .filter(|b| {
+                    (b.center_hz - self.window_center_hz).abs()
+                        < (width + bands::rate_for(b, &lane_cfg)) / 2.0
+                })
+                .min_by(|a, b| {
+                    let da = (a.center_hz - self.window_center_hz).abs();
+                    let db = (b.center_hz - self.window_center_hz).abs();
+                    da.total_cmp(&db)
+                });
+            let Some(b) = near else {
+                self.rtl433_unavailable =
+                    Some("no enabled band is inside the receiver's window".to_string());
+                return;
+            };
+            (b, self.window_center_hz, width)
+        } else {
+            let Some(band) = bands::pick(&lane_cfg, self.window_center_hz, self.window_rate_hz)
+            else {
+                // Two ways to reach here and only one of them is about the dial:
+                // a band that would have fitted at its own width and does not at
+                // the one the operator chose is a bandwidth to turn down, not a
+                // frequency to tune to.
+                self.rtl433_unavailable = Some(
+                    if bands::fits_at_default(
+                        &self.cfg.rtl433,
+                        self.window_center_hz,
+                        self.window_rate_hz,
+                    ) {
+                        format!(
+                            "the receiver's window is too narrow for {} kHz — choose a narrower \
+                             bandwidth, or AUTO",
+                            self.cfg.rtl433.bandwidth_hz / 1000
+                        )
+                    } else {
+                        "no enabled band is inside the receiver's window".to_string()
+                    },
+                );
+                return;
+            };
+            (band, band.center_hz, bands::rate_for(band, &lane_cfg))
         };
 
         // `bands::pick` vetted this band at the width it asked for, so the lane
@@ -441,14 +536,13 @@ impl Worker {
         // rtl_433's own wM-Bus mode C&T decoder asks for. More than asked for is
         // fine — it only means the lane hears past its band's edges — so the
         // width is rounded up. See `plan::width_at_least`.
-        let want = bands::rate_for(band, &self.cfg.rtl433);
         let (target, _) = plan::width_at_least(self.window_rate_hz, want).unwrap_or((want, want));
         let mut ddc = Ddc::new(self.window_rate_hz, target);
-        ddc.set_offset_hz(band.center_hz - self.window_center_hz);
+        ddc.set_offset_hz(lane_center_hz - self.window_center_hz);
         let rate = ddc.out_rate();
 
         sys::install_log_handler();
-        let Some(mut inst) = sys::Instance::new(rate as u32, band.center_hz as u32) else {
+        let Some(mut inst) = sys::Instance::new(rate as u32, lane_center_hz as u32) else {
             self.rtl433_unavailable = Some("rtl_433 could not start".to_string());
             return;
         };
@@ -472,17 +566,29 @@ impl Worker {
             rate,
             decoders = inst.decoder_count(),
             flex = inst.flex_count(),
+            per_burst = lane_cfg.per_burst,
             "rtl_433 decoders started"
         );
+
+        let ledger = lane_cfg.per_burst.then(|| {
+            crate::ledger::Ledger::new(
+                rate,
+                lane_center_hz,
+                f32::from(lane_cfg.burst_snr_db),
+                specs.iter().map(|s| s.spec.clone()).collect(),
+            )
+        });
 
         self.rtl433 = Some(Rtl433Lane {
             inst,
             band,
+            center_hz: lane_center_hz,
             rate_hz: rate,
             ddc,
             buf: Vec::new(),
             cs16: Vec::new(),
             decodes: 0,
+            ledger,
         });
     }
 
@@ -494,6 +600,18 @@ impl Worker {
         lane.buf.clear();
         lane.ddc.process(iq, &mut lane.buf);
         if lane.buf.is_empty() {
+            return;
+        }
+
+        if let Some(ledger) = lane.ledger.as_mut() {
+            let now_ms = unix_now_ms();
+            let decodes =
+                ledger.push(&mut self.book, &lane.buf, now_ms, |m| rtl433_device_id(&m.decoded));
+            lane.decodes += decodes.len() as u64;
+            for d in decodes {
+                self.record_rtl433(d.mapped, now);
+            }
+            self.trim();
             return;
         }
 
@@ -511,7 +629,7 @@ impl Worker {
         if events.is_empty() {
             return;
         }
-        let center = lane.band.center_hz;
+        let center = lane.center_hz;
         lane.decodes += events.len() as u64;
 
         for kvs in events {
@@ -530,7 +648,7 @@ impl Worker {
         // Two rtl_433 devices can report the same id under different models, so
         // the model is part of the identity as well as the display.
         let model = d.model.clone().unwrap_or_default();
-        let id = device_id(d.protocol, &format!("{model}\u{0}{}", d.device));
+        let id = rtl433_device_id(&d);
         let snr = m.snr_db.unwrap_or(0.0).round().clamp(-99.0, 99.0) as i16;
 
         match self.devices.get_mut(&id) {
@@ -784,6 +902,29 @@ impl Worker {
             })
             .collect();
 
+        // `new` stays empty here: it is a delta, drained by the worker loop
+        // (`take_ledger_delta`) so that taking a status has no side effect.
+        // The counters are the book's, which outlives the lane; the load is
+        // the lane's own.
+        let (sources, identified) = self.book.source_counts();
+        let ledger = sdroxide_types::IsmLedger {
+            epoch: self.book.epoch,
+            started_ms: self.book.started_ms,
+            seen: self.book.seen,
+            decoded: self.book.decoded,
+            skipped: self.book.skipped,
+            sources,
+            identified,
+            load: self
+                .rtl433
+                .as_ref()
+                .and_then(|l| l.ledger.as_ref())
+                .map(|l| l.load)
+                .unwrap_or(0.0),
+            new: Vec::new(),
+            changed: Vec::new(),
+        };
+
         Some(Box::new(sdroxide_types::Rtl433Status {
             running: self.rtl433.is_some(),
             band: self.rtl433.as_ref().map(|l| l.band.label.to_string()).unwrap_or_default(),
@@ -796,7 +937,23 @@ impl Worker {
             errors: self.rtl433_errors.clone(),
             unavailable: self.rtl433_unavailable.clone(),
             version: sys::version(),
+            ledger,
         }))
+    }
+
+    /// The bursts finished and the sources changed since the last call.
+    #[cfg(feature = "rtl433")]
+    fn take_ledger_delta(
+        &mut self,
+    ) -> (Vec<sdroxide_types::IsmBurst>, Vec<sdroxide_types::IsmSource>) {
+        (self.book.take_new(), self.book.take_changed())
+    }
+
+    #[cfg(not(feature = "rtl433"))]
+    fn take_ledger_delta(
+        &mut self,
+    ) -> (Vec<sdroxide_types::IsmBurst>, Vec<sdroxide_types::IsmSource>) {
+        (Vec::new(), Vec::new())
     }
 
     #[cfg(not(feature = "rtl433"))]
@@ -812,6 +969,19 @@ impl Worker {
 #[cfg(feature = "rtl433")]
 fn to_i16(v: f32) -> i16 {
     (v * 32767.0).clamp(-32768.0, 32767.0) as i16
+}
+
+/// The device-table key of an rtl_433 decode. Two rtl_433 devices can report the
+/// same id under different models, so the model is part of the identity.
+#[cfg(feature = "rtl433")]
+fn rtl433_device_id(d: &proto::Decoded) -> u64 {
+    let model = d.model.clone().unwrap_or_default();
+    device_id(d.protocol, &format!("{model}\u{0}{}", d.device))
+}
+
+#[cfg(feature = "rtl433")]
+fn unix_now_ms() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
 fn unix_now() -> i64 {
@@ -924,6 +1094,25 @@ mod tests {
     /// it sends the operator to the dial, which is already on the band, instead
     /// of to the setting they just changed.
     #[cfg(feature = "rtl433")]
+    #[test]
+    fn every_burst_takes_the_window_where_the_receiver_put_it() {
+        // A SpyServer whose window follows the VFO: 868.90 MHz, 1.5 MS/s. The
+        // 868 MHz band (centre 868.65) does not fit centred there, and the
+        // lane used to give up; per burst it takes the window as it is.
+        let band = crate::rtl433::bands::by_bit(1 << 1).expect("868 MHz EU");
+        let mut cfg = on();
+        cfg.rtl433 = sdroxide_types::Rtl433Settings {
+            bands: band.bit,
+            per_burst: true,
+            ..Default::default()
+        };
+        let w = Worker::new(868_900_000.0, 1_500_000.0, cfg, String::new());
+        let lane = w.rtl433.as_ref().expect("running");
+        assert!((lane.center_hz - 868_900_000.0).abs() < 1.0, "{}", lane.center_hz);
+        assert!(lane.rate_hz >= 1_000_000.0, "{}", lane.rate_hz);
+        assert!(w.rtl433_unavailable.is_none());
+    }
+
     #[test]
     fn a_width_the_receiver_cannot_give_says_so_rather_than_blaming_the_dial() {
         let band = &crate::rtl433::bands::BANDS[3]; // 315 MHz US, 250 kHz of its own

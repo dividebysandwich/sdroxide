@@ -51,18 +51,26 @@
 //! C at all. See `PROVENANCE.md` beside this crate for the details and for what
 //! to re-check when the submodule moves.
 
+pub mod book;
+#[cfg(feature = "rtl433")]
+pub mod catalog;
 pub mod class;
 mod controller;
 mod crc;
 mod demod;
+pub mod finder;
 mod gate;
+#[cfg(feature = "rtl433")]
+pub mod ledger;
 mod plan;
 pub mod probe;
 mod proto;
+pub mod pulses;
 #[cfg(feature = "rtl433")]
 pub mod rtl433;
 mod slice;
 
+pub use book::Book;
 pub use class::classify;
 pub use controller::{IsmAction, IsmController};
 pub use gate::Burst;
