@@ -1904,7 +1904,9 @@ impl Mt63Mode {
 }
 
 /// THOR (DominoEX-family) submode: sets the symbol rate. All use 18 tones with
-/// incremental frequency keying (IFK+) and convolutional FEC.
+/// incremental frequency keying (IFK+) and convolutional FEC. The labels are
+/// fldigi's mode names; the receiver and transmitter look their parameters up
+/// by them (`sdroxide_dsp::ifk`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum ThorMode {
     Thor4,
@@ -1914,39 +1916,91 @@ pub enum ThorMode {
     Thor16,
     Thor22,
     Thor32,
+    // Added after the first six, so the encoding of those does not change.
+    ThorMicro,
+    Thor5,
+    Thor25,
+    Thor44,
+    Thor56,
+    Thor25x4,
+    Thor50x1,
+    Thor50x2,
+    Thor100,
 }
 
 impl ThorMode {
-    pub const ALL: [ThorMode; 6] = [
+    /// Every submode, slowest first, in the order the panel shows them.
+    pub const ALL: [ThorMode; 15] = [
+        ThorMode::ThorMicro,
         ThorMode::Thor4,
+        ThorMode::Thor5,
         ThorMode::Thor8,
         ThorMode::Thor11,
         ThorMode::Thor16,
         ThorMode::Thor22,
+        ThorMode::Thor25,
         ThorMode::Thor32,
+        ThorMode::Thor44,
+        ThorMode::Thor56,
+        ThorMode::Thor25x4,
+        ThorMode::Thor50x1,
+        ThorMode::Thor50x2,
+        ThorMode::Thor100,
     ];
 
+    /// fldigi's name for the submode.
     pub fn label(self) -> &'static str {
         match self {
+            ThorMode::ThorMicro => "THORM",
             ThorMode::Thor4 => "THOR4",
+            ThorMode::Thor5 => "THOR5",
             ThorMode::Thor8 => "THOR8",
             ThorMode::Thor11 => "THOR11",
             ThorMode::Thor16 => "THOR16",
             ThorMode::Thor22 => "THOR22",
+            ThorMode::Thor25 => "THOR25",
             ThorMode::Thor32 => "THOR32",
+            ThorMode::Thor44 => "THOR44",
+            ThorMode::Thor56 => "THOR56",
+            ThorMode::Thor25x4 => "THOR25x4",
+            ThorMode::Thor50x1 => "THOR50x1",
+            ThorMode::Thor50x2 => "THOR50x2",
+            ThorMode::Thor100 => "THOR100",
         }
     }
 
-    /// Nominal symbol rate (baud). The modem derives the tone spacing from this.
-    pub fn baud(self) -> f32 {
+    /// Sample rate, samples per symbol and tone spacing in symbol rates, as
+    /// fldigi has them (`src/thor/thor.cxx`).
+    fn params(self) -> (f32, f32, f32) {
         match self {
-            ThorMode::Thor4 => 3.90625,
-            ThorMode::Thor8 => 7.8125,
-            ThorMode::Thor11 => 10.766,
-            ThorMode::Thor16 => 15.625,
-            ThorMode::Thor22 => 21.53,
-            ThorMode::Thor32 => 31.25,
+            ThorMode::ThorMicro => (8000.0, 4000.0, 1.0),
+            ThorMode::Thor4 => (8000.0, 2048.0, 2.0),
+            ThorMode::Thor5 => (11025.0, 2048.0, 2.0),
+            ThorMode::Thor8 => (8000.0, 1024.0, 2.0),
+            ThorMode::Thor11 => (11025.0, 1024.0, 1.0),
+            ThorMode::Thor16 => (8000.0, 512.0, 1.0),
+            ThorMode::Thor22 => (11025.0, 512.0, 1.0),
+            ThorMode::Thor25 => (8000.0, 320.0, 1.0),
+            ThorMode::Thor32 => (8000.0, 256.0, 1.0),
+            ThorMode::Thor44 => (11025.0, 256.0, 1.0),
+            ThorMode::Thor56 => (16000.0, 290.0, 1.0),
+            ThorMode::Thor25x4 => (8000.0, 320.0, 4.0),
+            ThorMode::Thor50x1 => (8000.0, 160.0, 1.0),
+            ThorMode::Thor50x2 => (8000.0, 160.0, 2.0),
+            ThorMode::Thor100 => (8000.0, 80.0, 1.0),
         }
+    }
+
+    /// Symbol rate (baud).
+    pub fn baud(self) -> f32 {
+        let (fs, symlen, _) = self.params();
+        fs / symlen
+    }
+
+    /// Width of the 18 tones in Hz.
+    pub fn bandwidth_hz(self) -> f32 {
+        let (_, _, spacing) = self.params();
+        18.0 * spacing * self.baud()
     }
 }
 

@@ -1842,7 +1842,11 @@ use sdroxide_types::{
 /// entries) on its tail, which changes `ServerMsg::IsmStatus`. `Command` gains
 /// a trailing `AddIsmFlexDecoder` and `ClearIsmBook`, which a v235 engine
 /// would answer with a protocol error.
-pub const PROTO_VERSION: u16 = 236;
+///
+/// v237: THOR has all of fldigi's submodes. `ThorMode` gains nine variants at
+/// its end; `DigiConfig` carries one, so a v236 peer cannot read a config that
+/// has a new one selected.
+pub const PROTO_VERSION: u16 = 237;
 const VERSION_BYTE: u8 = 0x13;
 
 #[derive(Debug, thiserror::Error)]
