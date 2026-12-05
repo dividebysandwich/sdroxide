@@ -31,7 +31,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, TryRecvError};
-use sdroxide_types::{Band, RelayConfig, RelayRole, RelayStatus};
+use sdroxide_types::{Band, RelayConfig, RelayStatus};
 
 use crate::frame::{self, ChannelMask};
 use crate::trace::{self, Trace};
@@ -113,20 +113,18 @@ pub struct Sequencer {
     /// When the OR of the two last changed.
     edge: Instant,
     /// Logical: which contacts are in their transmit state. For a
-    /// `RelayRole::BandDecoder` contact that means "following its TX word",
+    /// table-routed contact that means "following its TX word",
     /// not "closed" — see [`Sequencer::want`].
     asserted: ChannelMask,
-    /// The `RelayRole::BandDecoder` contacts.
-    decoder: ChannelMask,
-    /// The band table, each row's words already clipped to `decoder` by
-    /// `RelayConfig::band_mask` — so no band, however its row was edited, can
-    /// move a contact that has another job.
+    /// Contacts selected through the band table.
+    band_routed: ChannelMask,
+    /// Words clipped to eligible roles by `RelayConfig::band_mask`.
     band_words: Vec<(Band, ChannelMask, ChannelMask)>,
     /// The band the receiver is on, and the band the keying radio will
     /// transmit on. `None` until told.
     rx_band: Option<Band>,
     tx_band: Option<Band>,
-    /// A transmit band that arrived while a band-decoder contact was
+    /// A transmit band that arrived while a table-routed contact was
     /// following the TX word, held back until that over and its hold are
     /// done — see [`Sequencer::set_tx_band`].
     tx_band_pending: Option<Band>,
@@ -149,7 +147,7 @@ impl Sequencer {
             sense_on_air: false,
             edge: now,
             asserted: 0,
-            decoder: 0,
+            band_routed: 0,
             band_words: Vec::new(),
             rx_band: None,
             tx_band: None,
@@ -169,7 +167,7 @@ impl Sequencer {
         self.slots.clear();
         self.managed = 0;
         self.inverted = 0;
-        self.decoder = 0;
+        self.band_routed = 0;
         for ch in cfg.active_channels() {
             let bit = frame::bit(ch.index);
             if bit == 0 {
@@ -179,11 +177,11 @@ impl Sequencer {
             if !ch.active_high {
                 self.inverted |= bit;
             }
-            // A band-decoder contact still gets a slot: the slot decides
+            // A table-routed contact still gets a slot: the slot decides
             // when it swaps its RX word for its TX word, which is an on-air
             // edge like any other.
-            if ch.role == RelayRole::BandDecoder {
-                self.decoder |= bit;
+            if ch.uses_band_table() {
+                self.band_routed |= bit;
             }
             let lead = u64::from(cfg.lead_for(ch)).min(max_lead);
             self.slots.push(Slot {
@@ -255,7 +253,7 @@ impl Sequencer {
 
     /// The band the next (or current) over transmits on.
     ///
-    /// Taken at once only off the air with no band-decoder contact following
+    /// Taken at once only off the air with no table-routed contact following
     /// its TX word. Otherwise it waits: changing the TX word under a contact
     /// that is following it — or that is about to, part-way through a
     /// key-down's lead — is switching a filter with RF on it, or racing it,
@@ -265,7 +263,7 @@ impl Sequencer {
     /// always sent *before* its key-down, so it is never the one held back.
     pub fn set_tx_band(&mut self, band: Band) {
         self.tx_band_pending = Some(band);
-        if !self.on_air() && self.asserted & self.decoder == 0 {
+        if !self.on_air() && self.asserted & self.band_routed == 0 {
             self.take_pending_tx_band();
         }
     }
@@ -337,7 +335,7 @@ impl Sequencer {
                     self.asserted &= !s.bit;
                 }
             }
-            if self.asserted & self.decoder == 0 {
+            if self.asserted & self.band_routed == 0 {
                 self.take_pending_tx_band();
             }
         }
@@ -346,11 +344,11 @@ impl Sequencer {
     /// The physical mask the hardware should be holding.
     ///
     /// An ordinary contact is closed while its slot is asserted. A
-    /// band-decoder contact is never "closed by the over": its slot only
+    /// table-routed contact is never "closed by the over": its slot only
     /// chooses which word it follows — the transmit band's TX word while
     /// asserted, the receive band's RX word otherwise.
     pub fn want(&self) -> ChannelMask {
-        let d = self.decoder;
+        let d = self.band_routed;
         let on_air_words = self.asserted & self.band_word(self.tx_band, true);
         let receive_words = !self.asserted & self.band_word(self.rx_band, false);
         let logical = (self.asserted & !d)
@@ -808,6 +806,7 @@ mod tests {
                     active_high: true,
                     lead_ms: 25,
                     hold_ms: 40,
+                    band_routed: false,
                 },
                 RelayChannel {
                     index: 2,
@@ -819,6 +818,7 @@ mod tests {
                     // are about, and a zero hold would make the amplifier's
                     // release indistinguishable from the key-up itself.
                     hold_ms: 5,
+                    band_routed: false,
                 },
             ],
             ..RelayConfig::default()
@@ -916,6 +916,7 @@ mod tests {
                 active_high: false,
                 lead_ms: 10,
                 hold_ms: 10,
+                band_routed: false,
             }],
             ..RelayConfig::default()
         };
@@ -1243,6 +1244,85 @@ mod tests {
         s.set_rx_band(Band::M15);
         settle(&mut s, t0);
         assert_eq!(s.want(), INV, "the amplifier bit leaked through");
+    }
+
+    fn band_routed_amplifiers() -> RelayConfig {
+        let mut cfg = station();
+        cfg.channels[1].band_routed = true;
+        cfg.channels.push(RelayChannel {
+            index: 3,
+            role: RelayRole::Amplifier,
+            active_high: false,
+            band_routed: true,
+            lead_ms: 5,
+            hold_ms: 5,
+            ..RelayChannel::default()
+        });
+        cfg.band_table = vec![
+            RelayBandRow { band: Band::M20, rx_mask: 0b110, tx_mask: 0b010 },
+            RelayBandRow { band: Band::M40, rx_mask: 0b110, tx_mask: 0b100 },
+        ];
+        cfg
+    }
+
+    #[test]
+    fn routed_amplifiers_follow_the_tx_band_with_their_own_lead_and_hold() {
+        let t0 = Instant::now();
+        let cfg = band_routed_amplifiers();
+        let mut s = Sequencer::new(&cfg, t0);
+        let idle = 0b100; // Contact 3's receive state is energised.
+        s.set_rx_band(Band::M40);
+        s.set_tx_band(Band::M20);
+        settle(&mut s, t0);
+        assert_eq!(s.want(), idle, "RX bits must not key either amplifier");
+
+        s.set_source(Source::Engine, true, t0);
+        settle(&mut s, t0);
+        assert_eq!(s.want(), idle | SDR, "all-band antenna protection leads the amplifier");
+        settle(&mut s, t0 + ms(19));
+        assert_eq!(s.want(), idle | SDR);
+        settle(&mut s, t0 + ms(20));
+        assert_eq!(s.want(), idle | SDR | PA, "TX band, not RX band, selects the amplifier");
+
+        let t1 = t0 + ms(100);
+        s.set_source(Source::Engine, false, t1);
+        settle(&mut s, t1 + ms(4));
+        assert_eq!(s.want(), idle | SDR | PA);
+        settle(&mut s, t1 + ms(5));
+        assert_eq!(s.want(), idle | SDR, "amplifier drops after its hold");
+        settle(&mut s, t1 + ms(40));
+        assert_eq!(s.want(), idle, "antenna protection holds longer");
+    }
+
+    #[test]
+    fn routed_amplifier_band_changes_wait_for_unkey_and_unmapped_bands_key_neither() {
+        let t0 = Instant::now();
+        let mut s = Sequencer::new(&band_routed_amplifiers(), t0);
+        let idle = 0b100;
+        s.set_rx_band(Band::M20);
+        s.set_tx_band(Band::M20);
+        s.set_source(Source::Engine, true, t0);
+        settle(&mut s, t0 + ms(25));
+        s.set_tx_band(Band::M40);
+        s.set_rx_band(Band::M40);
+        settle(&mut s, t0 + ms(50));
+        assert_eq!(s.want(), idle | SDR | PA, "retuning must not switch amplifiers under RF");
+
+        let t1 = t0 + ms(100);
+        s.set_source(Source::Engine, false, t1);
+        settle(&mut s, t1 + ms(40));
+        let t2 = t1 + ms(100);
+        s.set_source(Source::Engine, true, t2);
+        settle(&mut s, t2 + ms(25));
+        assert_eq!(s.want(), SDR, "40 m amplifier keys with its configured inverted polarity");
+        s.abort(t2 + ms(30));
+        settle(&mut s, t2 + ms(30));
+        assert_eq!(s.want(), idle);
+
+        s.set_tx_band(Band::M15);
+        s.set_source(Source::Engine, true, t2 + ms(100));
+        settle(&mut s, t2 + ms(125));
+        assert_eq!(s.want(), idle | SDR, "an unmapped band leaves both amplifier roles receiving");
     }
 
     /// An abort drops the TX word at once, like everything else — no RF ever

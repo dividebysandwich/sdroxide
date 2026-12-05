@@ -300,6 +300,10 @@ pub struct RelayChannel {
     pub lead_ms: u16,
     /// Released this long after RF stops. Literal, as [`Self::lead_ms`] is.
     pub hold_ms: u16,
+    /// Restrict this contact's on-air role to bands whose TX table bit is set.
+    /// False preserves all-band sequencing. Band-decoder contacts always use
+    /// both words regardless of this flag; other roles never follow RX bits.
+    pub band_routed: bool,
 }
 
 impl Default for RelayChannel {
@@ -311,11 +315,17 @@ impl Default for RelayChannel {
             active_high: true,
             lead_ms: DEFAULT_LEAD_MS,
             hold_ms: DEFAULT_HOLD_MS,
+            band_routed: false,
         }
     }
 }
 
 impl RelayChannel {
+    /// Whether this contact is selected through the shared band table.
+    pub fn uses_band_table(&self) -> bool {
+        self.role != RelayRole::Unused && (self.role == RelayRole::BandDecoder || self.band_routed)
+    }
+
     /// A name for logs and the status line, never empty.
     pub fn name(&self) -> String {
         let l = self.label.trim();
@@ -376,12 +386,14 @@ pub struct SenseConfig {
 
 /// One row of a band-decoder output table — the same idea as
 /// [`crate::HpsdrOcRow`], generalised from HPSDR's fixed seven-pin OC bus to
-/// whatever [`RelayChannel`]s this bank has given [`RelayRole::BandDecoder`].
+/// whatever [`RelayChannel`]s this bank routes through the table.
 ///
 /// `rx_mask`/`tx_mask` read the same way the HPSDR OC table's do: bit 0 is
 /// channel 1, bit `N` is channel `N + 1` (matching `RelayChannel::index`,
 /// 1-based). A bit set in `rx_mask` means that channel is asserted while
-/// receiving on this band; `tx_mask` while transmitting. Give a channel the
+/// receiving on this band; `tx_mask` while transmitting. RX bits apply only
+/// to band-decoder contacts. Other table-routed roles use only TX bits, retaining
+/// their own polarity and sequencing. Give a decoder channel the
 /// same bit in both for a filter that does not care which way the RF is
 /// going, and different bits for a receive preamp bypass or a transmit-only
 /// LPF bank that must not be in circuit on receive.
@@ -429,12 +441,8 @@ pub struct RelayConfig {
     pub tx_cmd: String,
     pub rx_cmd: String,
     pub sense: SenseConfig,
-    /// Per-band output state for this bank's [`RelayRole::BandDecoder`]
-    /// channels — see [`RelayBandRow`]. Empty means none of this bank's
-    /// contacts switch by band; the existing on-air-driven channels are
-    /// unaffected either way, and the two kinds of channel live on the same
-    /// hardware together exactly as HPSDR's OC byte already combines a band
-    /// decoder with everything else on the bus.
+    /// Per-band selection for contacts using the table — see [`RelayBandRow`].
+    /// Empty selects no routed contacts. All-band on-air roles are unaffected.
     #[serde(default)]
     pub band_table: Vec<RelayBandRow>,
 }
@@ -457,6 +465,7 @@ impl Default for RelayConfig {
                 active_high: true,
                 lead_ms: DEFAULT_LEAD_MS,
                 hold_ms: DEFAULT_HOLD_MS,
+                band_routed: false,
             }],
             fail_safe: FailSafe::default(),
             tx_cmd: String::new(),
@@ -479,22 +488,18 @@ impl RelayConfig {
         self.channels.iter().filter(|c| c.role != RelayRole::Unused)
     }
 
-    /// The [`RelayRole::BandDecoder`] channels that should be asserted right
-    /// now, given the dial's band and whether the station is transmitting —
-    /// see [`RelayBandRow`].
+    /// The table-routed contacts selected for this band and direction.
     ///
-    /// Restricted to `BandDecoder`-role channels by construction: a row's
-    /// mask is intersected with the *actual* band-decoder channels on this
-    /// bank, so a stale or mis-edited table bit can never assert an
-    /// `Amplifier` or `SdrAntenna` channel it happens to share a bit position
-    /// with. An unconfigured band (no row, or a band the table has no entry
+    /// RX bits can select only band-decoder contacts, never a key line.
+    /// Other roles must explicitly opt in and use only the TX word.
+    /// An unconfigured band (no row, or a band the table has no entry
     /// for — `Band::Gen` covers everywhere outside the amateur allocations,
     /// the way it does for [`crate::HpsdrOcPlan`]) asserts nothing.
     pub fn band_mask(&self, band: crate::Band, tx: bool) -> u32 {
-        let decoder: u32 = self
+        let routed: u32 = self
             .channels
             .iter()
-            .filter(|c| c.role == RelayRole::BandDecoder)
+            .filter(|c| c.uses_band_table() && (tx || c.role == RelayRole::BandDecoder))
             .fold(0u32, |m, c| m | (1u32 << (c.index.clamp(1, 32) - 1)));
         let row = self
             .band_table
@@ -502,7 +507,7 @@ impl RelayConfig {
             .find(|r| r.band == band)
             .map(|r| if tx { r.tx_mask } else { r.rx_mask })
             .unwrap_or(0);
-        row & decoder
+        row & routed
     }
 
     /// This channel's lead. A method rather than a field access because every
@@ -569,19 +574,16 @@ impl RelayConfig {
                 c.index
             ));
         }
-        // The driver keeps one bit per contact number, so a band decoder
-        // sharing its number with the antenna relay or the amplifier line
-        // would put that contact under the band table: its receive word would
-        // key the amplifier while receiving, and the over would no longer
-        // close it.
+        // One physical bit cannot have two roles or band scopes.
         if let Some(c) = self.active_channels().find(|c| {
-            c.role == RelayRole::BandDecoder
-                && self
-                    .active_channels()
-                    .any(|o| o.index == c.index && o.role != RelayRole::BandDecoder)
+            c.uses_band_table()
+                && self.active_channels().any(|o| {
+                    o.index == c.index
+                        && (o.role != c.role || o.uses_band_table() != c.uses_band_table())
+                })
         }) {
             return Some(format!(
-                "T/R switch contact {} is a band decoder and has another job as well",
+                "T/R switch contact {} uses band routing and has another job or band scope as well",
                 c.index
             ));
         }
@@ -736,6 +738,56 @@ mod tests {
         // as if by a copy-paste mistake in the table.
         cfg.band_table.push(RelayBandRow { band: crate::Band::M15, rx_mask: 0b100, tx_mask: 0 });
         assert_eq!(cfg.band_mask(crate::Band::M15, false), 0, "the amplifier bit leaked through");
+    }
+
+    #[test]
+    fn on_air_roles_opt_in_to_tx_band_routing_but_never_rx_bits() {
+        for role in [RelayRole::Amplifier, RelayRole::SdrAntenna, RelayRole::Aux] {
+            let mut cfg = band_decoder_cfg();
+            cfg.channels[2].role = role;
+            cfg.band_table[0].rx_mask |= 0b100;
+            cfg.band_table[0].tx_mask |= 0b100;
+            assert_eq!(cfg.band_mask(crate::Band::M20, true), 0b001, "{role:?} is all-band");
+            cfg.channels[2].band_routed = true;
+            assert_eq!(
+                cfg.band_mask(crate::Band::M20, false),
+                0b001,
+                "{role:?} must not key in RX"
+            );
+            assert_eq!(cfg.band_mask(crate::Band::M20, true), 0b101);
+            assert_eq!(cfg.band_mask(crate::Band::M40, true), 0b011);
+            assert_eq!(cfg.band_mask(crate::Band::M15, true), 0);
+        }
+    }
+
+    #[test]
+    fn saved_contacts_keep_legacy_scope_until_explicitly_routed() {
+        for role in
+            [RelayRole::Amplifier, RelayRole::SdrAntenna, RelayRole::Aux, RelayRole::BandDecoder]
+        {
+            let old = serde_json::json!({ "role": role });
+            let mut ch: RelayChannel = serde_json::from_value(old).unwrap();
+            assert!(!ch.band_routed);
+            assert_eq!(ch.uses_band_table(), role == RelayRole::BandDecoder);
+            ch.band_routed = true;
+            let back: RelayChannel =
+                serde_json::from_str(&serde_json::to_string(&ch).unwrap()).unwrap();
+            assert_eq!(back, ch);
+        }
+    }
+
+    #[test]
+    fn a_routed_contact_cannot_also_have_all_band_scope() {
+        let mut cfg = band_decoder_cfg();
+        cfg.link = RelayLink::Serial;
+        cfg.serial.path = "test".into();
+        cfg.channels[2].band_routed = true;
+        cfg.channels.push(RelayChannel {
+            index: 3,
+            role: RelayRole::Amplifier,
+            ..RelayChannel::default()
+        });
+        assert!(cfg.refusal().is_some_and(|why| why.contains("contact 3")));
     }
 
     #[test]

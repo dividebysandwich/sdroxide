@@ -221,8 +221,18 @@ pub(in crate::app) fn settings_relay_tab(
     // `RelayLink::switches_contacts_separately`. A contact that already has
     // the job keeps showing it, so the refusal below names something visible.
     let band_decoder_ok = cfg.link.switches_contacts_separately();
+    let name_width = ui
+        .painter()
+        .layout_no_wrap(
+            "SDR_RX_GND00".into(),
+            egui::FontSelection::Default.resolve(ui.style()),
+            Color32::TRANSPARENT,
+        )
+        .size()
+        .x
+        + 8.0;
     let mut remove: Option<usize> = None;
-    let cols = if gpio { 8 } else { 7 };
+    let cols = if gpio { 9 } else { 8 };
     egui::Grid::new("relay-channels").num_columns(cols).spacing([10.0, 6.0]).show(ui, |ui| {
         ui.label(RichText::new(tr!("settings-relay-no")).weak());
         if gpio {
@@ -230,6 +240,7 @@ pub(in crate::app) fn settings_relay_tab(
         }
         ui.label(RichText::new(tr!("settings-relay-name")).weak());
         ui.label(RichText::new(tr!("settings-relay-job")).weak());
+        ui.label(RichText::new(tr!("settings-relay-bands")).weak());
         ui.label(RichText::new(tr!("settings-relay-tx-closes")).weak());
         ui.label(RichText::new(tr!("settings-relay-lead")).weak());
         ui.label(RichText::new(tr!("settings-relay-hold")).weak());
@@ -255,10 +266,10 @@ pub(in crate::app) fn settings_relay_tab(
                     }
                 }
             }
-            crate::chrome::field(
+            crate::chrome::field_sized(
                 ui,
+                egui::vec2(name_width, ui.spacing().interact_size.y),
                 egui::TextEdit::singleline(&mut ch.label)
-                    .desired_width(120.0)
                     .hint_text(tr!("settings-relay-sdr-antenna")),
             );
             ComboBox::from_id_salt(("relay-role", i))
@@ -285,6 +296,30 @@ pub(in crate::app) fn settings_relay_tab(
                 })
                 .response
                 .on_hover_text(tr!("settings-relay-decides-default-timings-what-log"));
+            let decoder = ch.role == RelayRole::BandDecoder;
+            ui.add_enabled_ui(!decoder && ch.role != RelayRole::Unused, |ui| {
+                ComboBox::from_id_salt(("relay-band-scope", i))
+                    .width(55.0)
+                    .selected_text(if ch.uses_band_table() {
+                        tr!("settings-relay-bands-table")
+                    } else {
+                        tr!("settings-relay-bands-all")
+                    })
+                    .show_styled(ui, |ui| {
+                        ui.selectable_value(
+                            &mut ch.band_routed,
+                            false,
+                            tr!("settings-relay-bands-all"),
+                        );
+                        ui.selectable_value(
+                            &mut ch.band_routed,
+                            true,
+                            tr!("settings-relay-bands-table"),
+                        );
+                    });
+            })
+            .response
+            .on_hover_text(tr!("settings-relay-band-scope-hint"));
             let mut high = ch.active_high;
             if ui
                 .checkbox(&mut high, "")
@@ -348,6 +383,7 @@ pub(in crate::app) fn settings_relay_tab(
             active_high: true,
             lead_ms: lead,
             hold_ms: hold,
+            band_routed: false,
         });
     }
 
@@ -462,25 +498,19 @@ pub(in crate::app) fn settings_relay_tab(
     apply_button(ui, apply);
 }
 
-/// The per-band output table for this bank's [`RelayRole::BandDecoder`]
-/// channels — the same idea as the HPSDR OC table
-/// (`crate::app::settings::radio::hpsdr_oc_table`), generalised from that
-/// hardware's fixed seven anonymous pins to whichever channels on *this*
-/// board have actually been given the role, named the way the operator named
-/// them (issue #442).
-///
-/// Shown only once a channel has been given the role — a table with nothing
-/// to drive is a table that can only confuse.
+/// One shared table for decoder outputs and opt-in band-routed on-air roles.
 fn relay_band_table(ui: &mut egui::Ui, cfg: &mut RelayConfig) {
-    let decoders: Vec<(u8, String)> = cfg
+    let routed: Vec<(u8, String)> =
+        cfg.channels.iter().filter(|c| c.uses_band_table()).map(|c| (c.index, c.name())).collect();
+    if routed.is_empty() {
+        return;
+    }
+    let receive: Vec<(u8, String)> = cfg
         .channels
         .iter()
         .filter(|c| c.role == RelayRole::BandDecoder)
         .map(|c| (c.index, c.name()))
         .collect();
-    if decoders.is_empty() {
-        return;
-    }
     ui.add_space(10.0);
     ui.separator();
     ui.add_space(4.0);
@@ -525,7 +555,7 @@ fn relay_band_table(ui: &mut egui::Ui, cfg: &mut RelayConfig) {
                 }
                 let a = band_mask_edit(ui, ("relay-band-rx", band), &mut rx);
                 let b = band_mask_edit(ui, ("relay-band-tx", band), &mut tx);
-                ui.label(RichText::new(decoder_channels_asserted(&decoders, rx, tx)).weak());
+                ui.label(RichText::new(routed_channels_selected(&receive, &routed, rx, tx)).weak());
                 if a || b {
                     match i {
                         Some(i) if rx == 0 && tx == 0 => {
@@ -563,25 +593,28 @@ fn band_mask_edit(
     .inner
 }
 
-/// "SDR antenna, PA" for the channels a pair of words asserts, named the way
+/// "SDR antenna, PA" for the channels a pair of words selects, named the way
 /// the operator named them rather than by bit number — unlike HPSDR's fixed,
 /// anonymous seven pins, here the channels are known and naming them is
 /// strictly more useful than `crate::app::settings::radio::oc_pins`'s numbers.
 /// TX in parentheses when it differs, so the two directions read at a glance.
-fn decoder_channels_asserted(decoders: &[(u8, String)], rx: u32, tx: u32) -> String {
-    let list = |w: u32| -> String {
-        let names: Vec<&str> = decoders
+fn routed_channels_selected(
+    receive: &[(u8, String)],
+    transmit: &[(u8, String)],
+    rx: u32,
+    tx: u32,
+) -> String {
+    let list = |contacts: &[(u8, String)], w: u32| -> String {
+        let names: Vec<&str> = contacts
             .iter()
             .filter(|(index, _)| w & (1u32 << (index.clamp(&1, &32) - 1)) != 0)
             .map(|(_, name)| name.as_str())
             .collect();
         if names.is_empty() { "—".into() } else { names.join(", ") }
     };
-    if rx == tx {
-        list(rx)
-    } else {
-        tr!("settings-relay-rx-tx-words", rx = list(rx), tx = list(tx))
-    }
+    let rx = list(receive, rx);
+    let tx = list(transmit, tx);
+    if rx == tx { rx } else { tr!("settings-relay-rx-tx-words", rx = rx, tx = tx) }
 }
 
 fn apply_button(ui: &mut egui::Ui, apply: &mut bool) {
@@ -596,5 +629,113 @@ fn apply_button(ui: &mut egui::Ui, apply: &mut bool) {
     .clicked()
     {
         *apply = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn contact_names_fit_twelve_characters_without_an_oversized_column() {
+        let ctx = egui::Context::default();
+        let mut cfg = RelayConfig {
+            link: RelayLink::Hid,
+            channels: vec![RelayChannel {
+                label: "SDR_RX_GND00".into(),
+                ..RelayChannel::default()
+            }],
+            ..RelayConfig::default()
+        };
+        let mut name_width = None;
+        let mut column_width = None;
+        for _ in 0..3 {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(880.0, 900.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    settings_relay_tab(
+                        ui,
+                        &mut cfg,
+                        true,
+                        &RelayStatus::default(),
+                        &[],
+                        &[],
+                        &mut false,
+                        &mut None,
+                    );
+                },
+            );
+            name_width = out.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == "SDR_RX_GND00" => {
+                    Some((s.clip_rect.width(), t.galley.size().x))
+                }
+                _ => None,
+            });
+            let header_x = |label: &str| {
+                out.shapes.iter().find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == label => Some(t.pos.x),
+                    _ => None,
+                })
+            };
+            column_width = header_x(&tr!("settings-relay-job"))
+                .zip(header_x(&tr!("settings-relay-name")))
+                .map(|(job, name)| job - name);
+            out.textures_delta.clear();
+        }
+        let (visible_width, text_width) = name_width.expect("contact name must be rendered");
+        assert!(visible_width >= text_width, "twelve-character name is clipped");
+        let column_width = column_width.expect("column headers must be rendered");
+        assert!(column_width >= text_width + 8.0, "name column lacks padding");
+        assert!(column_width <= text_width + 30.0, "name column is unnecessarily wide");
+    }
+
+    #[test]
+    fn routing_table_includes_opted_in_ptt_contacts_without_claiming_rx_keying() {
+        let ctx = egui::Context::default();
+        let mut cfg = RelayConfig {
+            channels: vec![RelayChannel {
+                index: 3,
+                role: RelayRole::Amplifier,
+                label: "20 m PA".into(),
+                ..RelayChannel::default()
+            }],
+            band_table: vec![sdroxide_types::RelayBandRow {
+                band: sdroxide_types::Band::M20,
+                rx_mask: 0b100,
+                tx_mask: 0b100,
+            }],
+            ..RelayConfig::default()
+        };
+        let draw = |cfg: &mut RelayConfig| {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| relay_band_table(ui, cfg));
+            let labels: Vec<String> = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect();
+            out.textures_delta.clear();
+            labels
+        };
+        assert!(draw(&mut cfg).is_empty(), "all-band contacts must not enable the table");
+        cfg.channels[0].band_routed = true;
+        let labels = draw(&mut cfg);
+        assert!(labels.contains(&tr!("settings-relay-band-decoder-outputs")));
+        assert!(labels.contains(&tr!("settings-relay-rx-tx-words", rx = "—", tx = "20 m PA")));
+
+        cfg.channels[0].role = RelayRole::BandDecoder;
+        cfg.channels[0].band_routed = false;
+        assert!(
+            draw(&mut cfg).contains(&"20 m PA".into()),
+            "legacy decoder still follows both words"
+        );
     }
 }

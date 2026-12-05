@@ -48,6 +48,7 @@ fn relay_cfg() -> RelayConfig {
             active_high: true,
             lead_ms: LEAD_MS,
             hold_ms: HOLD_MS,
+            band_routed: false,
         }],
         ..RelayConfig::default()
     }
@@ -524,6 +525,7 @@ fn a_satellite_lock_switches_the_band_decoder_to_the_uplink_band() {
         active_high: true,
         lead_ms: LEAD_MS,
         hold_ms: HOLD_MS,
+        band_routed: false,
     };
     let mut cfg = relay_cfg();
     cfg.channels.extend([filter(2), filter(3)]);
@@ -595,6 +597,7 @@ fn the_band_decoder_follows_its_own_radio() {
         active_high: true,
         lead_ms: LEAD_MS,
         hold_ms: HOLD_MS,
+        band_routed: false,
     };
     let mut cfg = relay_cfg();
     cfg.channels.extend([filter(2), filter(3)]);
