@@ -260,6 +260,7 @@ async fn run_session(
         vdl2_status,
         ais_status,
         sonde_status,
+        hfdl_status,
         drm,
         hd,
         relay,
@@ -289,6 +290,7 @@ async fn run_session(
             latest.vdl2_status.clone(),
             latest.ais_status.clone(),
             latest.sonde_status.clone(),
+            latest.hfdl_status.clone(),
             latest.drm.clone(),
             latest.hd.clone(),
             latest.relay.clone(),
@@ -370,6 +372,12 @@ async fn run_session(
     // sends nothing more, so a client attaching later would never see it.
     if let Some(st) = sonde_status {
         let _ = socket.send(msg(&ServerMsg::SondeStatus(st))).await;
+    }
+    // ...and the HFDL decoder's picture: whether it is running, the stations
+    // and the aircraft heard. A squitter comes only every ~32 s, so without it
+    // a client would read the panel as switched off.
+    if let Some(st) = hfdl_status {
+        let _ = socket.send(msg(&ServerMsg::HfdlStatus(st))).await;
     }
     // And the transmit-image presets, for the same reason. The received
     // galleries are not replayed: a panel lists its store when it opens, which

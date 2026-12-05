@@ -1825,7 +1825,12 @@ use sdroxide_types::{
 /// (its tail), `RxState` loses `sam_mem_boost` (its tail) and `Command` loses
 /// `SetSamMemBoost` (its tail); `RxState` rides whole inside `RadioState`, so a
 /// v232 peer reads the state out of step.
-pub const PROTO_VERSION: u16 = 233;
+///
+/// v234: the HFDL decoder's status reaches remote clients. `ServerMsg` gains a
+/// trailing `HfdlStatus`, so the browser and `--connect` see the decode log,
+/// stations, aircraft and ACARS instead of a panel stuck on DECODING OFF in
+/// front of a running decoder. A v233 client cannot decode the new variant.
+pub const PROTO_VERSION: u16 = 234;
 const VERSION_BYTE: u8 = 0x13;
 
 #[derive(Debug, thiserror::Error)]
@@ -2354,6 +2359,16 @@ pub enum ServerMsg {
     ///
     /// Appended last, for the usual reason.
     TciSpots(Vec<Spot>),
+
+    /// `RadioEvent::HfdlStatus`: everything the HFDL decoder has — whether it
+    /// is running, the channel level, the decode log, the ground stations,
+    /// the aircraft and the ACARS messages. A whole snapshot each time, kept
+    /// by the station and replayed to a client that attaches late: a ground
+    /// station's squitter comes only every ~32 s, and an aircraft list is a
+    /// condition, not an event.
+    ///
+    /// Appended last, for the usual reason.
+    HfdlStatus(Box<sdroxide_types::HfdlStatus>),
 }
 
 /// One radio in a station's roster, as a client sees it.
@@ -2415,6 +2430,75 @@ mod tests {
         let ServerMsg::State(state) = decoded else { panic!("expected radio state") };
         assert!(state.tx.ptt_on());
         assert!(!state.tx.ptt);
+    }
+
+    /// The HFDL status a remote client is sent carries every nested type the
+    /// panel reads — a fix, an ACARS block with its `char` fields, an aircraft,
+    /// the station table, auto-follow and the feed counters — and postcard is
+    /// positional, so each has to survive the trip field for field.
+    #[test]
+    fn hfdl_status_round_trips() {
+        use sdroxide_types::*;
+        let fix = HfdlFix {
+            lat: 45.5,
+            lon: -73.6,
+            aircraft_id: Some(17),
+            icao: Some("C0FFEE".into()),
+            flight: Some("ACA870".into()),
+        };
+        let acars = HfdlAcars {
+            downlink: true,
+            registration: "C-FIUA".into(),
+            flight: "AC0870".into(),
+            label: "H1".into(),
+            mode: '2',
+            block_id: Some('D'),
+            msg_num: "D01A".into(),
+            text: "POSN45.5N073.6W".into(),
+            crc_ok: true,
+            ..Default::default()
+        };
+        let ev = HfdlDecode {
+            unix: 1_764_500_000,
+            kind: "acars".into(),
+            gs: Some("Riverhead, New York (GS 4)".into()),
+            freq_khz: 13_276,
+            snr_db: Some(11.5),
+            freq_skew_hz: Some(-3.0),
+            fec_corrected: Some(4),
+            details: "{\"ac\":17}".into(),
+            position: Some(fix),
+            acars: Some(acars),
+        };
+        let mut plane = HfdlAircraft::new("icao:C0FFEE".into(), 1_764_500_000);
+        plane.lat = Some(45.5);
+        plane.calc_speed_kt = Some(460.0);
+        let st = ServerMsg::HfdlStatus(Box::new(HfdlStatus {
+            running: true,
+            level_dbfs: -52.0,
+            bursts: 40,
+            decodes: 9,
+            log: vec![ev.clone()],
+            stations: hfdl_builtin_stations(),
+            acars: vec![ev],
+            aircraft: vec![plane],
+            table_version: Some(52),
+            follow: Some(HfdlFollow {
+                state: HfdlFollowState::Parked,
+                band_mhz: 13,
+                station: Some("Riverhead".into()),
+                heard_at: 1_764_500_000,
+                next_hop_at: 0,
+            }),
+            outputs: HfdlOutputStatus { airframes_sent: 3, ..Default::default() },
+            channels: vec![HfdlChannelStatus {
+                khz: 13_276,
+                level_dbfs: -52.0,
+                bursts: 40,
+                decodes: 9,
+            }],
+        }));
+        assert_eq!(decode::<ServerMsg>(&encode(&st).unwrap()).unwrap(), st);
     }
 
     #[test]

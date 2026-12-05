@@ -347,9 +347,7 @@ pub enum RadioEvent {
     /// [`RadioEvent::Qo100Status`] follows — settings travel separately, in
     /// [`crate::RadioState::hfdl`].
     ///
-    /// Native-engine only for now, like [`RadioEvent::Qo100Status`]: bridging
-    /// this to a remote/WASM client would mean a matching variant in
-    /// `sdroxide_proto::ServerMsg` — not done yet.
+    /// Bridged to remote and web clients as `ServerMsg::HfdlStatus`.
     HfdlStatus(crate::HfdlStatus),
     /// The weather-satellite decoder's state and the picture lines (APT) or
     /// rows (LRPT) new since the last one. Bridged to remote and web clients as
