@@ -638,8 +638,6 @@ impl SdroxideApp {
     /// setup dialog). Edits the UI-owned config copy and pushes it on change.
     fn text_modem_params_row(&mut self, ui: &mut egui::Ui, cmds: &mut Vec<Command>) {
         let mode = self.state.rx[0].mode;
-        // fldigi's TXID: an RSID burst before each over, so other stations can
-        // find the mode. A setting without an RSID code sends none.
         if matches!(
             mode,
             Mode::Psk
@@ -652,14 +650,7 @@ impl SdroxideApp {
                 | Mode::DominoEx
         ) {
             ui.add_space(6.0);
-            let hint = if sdroxide_types::rsid_name(mode, &self.digi_cfg_edit).is_some() {
-                tr!("textmodem-txid-hint")
-            } else {
-                tr!("textmodem-txid-no-code")
-            };
-            if ui.selectable_label(self.digi_cfg_edit.rsid_tx, "TXID").on_hover_text(hint).clicked()
-            {
-                self.digi_cfg_edit.rsid_tx = !self.digi_cfg_edit.rsid_tx;
+            if txid_chip(ui, mode, &mut self.digi_cfg_edit) {
                 cmds.push(Command::SetDigiConfig(self.digi_cfg_edit.clone()));
             }
         }
@@ -921,11 +912,29 @@ impl SdroxideApp {
                     changed = true;
                 }
             }
+            ui.add_space(8.0);
+            changed |= txid_chip(ui, Mode::Hell, cfg);
             if changed {
                 cmds.push(Command::SetDigiConfig(self.digi_cfg_edit.clone()));
             }
         });
     }
+}
+
+/// fldigi's TXID: an RSID burst before each transmission, so other stations
+/// can find the mode. A setting without an RSID code sends none; the hover
+/// text says so. Returns true when the config changed.
+fn txid_chip(ui: &mut egui::Ui, mode: Mode, cfg: &mut sdroxide_types::DigiConfig) -> bool {
+    let hint = if sdroxide_types::rsid_name(mode, cfg).is_some() {
+        tr!("textmodem-txid-hint")
+    } else {
+        tr!("textmodem-txid-no-code")
+    };
+    if ui.selectable_label(cfg.rsid_tx, "TXID").on_hover_text(hint).clicked() {
+        cfg.rsid_tx = !cfg.rsid_tx;
+        return true;
+    }
+    false
 }
 
 /// PSK's family, speed and constellation chips, drawn **into the caller's
