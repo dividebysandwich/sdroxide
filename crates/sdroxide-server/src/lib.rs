@@ -18,6 +18,7 @@
 mod auth;
 mod probe;
 mod remote_policy;
+mod secrets;
 mod session;
 mod session_cookie;
 mod signin;
@@ -1422,7 +1423,7 @@ fn handle_event(shared: &Shared, ev: RadioEvent) {
                 if shared.primary {
                     sat = Some(c.sat.clone());
                 }
-                Some(ServerMsg::StationConfig(c))
+                Some(ServerMsg::StationConfig(secrets::hide_station(c)))
             }
             RadioEvent::TleSubStatus(s) => {
                 latest.tle_subs = s.clone();
@@ -1430,7 +1431,7 @@ fn handle_event(shared: &Shared, ev: RadioEvent) {
             }
             RadioEvent::RadioConfig(c) => {
                 latest.radio = Some(c.clone());
-                Some(ServerMsg::RadioConfig(c))
+                Some(ServerMsg::RadioConfig(secrets::hide_radio(c)))
             }
             RadioEvent::SatTrack(t) => {
                 latest.sat_track = t.clone();

@@ -16902,6 +16902,12 @@ typed and said no.
 
   The buttons grey out briefly while an earlier question is still out; the far
   end answers one at a time, so a bus scan cannot interrupt the radio.
+- **Passwords and keys stay on the station.** The logbook and callbook logins,
+  the LoTW and Winlink passwords, the Club Log, QRZ logbook, World Radio League
+  and Wavelog keys, the picture-upload FTP password and an Icom's or KiwiSDR's
+  password are never sent to a remote client. A field that has one shows a
+  row of dots; leave it alone and the station keeps its own, type a new one to
+  replace it, or empty it to clear it.
 - **A few settings belong to the computer, not the radio, and stay there.**
   A remote client can see them but not change them; a change is refused with a
   notice saying so, and the rest of the settings it came with are applied:

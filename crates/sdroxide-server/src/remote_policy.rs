@@ -69,6 +69,7 @@ pub(crate) fn admit(cmd: Command, latest: &Latest) -> (Option<Command>, Option<R
         // receiver. Everything else in the radio's configuration is the remote
         // operator's.
         Command::SetRadioConfig { mut cfg, reopen } => {
+            crate::secrets::restore_radio(&mut cfg, latest.radio.as_deref());
             let kept =
                 latest.radio.as_ref().map(|r| r.rx888.firmware_path.clone()).unwrap_or_default();
             let changed = cfg.rx888.firmware_path != kept;
@@ -79,6 +80,20 @@ pub(crate) fn admit(cmd: Command, latest: &Latest) -> (Option<Command>, Option<R
                     .to_string()
             });
             (Some(Command::SetRadioConfig { cfg, reopen }), why)
+        }
+        // Settings that carry passwords, which went out to the client hidden
+        // (see `secrets`): what comes back still hidden is the station's own.
+        Command::SetNetworkConfig(mut n) => {
+            crate::secrets::restore_network(&mut n, latest.station.as_deref());
+            (Some(Command::SetNetworkConfig(n)), None)
+        }
+        Command::SetPictureUploadConfig(mut p) => {
+            crate::secrets::restore_picture_upload(&mut p, latest.station.as_deref());
+            (Some(Command::SetPictureUploadConfig(p)), None)
+        }
+        Command::TestPictureUpload(mut p) => {
+            crate::secrets::restore_picture_upload(&mut p, latest.station.as_deref());
+            (Some(Command::TestPictureUpload(p)), None)
         }
         other => (Some(other), None),
     }
@@ -173,6 +188,26 @@ mod tests {
         assert_eq!(cfg.rx_audio_gain_db, 6.0);
         assert!(reopen);
         assert!(why.is_some());
+    }
+
+    /// A network edit sent back with the passwords still hidden keeps the
+    /// station's own.
+    #[test]
+    fn hidden_passwords_come_back_as_the_stations() {
+        let mut station = StationConfig::default();
+        station.net.lotw.password = "lotw-secret".into();
+        station.picture_upload.password = "ftp-secret".into();
+        let latest = Latest { station: Some(Box::new(station.clone())), ..Latest::default() };
+        let shown = crate::secrets::hide_station(Box::new(station));
+
+        let (cmd, _) = admit(Command::SetNetworkConfig(shown.net.clone()), &latest);
+        let Some(Command::SetNetworkConfig(n)) = cmd else { panic!() };
+        assert_eq!(n.lotw.password, "lotw-secret");
+
+        let (cmd, _) =
+            admit(Command::TestPictureUpload(Box::new(shown.picture_upload.clone())), &latest);
+        let Some(Command::TestPictureUpload(p)) = cmd else { panic!() };
+        assert_eq!(p.password, "ftp-secret");
     }
 
     #[test]

@@ -396,7 +396,7 @@ async fn run_session(
     // defaults for every server-side tab — and applying them would write those
     // defaults over the operator's real configuration.
     if let Some(s) = station {
-        let _ = socket.send(msg(&ServerMsg::StationConfig(s))).await;
+        let _ = socket.send(msg(&ServerMsg::StationConfig(crate::secrets::hide_station(s)))).await;
         let _ = socket.send(msg(&ServerMsg::TleSubStatus(tle_subs))).await;
     }
     // And which interface this machine has open, with every backend's settings.
@@ -404,7 +404,7 @@ async fn run_session(
     // come up on defaults, and the first thing touched there would write a
     // default sample rate and an empty device selection over the operator's.
     if let Some(r) = radio {
-        let _ = socket.send(msg(&ServerMsg::RadioConfig(r))).await;
+        let _ = socket.send(msg(&ServerMsg::RadioConfig(crate::secrets::hide_radio(r)))).await;
     }
     // The satellite lock is a condition too: a client attaching mid-pass has
     // to see it immediately, and must not offer to start one that is running.
@@ -560,7 +560,13 @@ async fn run_session(
                 // for as long as the hardware takes, and the engine thread is
                 // the one carrying the radio. Its own worker answers, in the
                 // order these arrive — see `crate::probe`.
-                Ok(ClientMsg::Probe(req)) => crate::probe::ask(shared, req),
+                Ok(ClientMsg::Probe(mut req)) => {
+                    {
+                        let latest = shared.latest.lock().unwrap();
+                        crate::secrets::restore_probe(&mut req, latest.radio.as_deref());
+                    }
+                    crate::probe::ask(shared, req)
+                }
                 // The station's roster, not this radio's engine. Answered here
                 // rather than forwarded: a command goes to *a* radio, and how
                 // many radios there are belongs to the station.
