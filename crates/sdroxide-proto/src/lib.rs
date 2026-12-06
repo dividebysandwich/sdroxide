@@ -1858,7 +1858,9 @@ use sdroxide_types::{
 /// the whole state out of step.
 ///
 /// v240: `RelayChannel` gains opt-in `band_routed` selection for on-air roles.
-pub const PROTO_VERSION: u16 = 240;
+///
+/// v241: protocol version advanced with the Icom LAN standby changes.
+pub const PROTO_VERSION: u16 = 241;
 const VERSION_BYTE: u8 = 0x13;
 
 #[derive(Debug, thiserror::Error)]
