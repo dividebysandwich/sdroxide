@@ -25,22 +25,22 @@ nnnoiseless = { version = "0.5.2", default-features = false }
 # DeepFilterNet3 speech denoiser. Pure-Rust inference through tract — no ONNX
 # Runtime, no C, nothing to install — with the model embedded in the binary.
 #
-# A git dependency because crates.io stops at 0.2.5, which is the DFN2 era: the
-# `default-model` feature reaches outside the package directory with
-# include_bytes! to pick up models/DeepFilterNet3_onnx.tar.gz, which is exactly
-# what a published crate cannot do. Pinned by rev because cargo rejects a tag and
-# a rev together; the rev is tag v0.5.6.
+# Vendored (vendor/deep_filter, see its PROVENANCE.md): tag v0.5.6 asks for
+# tract ^0.19, and tract before 0.22.3 has two advisories on
+# model load (NNEF `.dat` overflow, ONNX `external_data` path traversal).
+# Upstream has no release past 0.5.6, and crates.io stops at 0.2.5 (DFN2), so
+# the copy carries the move to tract 0.21 and the DFN3 model it embeds.
 #
 # The crate's library is named `df`, not `deep_filter`. Its default features
 # would drag in vorbis and flac decoders for a CLI we do not build.
-df = { package = "deep_filter", git = "https://github.com/Rikorose/DeepFilterNet", rev = "978576aa8400552a4ce9730838c635aa30db5e61", default-features = false, features = [
+df = { package = "deep_filter", path = "../../vendor/deep_filter", default-features = false, features = [
     "tract",
     "default-model",
 ] }
 # For DfTract::process, which takes ndarray views. This MUST track deep_filter's
-# own requirement (`ndarray = "^0.15"`) — a different major is a different crate,
-# and the view types would not interoperate.
-ndarray = "0.15"
+# own requirement (`ndarray = "^0.16"`, which is tract-data's) — a different
+# major is a different crate, and the view types would not interoperate.
+ndarray = "0.16"
 
 
 [dev-dependencies]

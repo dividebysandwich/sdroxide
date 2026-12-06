@@ -1010,6 +1010,9 @@ mod loopback_tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let config = tls.then(|| {
+            // rustls 0.23.48 deprecates the ring provider for lacking post-quantum key
+            // exchange. ring stays: the alternative, aws-lc-rs, is a C and cmake build.
+            #[allow(deprecated)]
             let provider = Arc::new(rustls::crypto::ring::default_provider());
             let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(KEY.to_vec()));
             Arc::new(

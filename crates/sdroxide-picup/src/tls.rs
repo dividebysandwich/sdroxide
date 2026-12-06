@@ -38,6 +38,9 @@ pub fn fingerprint(cert: &[u8]) -> String {
     Sha256::digest(cert).iter().map(|b| format!("{b:02x}")).collect()
 }
 
+// rustls 0.23.48 deprecates the ring provider for lacking post-quantum key
+// exchange. ring stays: the alternative, aws-lc-rs, is a C and cmake build.
+#[allow(deprecated)]
 fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }

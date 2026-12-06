@@ -200,6 +200,9 @@ pub fn pinned_agent(
     pin: Option<String>,
 ) -> (ureq::Agent, Arc<Mutex<Option<String>>>) {
     let seen = Arc::new(Mutex::new(None));
+    // rustls 0.23.48 deprecates the ring provider for lacking post-quantum key
+    // exchange. ring stays: the alternative, aws-lc-rs, is a C and cmake build.
+    #[allow(deprecated)]
     let provider = rustls::crypto::ring::default_provider();
     let verifier = PinVerifier {
         pin,

@@ -56,7 +56,9 @@ static WEBPKI: LazyLock<Result<Arc<WebPkiServerVerifier>, String>> = LazyLock::n
 });
 
 /// `ring` only, as everything else here uses — rustls's default would pull in
-/// aws-lc as a second crypto backend.
+/// aws-lc as a second crypto backend. rustls 0.23.48 deprecates the ring
+/// provider for lacking post-quantum key exchange; ring stays regardless.
+#[allow(deprecated)]
 fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
