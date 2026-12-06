@@ -728,6 +728,9 @@ impl IcomNetSource {
             );
             self.report_rig_tx(false);
         }
+        if self.dev.is_standby() {
+            return;
+        }
 
         // The radio's own repeater shift, put back to simplex whenever the dial
         // has moved. A band stacking register restores whatever duplex that
@@ -1387,10 +1390,9 @@ impl IqSource for IcomNetSource {
     /// **Network > Network Control** leaves running — so the control session
     /// this rides on is still there to carry the switch back on again.
     fn set_rig_power(&mut self, on: bool) -> Result<()> {
-        for f in civ::power_frames(self.civ_addr, on, civ::WAKE_BYTES_LAN) {
-            self.send(f);
-        }
-        Ok(())
+        self.dev
+            .set_rig_power(on, civ::power_frames(self.civ_addr, on, civ::WAKE_BYTES_LAN))
+            .map_err(|e| sdroxide_radio::RadioError::Msg(format!("Icom LAN power command: {e}")))
     }
 
     fn commands_rig_power(&self) -> bool {
@@ -1576,6 +1578,32 @@ mod tests {
                 .unwrap();
         let src = IcomNetSource::open(&cfg(&sim)).expect("open");
         assert_eq!(src.center_hz(), 7_074_000.0, "the radio's own dial, not 0");
+    }
+
+    #[test]
+    fn standby_suspends_polls_and_reports_a_dead_session() {
+        let sim = Sim::start(SimOptions { scope: false, ..Default::default() }).unwrap();
+        let mut src = IcomNetSource::open(&cfg(&sim)).expect("open");
+        src.set_rig_power(false).expect("power OFF");
+        wait_for("standby", || src.dev.is_standby() && !sim.powered_on());
+        std::thread::sleep(Duration::from_millis(300));
+        let count = sim.civ_frames().len();
+        let until = Instant::now() + POLL_PERIOD * 4;
+        while Instant::now() < until {
+            src.pump();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(sim.civ_frames().len(), count, "polls must stop in standby");
+        src.set_rig_power(true).expect("power ON");
+        wait_for("wake", || !src.dev.is_standby() && sim.powered_on());
+        std::thread::sleep(Duration::from_millis(100));
+        let after_wake = sim.civ_frames().len();
+        wait_for("poll after wake", || {
+            src.pump();
+            sim.civ_frames().iter().skip(after_wake).any(|f| f.get(4) == Some(&0x03))
+        });
+        src.dev.shutdown();
+        assert!(src.set_rig_power(true).is_err());
     }
 
     /// Issue #297: a band change on a networked Icom took three to five clicks

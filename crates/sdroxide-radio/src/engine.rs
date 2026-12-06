@@ -10236,10 +10236,6 @@ impl Engine {
                     self.notice(&format!("The radio would not take {key} = {value}: {e}"));
                 }
             }
-            // The radio's own power switch. Nothing else here changes: what
-            // sdroxide believes about a radio that has just been switched off is
-            // the link's business to notice, and the reconnect that follows is
-            // what puts a radio switched back on into a known state.
             // The radio's own power step (the FDM-DUO's menu 34). The source
             // ignores it where the radio has none.
             SetRigPowerStep(code) => self.source.set_power_step(code),
@@ -10249,6 +10245,10 @@ impl Engine {
                 }
                 if let Err(e) = self.source.set_rig_power(on) {
                     warn!("switching the radio {}: {e}", if on { "on" } else { "off" });
+                    self.notice(&format!(
+                        "Could not request radio power {}: {e}",
+                        if on { "on" } else { "off" }
+                    ));
                 }
             }
             // The radio's separate receiving antenna, in or out of circuit —

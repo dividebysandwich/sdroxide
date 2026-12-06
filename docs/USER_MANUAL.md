@@ -10264,6 +10264,11 @@ only.
   baud rate, because a sleeping radio's control receiver loses the first bytes
   of anything sent to it.
 
+  On Icom LAN, **Off** pauses CI-V polling and reopen retries while retaining
+  the control session and its keepalives. **On**, or receive audio returning
+  after a front-panel wake, resumes them. A closed network session cannot carry
+  a power command; sdroxide reports the error.
+
   Two buttons rather than a switch, deliberately: a radio that is off answers
   nothing, so there is no position to read back, and a toggle could only ever
   show you your own last click. This is sdroxide's only on/off control; the
