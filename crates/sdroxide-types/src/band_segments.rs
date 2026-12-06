@@ -484,30 +484,34 @@ fn is_auto_digi_but_ft2(hz: f64) -> bool {
 
 /// The narrow sub-bands where PSK31 activity clusters in Region 1. The PSK
 /// skimmer runs only here, not across the whole digi segment.
+///
+/// The PSK frequencies are dial frequencies in USB, and the signals are up
+/// to 3 kHz above the dial. So each window runs from the dial to 3 kHz above
+/// it.
 pub const PSK_RANGES_R1: &[(f64, f64)] = &[
-    (1_838_000.0, 1_840_000.0),   // 160m
+    (1_838_000.0, 1_841_000.0),   // 160m
     (3_580_000.0, 3_583_000.0),   // 80m
-    (7_038_000.0, 7_042_000.0),   // 40m
-    (10_139_000.0, 10_142_000.0), // 30m
+    (7_040_000.0, 7_043_000.0),   // 40m
+    (10_142_000.0, 10_145_000.0), // 30m
     (14_070_000.0, 14_073_000.0), // 20m (below FT8 @ 14.074)
     (18_097_000.0, 18_100_000.0), // 17m (below FT8 @ 18.100)
     (21_070_000.0, 21_073_000.0), // 15m
     (24_920_000.0, 24_923_000.0), // 12m
-    (28_118_000.0, 28_122_000.0), // 10m
+    (28_120_000.0, 28_123_000.0), // 10m
 ];
 
 /// The same for Regions 2 and 3, which differ only on 40 m: the activity is
 /// around 7.070, not 7.040.
 pub const PSK_RANGES_R23: &[(f64, f64)] = &[
-    (1_838_000.0, 1_840_000.0),   // 160m
+    (1_838_000.0, 1_841_000.0),   // 160m
     (3_580_000.0, 3_583_000.0),   // 80m
-    (7_068_000.0, 7_072_000.0),   // 40m
-    (10_139_000.0, 10_142_000.0), // 30m
+    (7_070_000.0, 7_073_000.0),   // 40m
+    (10_142_000.0, 10_145_000.0), // 30m
     (14_070_000.0, 14_073_000.0), // 20m
     (18_097_000.0, 18_100_000.0), // 17m
     (21_070_000.0, 21_073_000.0), // 15m
     (24_920_000.0, 24_923_000.0), // 12m
-    (28_118_000.0, 28_122_000.0), // 10m
+    (28_120_000.0, 28_123_000.0), // 10m
 ];
 
 /// The sub-bands where RTTY activity clusters in Region 1.
