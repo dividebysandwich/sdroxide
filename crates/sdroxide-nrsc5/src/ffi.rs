@@ -54,8 +54,8 @@ pub(crate) struct Api {
     _lib: libloading::Library,
     pub open_pipe: unsafe extern "C" fn(st: *mut *mut NrsCtx) -> c_int,
     pub close: unsafe extern "C" fn(st: *mut NrsCtx),
-    pub start: unsafe extern "C" fn(st: *mut NrsCtx),
-    pub stop: unsafe extern "C" fn(st: *mut NrsCtx),
+    // No `nrsc5_start`/`nrsc5_stop`: they run a device's worker, which a pipe
+    // session has none of (see `HdReceiver::open`).
     pub set_mode: unsafe extern "C" fn(st: *mut NrsCtx, mode: c_int) -> c_int,
     pub set_callback:
         unsafe extern "C" fn(st: *mut NrsCtx, callback: Option<NrsCallback>, opaque: *mut c_void),
@@ -182,8 +182,6 @@ impl Api {
         let api = Api {
             open_pipe: sym!("nrsc5_open_pipe"),
             close: sym!("nrsc5_close"),
-            start: sym!("nrsc5_start"),
-            stop: sym!("nrsc5_stop"),
             set_mode: sym!("nrsc5_set_mode"),
             set_callback: sym!("nrsc5_set_callback"),
             pipe_cu8: sym!("nrsc5_pipe_samples_cu8"),

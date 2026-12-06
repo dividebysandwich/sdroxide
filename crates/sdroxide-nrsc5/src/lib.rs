@@ -186,7 +186,14 @@ pub struct HdReceiver {
 unsafe impl Send for HdReceiver {}
 
 impl HdReceiver {
-    /// Opens an HD Radio session in the given mode and starts its worker.
+    /// Opens an HD Radio session in the given mode.
+    ///
+    /// Never `nrsc5_start`ed, and never stopped: on a pipe session both are
+    /// no-ops in every nrsc5 release (they signal a device's worker thread, and
+    /// a pipe has none), and decoding runs inside each `pipe_*` call. The
+    /// SDRplay build of a fork of nrsc5 (rev ebe6d08) starts the device
+    /// regardless, reading through a device it never opened, and killed
+    /// sdroxide with a SIGSEGV the moment HD Radio was chosen (#1044).
     pub fn open(mode: Mode) -> Result<Self, NrsError> {
         let api = ffi::api().map_err(|_| NrsError::Unavailable)?;
         let mut st: *mut NrsCtx = std::ptr::null_mut();
@@ -201,7 +208,6 @@ impl HdReceiver {
         let sink = Box::new(CbSink { tx, audio_program: AtomicI32::new(-1) });
         let opaque = &*sink as *const CbSink as *mut c_void;
         unsafe { (api.set_callback)(st, Some(trampoline), opaque) };
-        unsafe { (api.start)(st) };
         Ok(HdReceiver { api, st, rx, sink, cs16: RefCell::new(Vec::new()) })
     }
 
@@ -284,9 +290,9 @@ impl HdReceiver {
 impl Drop for HdReceiver {
     fn drop(&mut self) {
         // Detach the callback first: the sink boxed on the receive side must
-        // not be reachable once the worker is joined below.
+        // not be reachable once the session is closed below. Not stopped first;
+        // see [`HdReceiver::open`].
         unsafe { (self.api.set_callback)(self.st, None, std::ptr::null_mut()) };
-        unsafe { (self.api.stop)(self.st) };
         unsafe { (self.api.close)(self.st) };
     }
 }
