@@ -1,3 +1,17 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// A port of fldigi's src/rsid/rsid.cxx and src/rsid/rsid_defs.cxx.
+//
+// Copyright (C) 2008-2014 Dave Freese, W1HKJ
+// Copyright (C) 2009-2012 Stelios Bounanos, M0GLD
+// Copyright (C) 2012 John Douyere, VK2ETA
+//
+// This program is free software: you can redistribute it and/or modify it
+// under the terms of the GNU General Public License as published by the Free
+// Software Foundation, either version 3 of the License, or (at your option)
+// any later version. It is distributed WITHOUT ANY WARRANTY. See the GNU
+// General Public License for more details: <https://www.gnu.org/licenses/>.
+
 //! RSID: the Reed-Solomon mode identifier used by fldigi.
 //!
 //! Before a transmission, fldigi can send a short burst of 15 tones. The tones
