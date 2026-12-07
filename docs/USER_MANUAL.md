@@ -31,7 +31,8 @@ or connects to a remote sdroxide server.
     - [3.25 FSK441](#325-fsk441)
     - [3.26 JTTY](#326-jtty)
     - [3.27 Mercury and Data2G](#327-mercury-and-data2g)
-4. [Skimmers (CW, PSK, RTTY)](#4-skimmers)
+4. [Skimmers (CW, PSK, RTTY, RSID)](#4-skimmers)
+    - [4.1 RSID](#41-rsid)
 5. [ISM band decoder (315 / 345 / 433 / 868 / 915 MHz devices)](#5-ism-band-decoder)
 6. [Settings](#6-settings)
 7. [Solar system 3D view](#7-solar-system-3d-view)
@@ -8185,6 +8186,32 @@ care about is always better copied on the panel.
 > sources (SoapySDR, HPSDR, TCI). They are unavailable when a CAT radio is
 > feeding demodulated audio (see [settings](#6-settings)),
 > because that mode has only a narrow audio slice rather than a wide IQ span.
+
+### 4.1 RSID
+
+RSID is the mode ID that fldigi and many other programs send. Before a
+transmission they send a short burst of tones. The burst says which mode
+follows, so a receiver can find the mode and its frequency by itself.
+
+- **RSID** in the SKIM popup switches the decoder on. Like the other
+  skimmers it reads the wide IQ window, so it finds bursts anywhere in the
+  visible part of the band, in any mode, and also far from where you are
+  tuned. It needs little CPU (about 1 % of one core for a 192 kHz window).
+  Like the other skimmers, it needs a wideband IQ source.
+- A burst it finds shows up as a skimmer box marked **RSID**, with fldigi's
+  name of the mode (for example `MFSK16` or `OLIVIA_8_500`). The box stays for
+  two minutes.
+- **Click the box** to switch to that mode, with its settings (speed, tones,
+  bandwidth …), and to tune the signal onto the decoder. If sdroxide does not
+  have the mode (QPSK, for example), the click only tunes there, in DIGU,
+  so an external program such as fldigi can take it.
+- **TXID** in the PSK, RTTY, Olivia, Contestia, THOR, MT63, MFSK, DominoEX
+  and Hell panels sends a burst before each of your transmissions, so others
+  can find your mode. A setting without an RSID code sends none; the hover
+  text says so.
+
+The bursts are the same as fldigi's, so it works in both directions with
+fldigi. Note that fldigi by default sends no burst in CW, BPSK31 and RTTY.
 
 ---
 

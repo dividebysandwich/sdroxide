@@ -24,6 +24,7 @@ use sdroxide_digi::{
     SstvController, TextModemController, TncController, WefaxController, WsprController,
 };
 use sdroxide_drm::DrmDemod;
+use sdroxide_dsp::rsid::{RsidId, RsidTx};
 use sdroxide_dsp::{
     AdcMeter, Agc, AutoNotch, Binaural, Cessb, CwPeakFilter, DcBlock, Ddc, Decimator, DeepFilterNr,
     Demodulator, Duc, HumFilter, Modulator, MonoResampler, Nco, NeuralNr, NoiseBlanker, Nr2,
@@ -2285,6 +2286,30 @@ fn digi_tx_gain(peak: f32) -> f32 {
     if peak > 0.0 && peak <= 1.0 { 1.0 / peak } else { 1.0 }
 }
 
+/// Fill `out` with transmit audio: first what is left of the RSID burst, then
+/// the modem's own audio. Returns true when the modem has finished.
+fn fill_after_rsid(
+    burst: &mut Option<RsidTx>,
+    digi: Option<&mut (dyn DigiEngine + 'static)>,
+    out: &mut [f32],
+) -> bool {
+    let mut start = 0;
+    if let Some(b) = burst.as_mut() {
+        start = b.next_block(out);
+        if start == out.len() {
+            return false;
+        }
+        *burst = None;
+    }
+    match digi {
+        Some(d) => d.fill_tx_block(&mut out[start..]),
+        None => {
+            out[start..].fill(0.0);
+            true
+        }
+    }
+}
+
 /// Wall-clock pace one produced TX block to real time so the downstream buffer
 /// (sound card, HPSDR/TCI network ring) stays near-empty instead of filling to
 /// its full 0.5–1 s depth. Every backend's `tx_write` already blocks on
@@ -3162,6 +3187,8 @@ struct Engine {
     digi_tx_fifo: Vec<f32>,
     digi_tx_scratch: Vec<f32>,
     digi_tx_done: bool,
+    /// The RSID burst still to be sent before the modem's own audio.
+    rsid_burst: Option<RsidTx>,
     mic_fifo: Vec<f32>,
     /// The transmit voice chain on the microphone audio — gate, EQ,
     /// de-esser, compressor, limiter — ahead of whatever modulates it. Here
@@ -5009,6 +5036,7 @@ fn engine_thread(
         digi_tx_fifo: Vec::new(),
         digi_tx_scratch: Vec::new(),
         digi_tx_done: false,
+        rsid_burst: None,
         mic_fifo: Vec::new(),
         // Deliberately not built from the restored state: `apply_tx_voice`
         // compares what the chain holds against `state.tx.voice` and retunes on
@@ -12513,6 +12541,23 @@ impl Engine {
         }
     }
 
+    /// The RSID burst to send at the start of this transmission, if the
+    /// operator wants one and the mode has a code. Not for TUNE, and not for
+    /// CW: a keyer sends right away, and a burst before every element would
+    /// be wrong.
+    fn rsid_burst_for_transmission(&self) -> Option<RsidTx> {
+        if !self.digi_config.rsid_tx || self.state.tx.tune || self.atu_rf_active() {
+            return None;
+        }
+        let d = self.digi.as_ref()?;
+        let mode = self.state.rx[0].mode;
+        if mode == Mode::Cw || !d.tx_burst_active() {
+            return None;
+        }
+        let id = RsidId::by_name(sdroxide_types::rsid_name(mode, &self.digi_config)?)?;
+        Some(RsidTx::new(d.tx_rate(), d.audio_hz() as f64, id, false, d.tx_peak()))
+    }
+
     /// Target width of the ISM decoder's window.
     ///
     /// Wide enough to hold the whole 868 MHz channel plan with the unusable band
@@ -19907,6 +19952,7 @@ impl Engine {
                     let from = self.digi.as_ref().map_or(48_000.0, |d| d.tx_rate());
                     self.digi_tx_fifo.clear();
                     self.digi_tx_done = false;
+                    self.rsid_burst = self.rsid_burst_for_transmission();
                     self.digi_tx_rs = if (want - from).abs() < 0.5 {
                         None
                     } else {
@@ -20623,13 +20669,14 @@ impl Engine {
         let gain = self.digi.as_ref().map_or(1.0, |d| digi_tx_gain(d.tx_peak()));
         let done = match self.digi_tx_rs.take() {
             // The usual case: the modem already speaks the radio's rate.
-            None => self.digi.as_mut().is_none_or(|d| d.fill_tx_block(out)),
+            None => fill_after_rsid(&mut self.rsid_burst, self.digi.as_deref_mut(), out),
             Some(mut rs) => {
                 // Pull whole modem blocks, resample into a queue, and hand out
                 // exactly what the radio asked for.
                 while self.digi_tx_fifo.len() < out.len() && !self.digi_tx_done {
                     let mut src = vec![0.0f32; out.len()];
-                    let finished = self.digi.as_mut().is_none_or(|d| d.fill_tx_block(&mut src));
+                    let finished =
+                        fill_after_rsid(&mut self.rsid_burst, self.digi.as_deref_mut(), &mut src);
                     self.digi_tx_scratch.clear();
                     rs.push(&src, &mut self.digi_tx_scratch);
                     self.digi_tx_fifo.extend_from_slice(&self.digi_tx_scratch);
@@ -24469,5 +24516,35 @@ mod two_tone_tests {
         };
         assert!(rotation(false) > 0.0, "upper sideband should turn positive");
         assert!(rotation(true) < 0.0, "lower sideband should turn negative");
+    }
+}
+
+#[cfg(test)]
+mod rsid_tx_tests {
+    use super::*;
+
+    /// The burst comes first, then the modem. With no modem, the rest is
+    /// silence and the transmission ends after the burst.
+    #[test]
+    fn the_burst_comes_before_the_modem() {
+        let id = RsidId::by_name("MFSK16").unwrap();
+        let len = RsidTx::new(48_000.0, 1500.0, id, false, 0.5).len_samples();
+        let mut burst = Some(RsidTx::new(48_000.0, 1500.0, id, false, 0.5));
+        let mut out = vec![0.0f32; 4096];
+        let mut sent = 0;
+        let mut loud = 0;
+        loop {
+            let done = fill_after_rsid(&mut burst, None, &mut out);
+            sent += out.len();
+            loud += out.iter().filter(|s| s.abs() > 0.1).count();
+            if done {
+                break;
+            }
+            assert!(sent < len + out.len(), "the burst does not end");
+        }
+        assert!(burst.is_none());
+        assert!(sent >= len);
+        // 15 tones out of 25 symbols are sound; the rest is silence.
+        assert!(loud > len / 2 && loud < len * 15 / 25 + 4096, "{loud} of {len}");
     }
 }

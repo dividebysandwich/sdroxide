@@ -12,10 +12,17 @@ pub enum SkimmerKind {
     Cw,
     Psk,
     Rtty,
+    /// An RSID burst (fldigi's mode ID). Like the others it skims the
+    /// wideband IQ. The spot's `text` holds fldigi's name of the
+    /// mode, for example `MFSK16`. Added last, so the encoding of the others
+    /// stays the same.
+    Rsid,
 }
 
 impl SkimmerKind {
-    /// Every kind, in UI order. Also the index order of [`SkimmerSettings`].
+    /// The wideband skimmers, in UI order. Also the index order of the arrays
+    /// in [`SkimmerSettings`]. [`SkimmerKind::Rsid`] is not in this list: it
+    /// has its own switch, [`SkimmerSettings::rsid`].
     pub const ALL: [SkimmerKind; 3] = [SkimmerKind::Cw, SkimmerKind::Psk, SkimmerKind::Rtty];
 
     /// The operating mode a spot of this kind tunes to on click.
@@ -24,6 +31,8 @@ impl SkimmerKind {
             SkimmerKind::Cw => crate::Mode::Cw,
             SkimmerKind::Psk => crate::Mode::Psk,
             SkimmerKind::Rtty => crate::Mode::Rtty,
+            // An RSID spot names its own mode; see `crate::rsid_apply`.
+            SkimmerKind::Rsid => crate::Mode::Usb,
         }
     }
 
@@ -32,6 +41,7 @@ impl SkimmerKind {
             SkimmerKind::Cw => "CW",
             SkimmerKind::Psk => "PSK",
             SkimmerKind::Rtty => "RTTY",
+            SkimmerKind::Rsid => "RSID",
         }
     }
 
@@ -41,6 +51,7 @@ impl SkimmerKind {
             SkimmerKind::Cw => 0,
             SkimmerKind::Psk => 1,
             SkimmerKind::Rtty => 2,
+            SkimmerKind::Rsid => 3,
         }
     }
 }
@@ -120,6 +131,9 @@ pub struct SkimmerSettings {
     /// How many stations the neural decoder reads at once. Ignored by the
     /// timing decoder, which reads every track it is given.
     pub cw_slots: u8,
+    /// Whether the RSID skimmer runs. It skims the wideband IQ. Added last:
+    /// postcard numbers fields by position.
+    pub rsid: bool,
 }
 
 /// Default for [`SkimmerSettings::cw_slots`], and the value the old fixed cap
@@ -133,6 +147,7 @@ impl Default for SkimmerSettings {
             squelch_db: [0; 3],
             cw_decoder: CwEngine::Neural,
             cw_slots: CW_SLOTS_DEFAULT,
+            rsid: false,
         }
     }
 }
@@ -162,28 +177,41 @@ impl SkimmerSettings {
         squelch_db: [0; 3],
         cw_decoder: CwEngine::Neural,
         cw_slots: CW_SLOTS_DEFAULT,
+        rsid: false,
     };
 
     pub fn enabled(&self, kind: SkimmerKind) -> bool {
-        self.enabled[kind.index()]
+        match kind {
+            SkimmerKind::Rsid => self.rsid,
+            k => self.enabled[k.index()],
+        }
     }
 
     pub fn set_enabled(&mut self, kind: SkimmerKind, on: bool) {
-        self.enabled[kind.index()] = on;
+        match kind {
+            SkimmerKind::Rsid => self.rsid = on,
+            k => self.enabled[k.index()] = on,
+        }
     }
 
+    /// RSID has no squelch: a burst either decodes or not.
     pub fn squelch_db(&self, kind: SkimmerKind) -> i16 {
-        self.squelch_db[kind.index()]
+        match kind {
+            SkimmerKind::Rsid => 0,
+            k => self.squelch_db[k.index()],
+        }
     }
 
     pub fn set_squelch_db(&mut self, kind: SkimmerKind, db: i16) {
-        self.squelch_db[kind.index()] = db;
+        if kind != SkimmerKind::Rsid {
+            self.squelch_db[kind.index()] = db;
+        }
     }
 
-    /// True while at least one skimmer is running — what the engine starts and
-    /// stops the shared skim window on.
+    /// True while at least one skimmer is running, RSID included — what the
+    /// engine starts and stops the shared skim window on.
     pub fn any_enabled(&self) -> bool {
-        self.enabled.iter().any(|&on| on)
+        self.rsid || self.enabled.iter().any(|&on| on)
     }
 }
 

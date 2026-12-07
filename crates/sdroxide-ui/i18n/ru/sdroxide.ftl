@@ -2222,9 +2222,10 @@ topbar-transmit-audio-how-hard-mode =
 
     Хранится по режимам — FT8, RTTY, PSK и MCW хранят каждый свой.
 topbar-tx-audio = Звук передачи
-topbar-cw-psk-rtty-skimmers-decode = Скиммеры CW / PSK / RTTY — декодируют сигналы по всему диапазону и отмечают их на водопаде
+topbar-cw-psk-rtty-skimmers-decode = Скиммеры CW / PSK / RTTY / RSID — декодируют сигналы по всему диапазону и отмечают их на водопаде
 topbar-skimmers = СКИММЕРЫ
 topbar-run-skimmer = Запустить этот скиммер
+topbar-run-rsid = Искать пакеты RSID (идентификаторы режима fldigi) во всей видимой полосе.
 topbar-minimum-snr-decoded-signal-needs = Минимальное отношение сигнал/шум, которое нужно декодированному сигналу, чтобы его отметили
 topbar-needs-wideband-iq-source = нужен широкополосный источник IQ
 topbar-cw-decoder = ДЕКОДЕР CW
@@ -6028,6 +6029,8 @@ textmodem-mt63-not-offered-hint = MT63-1K и длинное перемежени
 ## Keyboard modes: MFSK (src/app/panels/text_modem.rs)
 textmodem-mfsk-hint = { $label } — { $baud } бод, { $tones } тонов, ширина { $bw } Гц{ $caveat }
 textmodem-mfsk-reverse-hint = Инвертировать порядок тонов. Станция, принятая на боковой полосе, противоположной той, на которой она передавалась, приходит зеркально отражённой относительно центра и воспринимается как шум, пока это не включено.
+textmodem-txid-hint = Передавать пакет RSID перед каждой передачей, чтобы fldigi и другие программы узнали режим.
+textmodem-txid-no-code = Передавать пакет RSID перед каждой передачей. У этой настройки нет кода RSID, поэтому сейчас он не передаётся.
 
 ## Keyboard modes: DominoEX (src/app/panels/text_modem.rs)
 textmodem-domino-hint = { $name } — { $baud } бод, 18 тонов, инкрементная частотная манипуляция без прямой коррекции ошибок

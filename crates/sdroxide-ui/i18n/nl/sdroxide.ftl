@@ -2217,9 +2217,10 @@ topbar-transmit-audio-how-hard-mode =
 
     Per modus onthouden — FT8, RTTY, PSK en MCW houden elk hun eigen waarde.
 topbar-tx-audio = TX-audio
-topbar-cw-psk-rtty-skimmers-decode = CW / PSK / RTTY-skimmers — decoderen signalen over de hele band en markeren ze op de waterval
+topbar-cw-psk-rtty-skimmers-decode = CW / PSK / RTTY / RSID-skimmers — decoderen signalen over de hele band en markeren ze op de waterval
 topbar-skimmers = SKIMMERS
 topbar-run-skimmer = Deze skimmer draaien
+topbar-run-rsid = Zoek RSID-bursts (modus-ID's van fldigi) in de hele zichtbare band.
 topbar-minimum-snr-decoded-signal-needs = Minimale SNR die een gedecodeerd signaal nodig heeft om gespot te worden
 topbar-needs-wideband-iq-source = heeft een breedband-IQ-bron nodig
 topbar-cw-decoder = CW-DECODER
@@ -6032,6 +6033,8 @@ textmodem-mt63-not-offered-hint = MT63-1K en de lange interleave van 500 Hz word
 ## Keyboard modes: MFSK (src/app/panels/text_modem.rs)
 textmodem-mfsk-hint = { $label } — { $baud } baud, { $tones } tonen, { $bw } Hz breed{ $caveat }
 textmodem-mfsk-reverse-hint = Draai de toonvolgorde om. Een station dat is ontvangen op de andere zijband dan waarop het is verzonden, komt gespiegeld om zijn midden binnen en klinkt als ruis totdat dit aan staat.
+textmodem-txid-hint = Stuur voor elke uitzending een RSID-burst, zodat fldigi en andere programma's de modus herkennen.
+textmodem-txid-no-code = Stuur voor elke uitzending een RSID-burst. Deze instelling heeft geen RSID-code, dus er wordt nu geen verzonden.
 
 ## Keyboard modes: DominoEX (src/app/panels/text_modem.rs)
 textmodem-domino-hint = { $name } — { $baud } baud, 18 tonen, incrementele frequentiesleuteling zonder foutcorrectie vooraf

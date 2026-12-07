@@ -6425,8 +6425,8 @@ impl SdroxideApp {
 
     /// The SKIM chip: lit while any skimmer runs, and a popup with one row per
     /// kind (CW / PSK / RTTY) — an on/off chip plus that skimmer's squelch, the
-    /// SNR a track must reach before it earns a box on the waterfall. Fades out
-    /// on its own like the band/mode popup.
+    /// SNR a track must reach before it earns a box on the waterfall — and the
+    /// RSID chip below them. Fades out on its own like the band/mode popup.
     fn skimmer_button(&mut self, ui: &mut egui::Ui, cmds: &mut Vec<Command>, extra: f32) {
         let [_, skim, _] = DISPLAY_TOOL_CHIPS;
         let btn = chip_stretched(ui, self.state.skimmer.any_enabled(), skim, extra)
@@ -6505,6 +6505,16 @@ impl SdroxideApp {
                         }
                     },
                 );
+                // RSID has no squelch, so it is not a row of the grid.
+                ui.add_space(2.0);
+                ui.add_enabled_ui(wideband, |ui| {
+                    if crate::chrome::chip(ui, cfg.rsid, SkimmerKind::Rsid.label())
+                        .on_hover_text(tr!("topbar-run-rsid"))
+                        .clicked()
+                    {
+                        cfg.rsid = !cfg.rsid;
+                    }
+                });
                 if !wideband {
                     ui.label(
                         RichText::new(tr!("topbar-needs-wideband-iq-source"))
