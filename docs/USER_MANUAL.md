@@ -11358,6 +11358,10 @@ configured in exactly the same way as one on your desk.
   measurement and weak-signal digital modes. **Hybrid** is a digital loop with
   an analog fast-attack safety net. (SoapySDR can only say "AGC on" or "AGC
   off"; this is one of the reasons the native backend exists.)
+  The main window carries the same choice as a chip beside the gain slider,
+  named for the hardware gain so it is not taken for the demodulator's AGC next
+  to it: **LNA MAN**, **LNA SLOW**, **LNA FAST**; a click steps through them in
+  that order (Hybrid is set here only).
 - **RX gain** — 0–71 dB, applied as you move it. It only reaches the radio when
   the AGC is in manual: in the other modes the AD9361 owns that register and
   refuses the write outright, which is why the slider greys out. A value you set
@@ -11370,6 +11374,12 @@ configured in exactly the same way as one on your desk.
   found somewhere else — another program moved it, or a firmware boots one in an
   attack mode — the gain write is not simply lost: the mode is put back where
   you asked for it and the gain sent again.
+- **Transmitter** — **Enabled** by default, because a Pluto is a transceiver.
+  Untick it for a Pluto you only listen with — at a VHF aerial, or as an
+  ADS-B front end: the interface then publishes no transmit channel at all,
+  so the Transmit module, the PTT and the TX controls disappear and nothing
+  can key the radio. Takes effect on **Apply / reconnect**. Only the RX1 radio
+  has a transmitter to switch; an RX2 radio never has one.
 - **TX gain** — negative, because the AD9361 states transmit level as
   *attenuation*: `0 dB` is full output and `−89.75 dB` is as close to off as the
   part gets. Applied as you move it. On connect the transmitter is set to its

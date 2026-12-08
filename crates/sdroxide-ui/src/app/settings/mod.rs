@@ -560,6 +560,50 @@ fn transverter_table(ui: &mut egui::Ui, cfg: &mut sdroxide_types::RadioConfig) {
     });
 }
 
+/// Whether the radio's own settings block already ends in a Transmit
+/// section — the interfaces with a transmitter switch.
+fn has_own_transmit_block(cfg: &sdroxide_types::RadioConfig) -> bool {
+    use sdroxide_types::Backend;
+    matches!(cfg.backend, Backend::Pluto | Backend::Lime | Backend::HackRf)
+}
+
+/// Whether the radio being edited offers a transmitter at all, by the switch
+/// its own block carries: a Pluto's RX1 radio, a LimeSDR and a HackRF can be
+/// set to receive only. Read from the edited config, so the page follows the
+/// checkbox at once rather than after Apply.
+fn transmitter_offered(cfg: &sdroxide_types::RadioConfig) -> bool {
+    use sdroxide_types::Backend;
+    match cfg.backend {
+        Backend::Pluto => cfg.pluto.tx_enabled && cfg.pluto.rx == 0,
+        Backend::Lime => cfg.lime.tx_enabled,
+        Backend::HackRf => cfg.hackrf.tx_enabled,
+        _ => true,
+    }
+}
+
+/// The radio's „Apply / reconnect“, orange while something set on this page
+/// has not reached the running radio yet.
+pub(super) fn apply_reconnect_button(
+    ui: &mut egui::Ui,
+    pending: bool,
+    local_engine: bool,
+) -> egui::Response {
+    const PENDING: egui::Color32 = egui::Color32::from_rgb(230, 140, 40);
+    let text = RichText::new(tr!("settings-apply-reconnect"));
+    let button = if pending {
+        egui::Button::new(text.strong().color(egui::Color32::BLACK)).fill(PENDING)
+    } else {
+        egui::Button::new(text)
+    };
+    ui.add(button).on_hover_text(if pending {
+        tr!("settings-apply-pending")
+    } else if local_engine {
+        tr!("settings-switch-interface-now-no-restart")
+    } else {
+        tr!("settings-switch-server-s-radio-interface")
+    })
+}
+
 /// The operator's hard ceiling on transmit drive (issue #504).
 ///
 /// Drawn above the band calibration because it is the other kind of thing: the
@@ -2097,6 +2141,19 @@ impl SdroxideApp {
                     )
                 });
                 let site = io.rx_site.get_or_insert_with(|| cfg.rx_site.clone());
+                // What is set here but not yet on the running radio: the fields
+                // only Apply writes (converter, ranges, antenna site), and a
+                // Pluto transmitter switch that differs from what the open
+                // interface publishes. Lights the Apply buttons orange.
+                let tx_pending = self.caps.is_some()
+                    && cfg.backend == Backend::Pluto
+                    && cfg.pluto.rx == 0
+                    && cfg.pluto.tx_enabled != self.tx_capable();
+                let pending = tx_pending
+                    || *converter != cfg.converter_offset_hz
+                    || ranges.0 != sdroxide_types::format_freq_ranges(&cfg.freq_ranges_rx)
+                    || ranges.1 != sdroxide_types::format_freq_ranges(&cfg.freq_ranges_tx)
+                    || *site != cfg.rx_site;
                 egui::Grid::new("iface-grid").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
                     ui.label(RichText::new(tr!("settings-radio-interface")).strong());
                     // Switching the far end's interface is allowed: the device
@@ -2137,6 +2194,19 @@ impl SdroxideApp {
                         ui.label(backend.tr()).on_hover_text(tr!(
                             "settings-waiting-machine-radio-attached-interface"
                         ));
+                    }
+                    ui.end_row();
+
+                    // Apply at the top as well as at the foot of the page: the
+                    // converter and the interface are chosen up here, and the
+                    // only other APPLY in sight at the foot is the relay's.
+                    // Why: HDZ 2026-12-04: „der übernehmen knopf unten an der
+                    //      seite übernimmt nichts“ (it was the relay's), then
+                    //      „der knopf muss oben … mit übernehmen oder wenigstens
+                    //      in orange oder deutlich werden, der nervt“.
+                    ui.label("");
+                    if apply_reconnect_button(ui, pending, io.local_engine).clicked() {
+                        *io.apply_iface = true;
                     }
                     ui.end_row();
 
@@ -2415,42 +2485,6 @@ impl SdroxideApp {
 
                 self.settings_panadapter(ui, cfg);
 
-                // Transmit EQ: mic/modulator-path DSP, not a device feature.
-                // It applies the same way regardless of which interface is
-                // selected above, so it sits here rather than in one of the
-                // per-backend sections below.
-                if self.tx_capable() {
-                    let was = (cfg.tx_drive_max, cfg.tx_drive_trim.clone());
-                    drive_ceiling_row(ui, cfg);
-                    drive_trim_table(ui, cfg);
-                    cmds.extend(drive_limits_edit(&was, cfg));
-                    ui.separator();
-                    ui.label(
-                        RichText::new(tr!("settings-transmit-audio"))
-                            .size(14.0)
-                            .strong()
-                            .color(crate::theme::CYAN()),
-                    );
-                    ui.add_space(4.0);
-                    ui.horizontal_wrapped(|ui| {
-                        let voice = &self.state.tx.voice;
-                        let on = if voice.bypass {
-                            tr!("settings-bypassed")
-                        } else if voice.active() {
-                            tr!("settings-use")
-                        } else {
-                            tr!("settings-every-stage-off")
-                        };
-                        if ui
-                            .button(tr!("settings-open-tx-audio"))
-                            .on_hover_text(tr!("settings-microphone-processing-chain-gate-eq"))
-                            .clicked()
-                        {
-                            *io.open_tx_audio = true;
-                        }
-                        ui.label(RichText::new(tr!("settings-tx-audio-chain", state = on)).weak());
-                    });
-                }
                 ui.separator();
 
                 // Read out before the match: the arms below hand `io.radio_edit`
@@ -2545,6 +2579,8 @@ impl SdroxideApp {
                         io.pluto_copy_report,
                         &self.pluto_test_result,
                         io.can_probe,
+                        tx_pending,
+                        io.apply_iface,
                         cmds,
                     ),
                     Backend::RtlSdr => settings_rtlsdr_tab(
@@ -2712,21 +2748,66 @@ impl SdroxideApp {
                         );
                     }
                 }
+                // Transmit after the radio, not above it: the per-band drive and
+                // the transmit audio are settings for a transmitter the radio
+                // block above has to offer first — and on a Pluto, LimeSDR or
+                // HackRF has a switch for. Left out as soon as that switch is
+                // off, before Apply, so the page never shows drive tables for a
+                // transmitter that has just been switched away.
+                // Why: HDZ 2026-12-04: „oben noch etwas über die sendeempfindlichkeit
+                //      je band und weiter unten … den selektor … der darüber
+                //      entscheidet ob überhaupt gesendet werden soll, dass besser
+                //      aufräumen“.
+                if let Some(cfg) = io.radio_edit.as_mut()
+                    && self.tx_capable()
+                    && transmitter_offered(cfg)
+                {
+                    // A radio whose block ends in a Transmit section of its own
+                    // (the switch, gain, port) is continued, not headed twice.
+                    if has_own_transmit_block(cfg) {
+                        ui.add_space(6.0);
+                    } else {
+                        ui.separator();
+                        ui.label(
+                            RichText::new(tr!("settings-transmit"))
+                                .size(14.0)
+                                .strong()
+                                .color(crate::theme::CYAN()),
+                        );
+                        ui.add_space(4.0);
+                    }
+                    let was = (cfg.tx_drive_max, cfg.tx_drive_trim.clone());
+                    drive_ceiling_row(ui, cfg);
+                    drive_trim_table(ui, cfg);
+                    cmds.extend(drive_limits_edit(&was, cfg));
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(tr!("settings-transmit-audio")).strong());
+                    ui.horizontal_wrapped(|ui| {
+                        let voice = &self.state.tx.voice;
+                        let on = if voice.bypass {
+                            tr!("settings-bypassed")
+                        } else if voice.active() {
+                            tr!("settings-use")
+                        } else {
+                            tr!("settings-every-stage-off")
+                        };
+                        if ui
+                            .button(tr!("settings-open-tx-audio"))
+                            .on_hover_text(tr!("settings-microphone-processing-chain-gate-eq"))
+                            .clicked()
+                        {
+                            *io.open_tx_audio = true;
+                        }
+                        ui.label(RichText::new(tr!("settings-tx-audio-chain", state = on)).weak());
+                    });
+                }
                 ui.separator();
                 ui.horizontal(|ui| {
                     // The same button either way: it reopens whichever radio
                     // the engine has, on the settings just edited — including a
                     // different interface, which from a remote client is how a
                     // headless station is moved from one device to another.
-                    if ui
-                        .button(tr!("settings-apply-reconnect"))
-                        .on_hover_text(if io.local_engine {
-                            tr!("settings-switch-interface-now-no-restart")
-                        } else {
-                            tr!("settings-switch-server-s-radio-interface")
-                        })
-                        .clicked()
-                    {
+                    if apply_reconnect_button(ui, pending, io.local_engine).clicked() {
                         *io.apply_iface = true;
                     }
                     // Labels in a horizontal row default to Extend; wrap so a

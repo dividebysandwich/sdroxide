@@ -1671,7 +1671,6 @@ settings-radio-how-much-device-holds-before =
 
     Werkt bij Toepassen.
 settings-radio-samples = {" "}samples
-settings-radio-rx-tx-port = RX-/TX-poort
 settings-radio-ad9361-s-rf-port-select = De rf_port_select van de AD9361. Een standaard Pluto bedraadt er één van elk, dus laat deze leeg tenzij je een bord hebt dat dat niet doet. Werkt bij Toepassen.
 settings-radio-opens-radio-reads-what-says = Opent de radio, leest wat hij over zichzelf zegt, en meldt het afstembereik van dit specifieke bord. Start geen stroom.
 settings-radio-copies-last-session-s-protocol = Kopieert het protocolspoor van de laatste sessie naar het klembord, voor een foutmelding.

@@ -1675,7 +1675,6 @@ settings-radio-how-much-device-holds-before =
 
     Prend effet à Appliquer.
 settings-radio-samples = {" "}échantillons
-settings-radio-rx-tx-port = Port RX / TX
 settings-radio-ad9361-s-rf-port-select = Le rf_port_select du AD9361. Un Pluto d'origine câble un de chaque, donc laissez ceci vide sauf si vous avez une carte qui ne le fait pas. Prend effet à Appliquer.
 settings-radio-opens-radio-reads-what-says = Ouvre la radio, lit ce qu'elle dit d'elle-même, et annonce la plage d'accord de cette carte-ci. Ne démarre pas de flux.
 settings-radio-copies-last-session-s-protocol = Copie la trace du protocole de la dernière session dans le presse-papiers, pour un rapport de bogue.
