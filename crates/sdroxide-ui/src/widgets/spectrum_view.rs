@@ -482,6 +482,53 @@ fn centring_due(was: Option<(f64, f64)>, vfo: f64, span: f64) -> bool {
     }
 }
 
+/// How long after this screen last turned the dial CTR keeps following it
+/// rather than centring on it, in seconds: long enough for the engine's
+/// echoes of a drag's last steps to come back.
+const CTR_ECHO_S: f64 = 0.5;
+
+/// What CTR does this frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum CtrStep {
+    /// The dial moved under this screen's own hand: the memo follows it, and
+    /// nothing is centred — a drag with CTR on is the drag without it.
+    Follow,
+    /// Bring the dial to the middle, retuning the front end if it has to:
+    /// CTR just switched on, or the dial was tuned elsewhere (a click, the
+    /// readout, a band button, a memory).
+    Centre,
+    /// A zoom walked the dial out of the middle (issue #535): bring it back
+    /// if that can be done inside the window, and leave it where it is if it
+    /// would take a retune — at the zoom limit a wheel turned further out is
+    /// passive, as it is without CTR.
+    CentreInWindow,
+    Nothing,
+}
+
+/// CTR's rule: centre once when it is switched on and once for each tune made
+/// anywhere but by this screen's own hand; otherwise behave as the panadapter
+/// does without it. `turning` is whether this screen is turning the dial now
+/// (or did a moment ago, see [`CTR_ECHO_S`]).
+// Why: HDZ 2026-12-08: „wenn ich CTR drücke braucht es doch nur den
+//      abgestimmten Bereich einmal in die Mitte zu holen … CTR wirkt sich beim
+//      Schieben und Ziehen eigentlich nicht anders aus als ohne CTR … der
+//      einzige Unterschied ist, dass wenn ich irgendwo anders hinklicke nur
+//      ein einziges Mal der Zielbereich richtig verhandelt werden muss“.
+//      Centring on every turned dial asked a zero-IF front end, fully zoomed
+//      out, for a centre on the dial each frame; the engine guarded it a step
+//      aside each time, and the picture jittered.
+fn ctr_step(was: Option<(f64, f64)>, anchor: f64, span: f64, turning: bool) -> CtrStep {
+    if turning {
+        return CtrStep::Follow;
+    }
+    match was {
+        None => CtrStep::Centre,
+        Some((prev, _)) if (prev - anchor).abs() > 0.5 => CtrStep::Centre,
+        _ if centring_due(was, anchor, span) => CtrStep::CentreInWindow,
+        _ => CtrStep::Nothing,
+    }
+}
+
 /// The sub receiver's colour, on the panadapter and on its control module.
 /// Deliberately nothing like the main receiver's red, the amber VFO/RTTY
 /// markers, or the cyan the digital modes use: two receivers on one waterfall
@@ -1622,6 +1669,9 @@ pub fn show_ext(
     cmds: &mut Vec<Command>,
 ) {
     let cursor_hz = cursor.map(|c| c.hz);
+    // Where this panadapter's own commands start this frame — CTR tells a
+    // dial this screen turned from one tuned anywhere else (see [`ctr_step`]).
+    let ctr_from = cmds.len();
     // True only where a click *sets* the offset. In CW a click tunes the dial
     // instead, so everything keyed to "is there a cursor" has to ask which kind.
     let click_sets_offset = cursor.is_some_and(|c| c.click_sets_offset);
@@ -2455,6 +2505,9 @@ pub fn show_ext(
     if fling.is_none() && !resp.dragged_by(egui::PointerButton::Primary) {
         gesture_dial = None;
     }
+    // A drag, its release, or the coast after it — for CTR, see [`ctr_step`].
+    let gesturing =
+        resp.dragged_by(egui::PointerButton::Primary) || resp.drag_stopped() || fling.is_some();
     ui.data_mut(|d| {
         d.insert_temp(fling_id, fling);
         d.insert_temp(stop_click_id, stop_click);
@@ -2489,13 +2542,39 @@ pub fn show_ext(
         // brings the window along exactly as turning the dial does.
         let vfo = state.active_freq_hz()
             + cursor.filter(|c| c.center_on_cursor).map_or(0.0, |c| f64::from(c.hz));
-        if centring_due(centred_at, vfo, view.span()) {
-            let over = center_on_dial(view, vfo, zoom_center, zoom_span, rect.width());
-            pan_center(&mut dev_center, state, over, pan, cmds);
-            // Recorded only when it actually centred, so a gesture that moves
-            // the span in steps below `ZOOM_EPS` accumulates towards one rather
-            // than resetting the comparison every frame and never arriving.
-            ui.data_mut(|d| d.insert_temp(centring_id, Some((vfo, view.span()))));
+        // A dial this screen turned — a drag, its coast, the wheel, a fine
+        // step — and for a moment after, while the engine's echoes of it are
+        // still coming in.
+        let follow_id = ui.id().with("ctr-follow-until");
+        let now = ui.input(|i| i.time);
+        let turned_here = gesturing
+            || cmds[ctr_from.min(cmds.len())..].iter().any(|c| matches!(c, Command::SetVfo { .. }));
+        let mut follow_until: f64 = ui.data(|d| d.get_temp(follow_id)).unwrap_or(f64::MIN);
+        if turned_here {
+            follow_until = now + CTR_ECHO_S;
+            ui.data_mut(|d| d.insert_temp(follow_id, follow_until));
+        }
+        match ctr_step(centred_at, vfo, view.span(), now < follow_until) {
+            CtrStep::Follow => {
+                ui.data_mut(|d| d.insert_temp(centring_id, Some((vfo, view.span()))));
+            }
+            CtrStep::Centre => {
+                let over = center_on_dial(view, vfo, zoom_center, zoom_span, rect.width());
+                pan_center(&mut dev_center, state, over, pan, cmds);
+                ui.data_mut(|d| d.insert_temp(centring_id, Some((vfo, view.span()))));
+            }
+            CtrStep::CentreInWindow => {
+                let mut moved = view.clone();
+                let over = center_on_dial(&mut moved, vfo, zoom_center, zoom_span, rect.width());
+                if over == 0.0 {
+                    *view = moved;
+                }
+                ui.data_mut(|d| d.insert_temp(centring_id, Some((vfo, view.span()))));
+            }
+            // Recorded only when it acted, so a gesture that moves the span
+            // in steps below `ZOOM_EPS` accumulates towards one rather than
+            // resetting the comparison every frame and never arriving.
+            CtrStep::Nothing => {}
         }
     } else if centred_at.is_some() {
         ui.data_mut(|d| d.insert_temp(centring_id, None::<(f64, f64)>));
@@ -4898,5 +4977,42 @@ mod click_tune_step_tests {
         wheel.click_tune_step_hz = 500.0;
         assert_eq!(click_tuned_dial(Mode::Cw, &wheel, 7_030_123.4, 700.0), 7_029_420.0);
         assert_eq!(click_tuned_dial(Mode::Usb, &wheel, 14_200_123.4, 0.0), 14_200_000.0);
+    }
+}
+
+#[cfg(test)]
+mod ctr_step_tests {
+    use super::*;
+
+    const SPAN: f64 = 2_000_000.0;
+
+    /// Switched on, CTR centres once.
+    #[test]
+    fn switching_ctr_on_centres() {
+        assert_eq!(ctr_step(None, 14_100_000.0, SPAN, false), CtrStep::Centre);
+    }
+
+    /// A dial this screen is turning is followed, never centred on.
+    #[test]
+    fn a_drag_with_ctr_is_a_drag() {
+        let was = Some((14_100_000.0, SPAN));
+        assert_eq!(ctr_step(was, 14_350_000.0, SPAN, true), CtrStep::Follow);
+        assert_eq!(ctr_step(None, 14_350_000.0, SPAN, true), CtrStep::Follow);
+    }
+
+    /// A tune from anywhere else is centred once; the same dial again is not.
+    #[test]
+    fn a_tune_elsewhere_is_centred_once() {
+        let was = Some((14_100_000.0, SPAN));
+        assert_eq!(ctr_step(was, 7_074_000.0, SPAN, false), CtrStep::Centre);
+        let was = Some((7_074_000.0, SPAN));
+        assert_eq!(ctr_step(was, 7_074_000.0, SPAN, false), CtrStep::Nothing);
+    }
+
+    /// A zoom asks only for a centring inside the window.
+    #[test]
+    fn a_zoom_centres_inside_the_window_only() {
+        let was = Some((14_100_000.0, SPAN));
+        assert_eq!(ctr_step(was, 14_100_000.0, SPAN * 0.8, false), CtrStep::CentreInWindow);
     }
 }
