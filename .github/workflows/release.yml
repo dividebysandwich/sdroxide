@@ -167,7 +167,7 @@ jobs:
       # Pinned, like the Linux and macOS builds: every native binary embeds this
       # dist, so a -compat or macOS binary can only be rebuilt bit for bit if
       # the dist can be too.
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-12-03
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-03
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
           targets: wasm32-unknown-unknown
@@ -324,7 +324,7 @@ jobs:
       # On Windows the host toolchain stays MSVC (it builds the build scripts
       # and proc macros); the release itself is the windows-gnu target added
       # here.
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-12-03
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-03
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
           targets: ${{ runner.os == 'Windows' && 'x86_64-pc-windows-gnu' || '' }}

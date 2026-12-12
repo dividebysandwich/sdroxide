@@ -126,7 +126,7 @@ jobs:
           ref: ${{ needs.pins.outputs.tag }}
           submodules: recursive
           path: elsewhere/rebuild
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-12-03
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-03
         with:
           toolchain: ${{ needs.pins.outputs.toolchain }}
           targets: wasm32-unknown-unknown
@@ -224,7 +224,7 @@ jobs:
       - name: Set up build environment (Windows)
         if: runner.os == 'Windows'
         uses: ./ci/.github/actions/setup-windows-build
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-12-03
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-03
         with:
           toolchain: ${{ needs.pins.outputs.toolchain }}
           targets: ${{ runner.os == 'Windows' && 'x86_64-pc-windows-gnu' || '' }}
