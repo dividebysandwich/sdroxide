@@ -11,11 +11,17 @@
 //! decimating by two. What comes out is complex at fs/2, centred on fs/4 — a
 //! 192 kHz card gives a receiver centred on 48 kHz that sees 0…96 kHz.
 //!
-//! There is nothing to tune. The centre is fixed at fs/4, published as the
-//! only place the "LO" can go, so the engine moves the dial inside the span
-//! with its own DDC and refuses a dial outside it.
+//! At /2 there is nothing to tune: the centre is fixed at fs/4, published as
+//! the only place the "LO" can go, so the engine moves the dial inside the
+//! span with its own DDC and refuses a dial outside it.
+//!
+//! At /4 and /8 the fs/2 stream is shifted by an NCO so the wanted centre sits
+//! at 0 Hz and halved once or twice more. The span is then a half or a quarter
+//! of 0…fs/2 and *is* tunable — its centre may go anywhere that keeps the whole
+//! span inside 0…fs/2, and the engine retunes it like any LO when the dial
+//! walks off the edge.
 
-use sdroxide_dsp::HalfbandDecim;
+use sdroxide_dsp::{Decimator, HalfbandDecim, Nco};
 use sdroxide_radio::rtrb;
 use sdroxide_radio::{Complex32, IqSource, Result};
 use sdroxide_types::{SoundCardChannel, SoundCardConfig};
@@ -37,8 +43,19 @@ pub struct SoundCardSource {
     /// blocks so the mix is phase-continuous.
     phase: u8,
     decim: HalfbandDecim,
+    /// The overall factor from the card's rate: 2, 4 or 8.
+    factor: u32,
+    /// Where the span is centred now, in Hz of the real input.
+    centre: f64,
+    /// Shifts the fs/2 stream so [`Self::centre`] lands on 0 Hz (only
+    /// used past /2).
+    nco: Nco,
+    /// The extra halvings past the first (factor/2; a pass-through at /2).
+    post: Decimator,
     /// Mixed card samples waiting for the decimator.
     mixed: Vec<Complex32>,
+    /// The first half-band's output, waiting for the NCO and `post`.
+    stage1: Vec<Complex32>,
     /// Decimated samples produced but not yet handed out, from `pending_at` on.
     pending: Vec<Complex32>,
     pending_at: usize,
@@ -92,13 +109,20 @@ impl SoundCardSource {
                     (None, silent(), f64::from(cfg.rate_hz), Some(msg))
                 }
             };
+        let factor = match cfg.decim {
+            4 => 4,
+            8 => 8,
+            _ => 2,
+        };
+        let span = card_rate / f64::from(factor);
         tracing::info!(
-            "sound-card receiver at {card_rate:.0} Hz, {} channel — 0…{:.1} kHz, centred on {:.1} kHz",
+            "sound-card receiver at {card_rate:.0} Hz, {} channel, /{factor} — a {:.1} kHz span \
+             tunable within 0…{:.1} kHz",
             cfg.channel.label().to_lowercase(),
+            span / 1000.0,
             card_rate / 2000.0,
-            card_rate / 4000.0,
         );
-        Ok(SoundCardSource {
+        let mut src = SoundCardSource {
             in_stream,
             in_consumer,
             card_rate,
@@ -108,19 +132,43 @@ impl SoundCardSource {
             },
             phase: 0,
             decim: HalfbandDecim::new(),
+            factor,
+            centre: card_rate / 4.0,
+            nco: Nco::new(0.0, card_rate / 2.0),
+            post: Decimator::new(factor / 2),
             mixed: Vec::new(),
+            stage1: Vec::new(),
             pending: Vec::new(),
             pending_at: 0,
             drops: DropWatch::started(std::time::Instant::now()),
-            label: format!("Sound card receiver on {dev_label} ({:.0} kHz)", card_rate / 1000.0),
+            label: format!(
+                "Sound card receiver on {dev_label} ({:.0} kHz, /{factor})",
+                card_rate / 1000.0
+            ),
             status,
             released: false,
-        })
+        };
+        // Past /2, start at the bottom of the band, where VLF is.
+        let (lo, _) = src.centre_range();
+        src.retune(lo);
+        Ok(src)
     }
 
-    /// The fixed centre: a quarter of the card's rate.
+    /// Where the span is centred now.
     pub fn centre_hz(&self) -> f64 {
-        self.card_rate / 4.0
+        self.centre
+    }
+
+    /// The lowest and highest centre that keep the whole span inside
+    /// 0…fs/2 of the card. A single point (fs/4) at /2.
+    pub fn centre_range(&self) -> (f64, f64) {
+        let half_span = self.sample_rate() / 2.0;
+        (half_span, self.card_rate / 2.0 - half_span)
+    }
+
+    fn retune(&mut self, hz: f64) {
+        self.centre = hz;
+        self.nco.set_freq(self.card_rate / 4.0 - hz, self.card_rate / 2.0);
     }
 
     fn check_dropped(&mut self) {
@@ -144,9 +192,10 @@ impl SoundCardSource {
         if n == buf.len() {
             return n;
         }
-        // Two card frames per output sample, plus a little so a block that
-        // ends mid-pair still produces what it can.
-        let want_frames = 2 * (buf.len() - n) + 2;
+        // `factor` card frames per output sample, plus a little so a block
+        // that ends mid-group still produces what it can.
+        let f = self.factor as usize;
+        let want_frames = f * (buf.len() - n) + f;
         let frames = (self.in_consumer.slots() / 2).min(want_frames);
         self.mixed.clear();
         self.mixed.reserve(frames);
@@ -159,7 +208,14 @@ impl SoundCardSource {
         }
         self.pending.clear();
         self.pending_at = 0;
-        self.decim.process(&self.mixed, &mut self.pending);
+        if self.factor == 2 {
+            self.decim.process(&self.mixed, &mut self.pending);
+        } else {
+            self.stage1.clear();
+            self.decim.process(&self.mixed, &mut self.stage1);
+            self.nco.mix_in_place(&mut self.stage1);
+            self.post.process(&self.stage1, &mut self.pending);
+        }
         n += self.take_pending(&mut buf[n..]);
         n
     }
@@ -186,23 +242,31 @@ fn quarter_mix(x: f32, phase: u8) -> Complex32 {
 
 impl IqSource for SoundCardSource {
     fn sample_rate(&self) -> f64 {
-        self.card_rate / 2.0
+        self.card_rate / f64::from(self.factor)
     }
     fn center_hz(&self) -> f64 {
         self.centre_hz()
     }
-    /// The centre is where the sampling put it and cannot move. The engine is
-    /// told so through the published range (a single point at fs/4), so it
-    /// asks for nothing else; anything that still does is refused.
+    /// At /2 the centre is where the sampling put it and cannot move; past
+    /// /2 it moves anywhere in [`SoundCardSource::centre_range`]. The engine
+    /// is told the range through the published caps, so it asks for nothing
+    /// else; anything that still does is refused.
     fn set_center_hz(&mut self, hz: f64) -> Result<()> {
-        if (hz - self.centre_hz()).abs() < 1.0 {
-            return Ok(());
+        let (lo, hi) = self.centre_range();
+        if hz < lo - 1.0 || hz > hi + 1.0 {
+            return Err(sdroxide_radio::RadioError::Msg(format!(
+                "a sound-card receiver at /{} can be centred on {:.3}…{:.3} kHz, not {:.3} kHz",
+                self.factor,
+                lo / 1000.0,
+                hi / 1000.0,
+                hz / 1000.0
+            )));
         }
-        Err(sdroxide_radio::RadioError::Msg(format!(
-            "a sound-card receiver is fixed at 0…{:.1} kHz and cannot be tuned to {:.3} kHz",
-            self.card_rate / 2000.0,
-            hz / 1000.0
-        )))
+        if self.factor > 2 {
+            // Exactly what was asked: the engine labels the waterfall with it.
+            self.retune(hz);
+        }
+        Ok(())
     }
 
     fn center_is_dial(&self) -> bool {
@@ -277,6 +341,48 @@ mod tests {
         };
         let wanted = power_at(f0 - fs / 4.0);
         let image = power_at(fs / 4.0 - f0);
+        assert!(wanted > 0.2, "tone missing: {wanted}");
+        assert!(
+            wanted / image > 1000.0,
+            "image only {:.1} dB down",
+            10.0 * (wanted / image).log10()
+        );
+    }
+
+    /// /8 at 192 kHz: a 24 kHz span. Centred on 18 kHz, a 20.9 kHz tone must
+    /// come out at +2.9 kHz and nowhere near its mirror.
+    #[test]
+    fn past_two_the_span_is_shifted_to_the_chosen_centre() {
+        let fs = 192_000.0f64;
+        let f0 = 20_900.0f64;
+        let centre = 18_000.0f64;
+        let n = 1 << 16;
+        let mut decim = HalfbandDecim::new();
+        let mut nco = Nco::new(fs / 4.0 - centre, fs / 2.0);
+        let mut post = Decimator::new(4);
+        let mixed: Vec<Complex32> = (0..n)
+            .map(|k| {
+                let x = (2.0 * std::f64::consts::PI * f0 * k as f64 / fs).cos() as f32;
+                quarter_mix(x, (k & 3) as u8)
+            })
+            .collect();
+        let mut s1 = Vec::new();
+        decim.process(&mixed, &mut s1);
+        nco.mix_in_place(&mut s1);
+        let mut out = Vec::new();
+        post.process(&s1, &mut out);
+        let out = &out[64..];
+        let rate = fs / 8.0;
+        let power_at = |f: f64| {
+            let mut acc = Complex32::new(0.0, 0.0);
+            for (k, s) in out.iter().enumerate() {
+                let ph = -2.0 * std::f64::consts::PI * f * k as f64 / rate;
+                acc += *s * Complex32::new(ph.cos() as f32, ph.sin() as f32);
+            }
+            (acc.norm() / out.len() as f32).powi(2)
+        };
+        let wanted = power_at(f0 - centre);
+        let image = power_at(centre - f0);
         assert!(wanted > 0.2, "tone missing: {wanted}");
         assert!(
             wanted / image > 1000.0,

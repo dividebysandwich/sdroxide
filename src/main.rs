@@ -2108,21 +2108,23 @@ fn open_perseus_source(
 }
 
 /// Open the sound card as a direct-sampling receiver: the antenna on one
-/// channel of the line input, 0…fs/2 of real spectrum, nothing to tune.
+/// channel of the line input, 0…fs/2 of real spectrum — fixed at /2, a
+/// tunable narrower span at /4 and /8.
 fn open_soundcard_source(radio: &RadioConfig) -> anyhow::Result<(Box<dyn IqSource>, DeviceCaps)> {
     let src =
         soundcard_source::SoundCardSource::open(radio.radio_audio_in.as_deref(), &radio.soundcard)
             .context("opening sound-card receiver")?;
-    let centre = src.centre_hz();
+    let (lo, hi) = src.centre_range();
     let caps = DeviceCaps {
         driver: "soundcard".into(),
         label: src.describe(),
         rx_channels: 1,
         tx_channels: 0,
         audio_mode: false,
-        // The one place the "LO" can be: the span is fixed by the sampling,
-        // so the engine tunes inside it and never asks the card to move.
-        freq_ranges_rx: vec![(centre, centre)],
+        // Where the span's centre may go so the span stays inside 0…fs/2: a
+        // single point at /2 (the engine then only tunes inside the span),
+        // a range at /4 and /8 that the engine retunes within.
+        freq_ranges_rx: vec![(lo, hi)],
         ..DeviceCaps::default()
     };
     Ok((Box::new(src), caps))

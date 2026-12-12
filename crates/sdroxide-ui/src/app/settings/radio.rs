@@ -809,6 +809,20 @@ pub(in crate::app) fn settings_soundcard_tab(
             })
         });
         ui.end_row();
+        ui.label(tr!("settings-soundcard-decim"))
+            .on_hover_text(tr!("settings-soundcard-decim-hover"));
+        let rate = cfg.soundcard.rate_hz;
+        probe_only(ui, can_probe, |ui| {
+            enum_combo(ui, "sc-decim", &mut cfg.soundcard.decim, &SoundCardConfig::DECIMS, |d| {
+                let span = f64::from(rate / d) / 1000.0;
+                if d == 2 {
+                    format!("/2  ({span:.0} kHz, fixed)")
+                } else {
+                    format!("/{d}  ({span:.0} kHz, tunable)")
+                }
+            })
+        });
+        ui.end_row();
     });
     ui.add_space(4.0);
     ui.label(RichText::new(tr!("settings-soundcard-note")).weak());

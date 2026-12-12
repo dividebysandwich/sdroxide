@@ -7519,15 +7519,21 @@ pub struct SoundCardConfig {
     pub rate_hz: u32,
     /// The input channel the antenna is wired to.
     pub channel: SoundCardChannel,
+    /// How far the card's rate is divided down: 2 gives the whole 0…rate/2
+    /// at a fixed centre; 4 and 8 give a half or a quarter of it, a narrower
+    /// span (finer FFT bins, less to process) that is tuned around inside
+    /// 0…rate/2. Appended after `channel` for the wire format.
+    pub decim: u32,
 }
 
 impl SoundCardConfig {
     pub const RATES: [u32; 4] = [48_000, 96_000, 192_000, 384_000];
+    pub const DECIMS: [u32; 3] = [2, 4, 8];
 }
 
 impl Default for SoundCardConfig {
     fn default() -> Self {
-        SoundCardConfig { rate_hz: 192_000, channel: SoundCardChannel::Left }
+        SoundCardConfig { rate_hz: 192_000, channel: SoundCardChannel::Left, decim: 2 }
     }
 }
 
