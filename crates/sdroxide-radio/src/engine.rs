@@ -5485,6 +5485,18 @@ fn engine_thread(
     // a sidetone off our dial, which the span check above has no reason to ask
     // for — the VFO is sitting exactly on the centre. See `sync_cw_dial`.
     engine.sync_cw_dial();
+    // The satellite this radio was locked to when it last closed, locked
+    // again — with the rest of the session, so not when sessions are not
+    // remembered. Without moving the dial: the session has already put it
+    // where the operator left it inside the passband, and the nominal
+    // downlink saved with the lock is only where the lock *started*.
+    if engine.session.is_some()
+        && let Some(mut cfg) = engine.store.load_sat_lock()
+    {
+        info!(sat = %cfg.name, norad = cfg.norad_id, "restoring the satellite lock");
+        cfg.downlink_hz = 0.0;
+        engine.start_sat_lock(cfg);
+    }
 
     // Where the block loop's lanes go when the machine has cores to spare.
     // Built once: a pool is threads, and starting them per block would cost
@@ -11667,6 +11679,14 @@ impl Engine {
                 match cfg {
                     Some(cfg) => self.start_sat_lock(*cfg),
                     None => self.stop_sat_lock(),
+                }
+                // Remembered for the next start: what is running now, which
+                // is nothing after an UNLOCK and also after a lock that could
+                // not start (no elements, no grid) — that one says why, and
+                // a restart would only say it again.
+                let running = self.sat_lock.as_ref().map(|l| &l.cfg);
+                if let Err(e) = self.store.save_sat_lock(running) {
+                    warn!("could not remember the satellite lock: {e}");
                 }
                 return;
             }
