@@ -1858,7 +1858,12 @@ use sdroxide_types::{
 /// the whole state out of step.
 ///
 /// v240: `RelayChannel` gains opt-in `band_routed` selection for on-air roles.
-pub const PROTO_VERSION: u16 = 240;
+///
+/// v241: a full-duplex PlutoSDR can mute the speakers through an over.
+/// [`sdroxide_types::PlutoConfig`] gains `mute_on_tx` after `full_duplex`, so
+/// a v240 peer reads the radio configuration, which rides both a command and
+/// an event, out of step.
+pub const PROTO_VERSION: u16 = 241;
 const VERSION_BYTE: u8 = 0x13;
 
 #[derive(Debug, thiserror::Error)]

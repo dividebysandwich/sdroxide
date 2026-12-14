@@ -147,6 +147,8 @@ pub struct PlutoSource {
     transmitting: bool,
     /// The transmit block, predistorted, as complex.
     ps_scratch: Vec<Complex32>,
+    /// [`PlutoConfig::mute_on_tx`], as this radio was opened with it.
+    mute_on_tx: bool,
 }
 
 impl PlutoSource {
@@ -199,6 +201,7 @@ impl PlutoSource {
             rx: Some(rx),
             rig: Some(rig),
             agc: cfg.agc,
+            mute_on_tx: cfg.mute_on_tx,
         })
     }
 
@@ -617,6 +620,14 @@ impl IqSource for PlutoSource {
     /// on a resting dial (`Engine::recentre_after_dwell`).
     fn recentre_on_dwell(&self) -> bool {
         true
+    }
+
+    /// Asked of the connection rather than of `cfg`, for the reason
+    /// [`PlutoSource::open`] gives: a radio that attached to a sibling's
+    /// half-duplex connection is not read during an over, whatever it asked
+    /// for, and has nothing to mute.
+    fn mutes_rx_audio_on_tx(&self) -> bool {
+        self.mute_on_tx && self.full_duplex()
     }
 
     fn describe(&self) -> String {
