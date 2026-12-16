@@ -1865,7 +1865,12 @@ use sdroxide_types::{
 /// v242: `PlutoConfig` gains `tx_enabled` at its tail. It rides in
 /// `RadioConfig`, which travels whole in `ServerMsg::RadioConfig` and
 /// `Command::SetRadioConfig`, so a v241 peer reads the config out of step.
-pub const PROTO_VERSION: u16 = 242;
+///
+/// v243: a full-duplex PlutoSDR can mute the speakers through an over.
+/// [`sdroxide_types::PlutoConfig`] gains `mute_on_tx` at its tail, so a v242
+/// peer reads the radio configuration, which rides both a command and an
+/// event, out of step.
+pub const PROTO_VERSION: u16 = 243;
 const VERSION_BYTE: u8 = 0x13;
 
 #[derive(Debug, thiserror::Error)]

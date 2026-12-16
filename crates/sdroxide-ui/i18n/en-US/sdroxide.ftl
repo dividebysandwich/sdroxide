@@ -1731,6 +1731,13 @@ settings-radio-leave-off-pluto-reached-over =
     An over needs twice the sample rate's worth of link — 2.5 Msps is 10 MB/s each way — so lower the rate if the log starts saying the link is not carrying it. The panadapter still shows the transmitted signal during an over; it is the audio that keeps coming.
 
     Takes effect on Apply.
+settings-radio-pluto-mute-on-tx = Mute on transmit
+settings-radio-pluto-mute-on-tx-check = Silence the speakers during an over
+settings-radio-pluto-mute-on-tx-hover = With Full duplex on, the receiver keeps playing through your own transmission. Tick this to silence the speakers for the length of an over while everything else keeps receiving: the panadapter, the waterfall and the digital-mode decoders still get the downlink, so you still see your own signal and decode your own FT8.
+
+    Only available with Full duplex: without it receive stops during an over and there is nothing to silence.
+
+    Takes effect on Apply.
 settings-radio-duplex = Duplex
 settings-radio-whether-ad9361-runs-both-directions =
     Whether the AD9361 runs both directions at once (FDD, which is how a Pluto boots and what sdroxide has always left it in) or one at a time (TDD).

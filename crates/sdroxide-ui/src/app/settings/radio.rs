@@ -2812,6 +2812,20 @@ pub(in crate::app) fn settings_pluto_tab(
                     .on_hover_text(tr!("settings-radio-leave-off-pluto-reached-over"));
                     ui.end_row();
 
+                    // Under Full duplex because it is a question only that one raises: in
+                    // half duplex receive is not read during an over, so it is quiet
+                    // already.
+                    ui.label(tr!("settings-radio-pluto-mute-on-tx"));
+                    ui.add_enabled_ui(cfg.pluto.full_duplex, |ui| {
+                        crate::chrome::checkbox(
+                            ui,
+                            &mut cfg.pluto.mute_on_tx,
+                            tr!("settings-radio-pluto-mute-on-tx-check"),
+                        )
+                        .on_hover_text(tr!("settings-radio-pluto-mute-on-tx-hover"));
+                    });
+                    ui.end_row();
+
                     // Below Full duplex because the two argue: TDD is one direction at a
                     // time in the silicon, so it settles the question the checkbox above
                     // asks about the link.
