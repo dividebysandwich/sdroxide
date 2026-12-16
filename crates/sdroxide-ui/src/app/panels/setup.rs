@@ -979,6 +979,14 @@ impl SdroxideApp {
                             ui.label(tr!("setup-auto-sequence"));
                             changed |= crate::chrome::checkbox(ui, &mut cfg.auto_seq, "").changed();
                             ui.end_row();
+                            ui.label("Hold while DX is busy");
+                            changed |= crate::chrome::checkbox(ui, &mut cfg.hold_when_dx_busy, "")
+                                .on_hover_text(
+                                    "Stop calling a station heard working someone else and wait \
+                                     for its next CQ. Off: keep sending regardless.",
+                                )
+                                .changed();
+                            ui.end_row();
                         }
                         if mode == sdroxide_types::Mode::Ft8 {
                             ui.label(tr!("setup-decode-depth"));

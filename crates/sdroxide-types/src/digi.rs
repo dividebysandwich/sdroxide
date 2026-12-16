@@ -3051,6 +3051,11 @@ pub struct DigiConfig {
     /// shares the front end and adds a code, an interleaver or more carriers.
     #[serde(default)]
     pub psk_coded: PskCoded,
+    /// FT8/FT4: stop calling a station once it is heard working someone
+    /// else, and wait for its next CQ before carrying on. On by default; off
+    /// keeps sending the current message regardless, for a band where the
+    /// station may well be answering several callers in turn.
+    pub hold_when_dx_busy: bool,
 }
 
 fn default_tnc_host_port() -> u16 {
@@ -3321,6 +3326,7 @@ impl Default for DigiConfig {
             psk_speed: PskSpeed::default(),
             psk_modulation: PskModulation::default(),
             psk_coded: PskCoded::default(),
+            hold_when_dx_busy: true,
         }
     }
 }
