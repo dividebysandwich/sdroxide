@@ -1402,8 +1402,15 @@ fn open_paired_source(
     rx_cli.freq = Some(cli.center_hz() + pan.offset_hz);
     let (rx, rx_caps) = open_converted_source(&rx_cfg, &rx_cli, settings)
         .with_context(|| format!("opening radio {} as the panadapter receiver", id + 1))?;
-    let (ctrl, ctrl_caps) = open_configured_source(radio, cli, settings)?;
-    let ctrl_caps = stated_ranges(ctrl_caps, radio);
+    // The transceiver through its own converter plan, as it would open on its
+    // own: its dial is in the operator's domain like the receiver's, so a turn
+    // of its knob reaches the engine as the dial it means, and a tune from the
+    // panadapter reaches it as its hardware frequency. Opened bare, a QO-100
+    // uplink rig's 432 MHz knob was converted with the receiver's LNB offset
+    // instead (#1055).
+    let mut plain = radio.clone();
+    plain.panadapter = Default::default();
+    let (ctrl, ctrl_caps) = open_converted_source(&plain, cli, settings)?;
 
     let caps = crate::panadapter_source::PanadapterSource::merge_caps(&rx_caps, &ctrl_caps, &pan);
     let source = crate::panadapter_source::PanadapterSource::new(rx, ctrl, pan, None);

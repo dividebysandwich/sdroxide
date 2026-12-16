@@ -13064,6 +13064,12 @@ dial ([6.2.2](#622-cat-radios-serial-control--usb-audio)). This one says where a
 *different radio* is listening. Putting an I.F. in either of the other two puts
 the whole display out by that much instead of correcting it.
 
+Each radio keeps its own **Converter** offset in a pairing. A QO-100 station
+with an uplink transceiver on 432 MHz behind an upconverter and a receiver
+behind an LNB gives each radio its own offset: the transceiver's knob and the
+panadapter then agree on the 10 GHz dial, and each radio is tuned to its own
+hardware frequency.
+
 **Per-mode offsets** appear under an I.F. tap, because on many transceivers the
 carrier — and with it the I.F. — sits in a different place in each mode. Tick a
 mode to give it an offset of its own; leave it clear and it uses the plain
