@@ -219,6 +219,19 @@ fn long_name(short: &str) -> Option<&'static str> {
     })
 }
 
+/// A number argument. `nan` and `inf` are refused here too.
+///
+/// A decimal comma is accepted: Hamlib's network backend (up to 4.7.0)
+/// formats numbers with `%lf` in the client's locale, so a Qt client under a
+/// Czech or German locale sends `F 14233060,000000` (#1058). Hamlib's own
+/// rigctld reads that with a C-locale `sscanf`, which stops at the comma.
+fn parse_num(s: &str) -> Option<f64> {
+    s.parse::<f64>()
+        .ok()
+        .or_else(|| s.replacen(',', ".", 1).parse::<f64>().ok())
+        .filter(|v| v.is_finite())
+}
+
 fn parse_vfo(s: &str) -> Option<Vfo> {
     match s.to_ascii_uppercase().as_str() {
         // "currVFO"/"VFO" mean "whatever is selected"; the caller substitutes.
@@ -394,7 +407,7 @@ fn dispatch(
     }
     // `nan` and `inf` parse, and a clamp leaves NaN as it is: one would reach
     // the hardware (and the saved settings) as a gain or squelch of NaN.
-    let num = |i: usize| args.get(i).and_then(|s| s.parse::<f64>().ok()).filter(|v| v.is_finite());
+    let num = |i: usize| args.get(i).and_then(|s| parse_num(s));
     let int = |i: usize| args.get(i).and_then(|s| s.parse::<i32>().ok());
 
     match long {
@@ -1096,6 +1109,18 @@ mod tests {
         // still one (unknown) command.
         assert_eq!(run("fF").0, "RPRT -1\n");
         assert_eq!(run("fq").0, "RPRT -1\n");
+    }
+
+    /// A Qt client under a Czech or German locale gets Hamlib to send a
+    /// decimal comma (#1058).
+    #[test]
+    fn a_decimal_comma_is_accepted() {
+        let (reply, cmds) = run("F 14233060,000000");
+        assert_eq!(reply, "RPRT 0\n");
+        assert_eq!(cmds, vec![Command::SetVfo { vfo: Vfo::A, hz: 14_233_060.0 }]);
+        let (_, cmds) = run("L RFPOWER 0,500000");
+        assert_eq!(cmds, vec![Command::SetTxDrive(0.5)]);
+        assert_eq!(run("F nan").0, "RPRT -1\n");
     }
 
     #[test]
