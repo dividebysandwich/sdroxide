@@ -150,14 +150,32 @@ fn latest_retune(
         return (msg, 0);
     }
     queued.extend(rx.try_iter());
+    let first = match msg {
+        Ctrl::RxFreq { origin, .. } => origin,
+        _ => unreachable!("checked above"),
+    };
+    let mut mixed = false;
     let mut msg = msg;
     let mut skipped = 0;
     while matches!(queued.front(), Some(Ctrl::RxFreq { .. })) {
         msg = queued.pop_front().expect("front was a retune");
+        if let Ctrl::RxFreq { origin, .. } = msg {
+            mixed |= origin != first;
+        }
         skipped += 1;
+    }
+    // A run from more than one chain: a chain whose own request was dropped
+    // still believes the centre it asked for, so every chain is told where
+    // the LO ends up (`MIXED_ORIGIN`), even when that is where it already was.
+    if mixed && let Ctrl::RxFreq { hz, .. } = msg {
+        msg = Ctrl::RxFreq { hz, origin: MIXED_ORIGIN };
     }
     (msg, skipped)
 }
+
+/// The `origin` of a coalesced run of retunes asked for by more than one
+/// chain: no chain is left out of the LO-moved notice.
+const MIXED_ORIGIN: u8 = u8::MAX;
 
 /// Control messages from the stream handles to the control thread.
 pub(crate) enum Ctrl {
@@ -1595,6 +1613,9 @@ fn control_thread(
                     // nobody — the dedup that keeps two engines sharing this LO
                     // from chasing each other.
                     if (hz - rx_hz).abs() < 0.5 {
+                        if origin == MIXED_ORIGIN {
+                            notify_lo_moved(&shared, hz, origin);
+                        }
                         Ok(())
                     } else {
                         let took = std::time::Instant::now();
@@ -2047,6 +2068,19 @@ mod latest_retune_tests {
         assert!(matches!(queued.pop_front(), Some(Ctrl::TxOff)));
         assert_eq!(queued.pop_front().as_ref().and_then(hz), Some(4.0));
         assert!(queued.is_empty());
+    }
+
+    /// A run asked for by both chains tells both where the LO ended up.
+    #[test]
+    fn a_run_from_two_chains_tells_every_chain() {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        tx.send(Ctrl::RxFreq { hz: 2.0, origin: 0 }).unwrap();
+        let mut queued = std::collections::VecDeque::new();
+        let (msg, _) = latest_retune(Ctrl::RxFreq { hz: 1.0, origin: 1 }, &rx, &mut queued);
+        assert!(matches!(msg, Ctrl::RxFreq { hz: 2.0, origin: MIXED_ORIGIN }));
+        tx.send(Ctrl::RxFreq { hz: 3.0, origin: 1 }).unwrap();
+        let (msg, _) = latest_retune(Ctrl::RxFreq { hz: 1.0, origin: 1 }, &rx, &mut queued);
+        assert!(matches!(msg, Ctrl::RxFreq { hz: 3.0, origin: 1 }));
     }
 
     /// Anything but a retune comes back untouched, and nothing is read.
