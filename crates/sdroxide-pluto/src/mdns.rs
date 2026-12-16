@@ -61,6 +61,17 @@ pub(crate) fn query(timeout: Duration) -> Vec<Found> {
     let mut sockets = Vec::new();
     for local in local_ipv4() {
         let Ok(sock) = UdpSocket::bind(SocketAddr::new(IpAddr::V4(local), 0)) else { continue };
+        // Why: binding to an interface's address does not choose the interface a
+        // *multicast* datagram leaves by. macOS (and the BSDs) route it by the
+        // table — out of the default interface — so every query went to the
+        // LAN and none reached a Pluto on its USB link or on a second network
+        // (measured 2026-12-04: no answer from either path without this, an
+        // answer from both with it). IP_MULTICAST_IF names the interface.
+        let sock = socket2::Socket::from(sock);
+        if let Err(e) = sock.set_multicast_if_v4(&local) {
+            tracing::debug!("PlutoSDR: cannot send mDNS out of {local}: {e}");
+        }
+        let sock: UdpSocket = sock.into();
         if sock.set_read_timeout(Some(Duration::from_millis(100))).is_err() {
             continue;
         }

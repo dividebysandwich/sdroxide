@@ -1676,7 +1676,6 @@ settings-radio-how-much-device-holds-before =
 
     Вступает в силу при «Применить».
 settings-radio-samples = {" "}отсчётов
-settings-radio-rx-tx-port = Порт RX / TX
 settings-radio-ad9361-s-rf-port-select = rf_port_select AD9361. Стандартный Pluto разводит по одному каждого, поэтому оставляйте пустым, если у вас нет платы, которая этого не делает. Вступает в силу при «Применить».
 settings-radio-opens-radio-reads-what-says = Открывает радио, читает, что оно говорит о себе, и сообщает диапазон настройки именно этой платы. Потока не запускает.
 settings-radio-copies-last-session-s-protocol = Копирует трассировку протокола последней сессии в буфер обмена для отчёта об ошибке.

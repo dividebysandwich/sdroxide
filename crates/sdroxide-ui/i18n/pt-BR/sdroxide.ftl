@@ -1677,7 +1677,6 @@ settings-radio-how-much-device-holds-before =
 
     Tem efeito em Aplicar.
 settings-radio-samples = {" "}amostras
-settings-radio-rx-tx-port = Porta RX / TX
 settings-radio-ad9361-s-rf-port-select = O rf_port_select do AD9361. Um Pluto de fábrica liga um de cada, então deixe estes vazios, a menos que tenha uma placa que não faça isso. Tem efeito em Aplicar.
 settings-radio-opens-radio-reads-what-says = Abre o rádio, lê o que ele diz sobre si mesmo e informa a faixa de sintonia que esta placa específica tem. Não inicia um fluxo.
 settings-radio-copies-last-session-s-protocol = Copia o rastro do protocolo da última sessão para a área de transferência, para um relatório de bug.

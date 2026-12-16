@@ -2443,7 +2443,7 @@ fn open_pluto_source(
     let address = cfg.target();
     let src = pluto_source::PlutoSource::open(&address, &cfg, center_hz)
         .with_context(|| format!("opening PlutoSDR at {address}"))?;
-    let caps = pluto_caps(&src, cfg.rx);
+    let caps = pluto_caps(&src, cfg.rx, cfg.tx_enabled);
     Ok((Box::new(src), caps))
 }
 
@@ -2463,14 +2463,15 @@ fn open_pluto_source(
 /// reached over. So the default stands receive down for the length of an over,
 /// and `PlutoConfig::full_duplex` — set by whoever can see the network the
 /// radio is on — lifts it.
-fn pluto_caps(src: &pluto_source::PlutoSource, rx: u8) -> DeviceCaps {
+fn pluto_caps(src: &pluto_source::PlutoSource, rx: u8, tx_enabled: bool) -> DeviceCaps {
     use sdroxide_types::{Direction, GainElement, PlutoConfig};
     let Some(limits) = src.limits() else {
         return DeviceCaps { driver: "pluto".into(), label: src.describe(), ..Default::default() };
     };
     // The transmitter belongs to the chain-0 radio — the device has one DUC
-    // path wired here.
-    let tx_capable = rx == 0;
+    // path wired here — and only when the operator has not switched it off
+    // (`PlutoConfig::tx_enabled`): no transmit channel, nothing can key.
+    let tx_capable = pluto_tx_capable(rx, tx_enabled);
     let mut gains = vec![GainElement::db(
         PlutoConfig::RF_GAIN_ELEMENT,
         Direction::Rx,
@@ -2514,6 +2515,13 @@ fn pluto_caps(src: &pluto_source::PlutoSource, rx: u8) -> DeviceCaps {
         diversity: src.diversity_running(),
         ..DeviceCaps::default()
     }
+}
+
+/// Whether a Pluto radio publishes the transmitter: chain 0 owns it, and only
+/// while `PlutoConfig::tx_enabled` is on. Split out so the rule can be checked
+/// without a board on the network.
+fn pluto_tx_capable(rx: u8, tx_enabled: bool) -> bool {
+    rx == 0 && tx_enabled
 }
 
 /// The receive ranges an RTL-SDR publishes, given what its front end can do.
@@ -3187,6 +3195,16 @@ mod tests {
         let tuner_only = caps(rtlsdr_rx_ranges(false, false));
         assert!(!tuner_only.may_rx_hz(21_074_000.0));
         assert!(tuner_only.may_rx_hz(28_074_000.0), "10 m is the tuner's own");
+    }
+
+    /// The Pluto's transmitter belongs to chain 0, and is published only while
+    /// the operator has left it switched on.
+    #[test]
+    fn a_pluto_publishes_its_transmitter_only_on_chain_0_and_when_enabled() {
+        assert!(pluto_tx_capable(0, true));
+        assert!(!pluto_tx_capable(0, false), "switched off: no transmit channel");
+        assert!(!pluto_tx_capable(1, true), "RX2 never owns the transmitter");
+        assert!(!pluto_tx_capable(1, false));
     }
 
     fn session(freq_hz: f64, mode: sdroxide_types::Mode) -> sdroxide_config::Session {

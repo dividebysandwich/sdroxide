@@ -571,6 +571,19 @@ impl IqSource for PlutoSource {
         self.lo_offset
     }
 
+    /// The gain between the antenna socket and the converter, so the engine
+    /// takes it off the level it measures and the S-meter reads the band, not
+    /// the AGC. In manual it is the operator's figure; under an attack mode it
+    /// is what the AD9361 last read back as applying (≤ 200 ms old), and
+    /// `None` until the first reading — the meter then stays on its old
+    /// footing for a moment rather than taking off a gain nobody measured.
+    fn rx_gain_db(&self) -> Option<f32> {
+        let rx = self.rx.as_ref()?;
+        let db =
+            if self.agc == PlutoAgc::Manual { Some(rx.rx_gain_db()) } else { rx.agc_gain_db() };
+        db.map(|d| d as f32)
+    }
+
     /// LO moves a sibling stream commanded arrive here as centre changes, for
     /// the engine to adopt — the chains share the one synthesiser, so this
     /// source's span moved whether its operator asked or not.
@@ -646,7 +659,17 @@ impl IqSource for PlutoSource {
     fn current_gains(&self) -> Vec<(String, f64)> {
         match self.rx.as_ref() {
             Some(rx) => vec![
-                (PlutoConfig::RF_GAIN_ELEMENT.to_string(), rx.rx_gain_db()),
+                // Under an attack mode the rail is inert and shows what the AGC
+                // is applying, so the operator sees the loop work; in manual it
+                // is their own figure.
+                (
+                    PlutoConfig::RF_GAIN_ELEMENT.to_string(),
+                    if self.agc == PlutoAgc::Manual {
+                        rx.rx_gain_db()
+                    } else {
+                        rx.agc_gain_db().unwrap_or_else(|| rx.rx_gain_db())
+                    },
+                ),
                 (PlutoConfig::AGC_ELEMENT.to_string(), self.agc.code()),
             ],
             None => Vec::new(),

@@ -18,6 +18,9 @@ roxmltree = "0.21.1"
 # Enumerate local IPv4 interfaces so the mDNS query goes out on each of them —
 # a Pluto's USB-gadget network is a separate interface from the LAN.
 network-interface = "2.0"
+# `IP_MULTICAST_IF` for the mDNS query, which std's UdpSocket does not expose.
+# Already in the lock file through other crates, so nothing new is fetched.
+socket2 = "0.6"
 
 [dev-dependencies]
 tracing-subscriber.workspace = true

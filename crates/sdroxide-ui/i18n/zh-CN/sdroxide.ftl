@@ -1648,7 +1648,6 @@ settings-radio-how-much-device-holds-before =
 
     在“应用”后生效。
 settings-radio-samples = {" "}采样
-settings-radio-rx-tx-port = RX / TX 端口
 settings-radio-ad9361-s-rf-port-select = AD9361 的 rf_port_select。标准的 Pluto 每个方向各接好一个，因此除非你使用的板卡没有这样接线，否则请留空。在“应用”后生效。
 settings-radio-opens-radio-reads-what-says = 打开电台，读取它对自身的说明，并报告此特定板卡的调谐范围。不启动数据流。
 settings-radio-copies-last-session-s-protocol = 将上一次会话的协议跟踪记录复制到剪贴板，用于错误报告。

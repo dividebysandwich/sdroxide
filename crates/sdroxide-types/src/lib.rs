@@ -343,9 +343,10 @@ pub use tx_voice::{
 };
 pub use ui::{
     AmpDocked, BandplanKind, ChromeStyle, DetachableModule, DetachedState, DetachedWindow,
-    FontSize, LayoutMode, RADIO_OFF_NOTICE, SmeterStyle, Solar3dWindow, SpectrumDetail, Speed,
-    TOOLTIP_DELAY_DEFAULT_S, TOOLTIP_DELAY_RANGE_S, TOOLTIP_GRACE_DEFAULT_S, TOOLTIP_GRACE_RANGE_S,
-    UiLanguage, UiSettings, UiTheme, WORKSPACE_MAX, Workspace, notice_to_show,
+    FontSize, LayoutMode, RADIO_OFF_NOTICE, RX_RANGE_BACK_TO, RX_RANGE_REFUSAL, SmeterStyle,
+    Solar3dWindow, SpectrumDetail, Speed, TOOLTIP_DELAY_DEFAULT_S, TOOLTIP_DELAY_RANGE_S,
+    TOOLTIP_GRACE_DEFAULT_S, TOOLTIP_GRACE_RANGE_S, UiLanguage, UiSettings, UiTheme, WORKSPACE_MAX,
+    Workspace, is_rx_range_refusal, notice_to_show,
 };
 pub use vdl2::{
     VDL2_ALL_CHANNELS, VDL2_CHANNEL_LABELS, VDL2_CHANNEL_SPACING_HZ, VDL2_CHANNELS_HZ, VDL2_CSC_HZ,
