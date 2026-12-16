@@ -3047,7 +3047,9 @@ impl SdroxideApp {
     /// CAT rig on a sound card — and on one already streaming so narrow a span
     /// that halving it would leave a single channel.
     fn decim_range(&self) -> Option<(f64, u32)> {
-        if self.caps.as_ref().is_some_and(|c| c.audio_mode) {
+        // The sound-card receiver decimates itself (/2, /4, /8 in Settings →
+        // Radio), and the engine does not decimate it again.
+        if self.caps.as_ref().is_some_and(|c| c.audio_mode || c.driver == "soundcard") {
             return None;
         }
         // The published rate is what the receiver runs at, which is already

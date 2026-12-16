@@ -4812,7 +4812,8 @@ fn engine_thread(
     // (a radio switched off, a rig that isn't there yet) must not be the thing
     // that forgets it — see `Engine::want_decimation`.
     let want_decimation = wanted_decimation(session.as_ref().map_or(1, |s| s.decimation));
-    state.decimation = decimation_for(want_decimation, radio_fs, audio_mode);
+    state.decimation =
+        decimation_for(want_decimation, radio_fs, audio_mode || !source.front_end_decimation());
     let decim = (state.decimation > 1).then(|| Decimator::new(state.decimation));
     state.sample_rate = radio_fs / state.decimation as f64;
 
@@ -18621,12 +18622,19 @@ impl Engine {
     /// where there is no IQ) comes back from [`decimation_for`] as the nearest
     /// factor that works, so the state the operator is shown is always the one
     /// the receiver is actually running.
+    /// No front-end decimation at all: audio mode has no IQ to decimate, and a
+    /// source that decimates itself ([`IqSource::front_end_decimation`]) is
+    /// left to do it alone.
+    fn no_front_end_decimation(&self) -> bool {
+        self.audio_mode || !self.source.front_end_decimation()
+    }
+
     fn set_decimation(&mut self, factor: u32) {
         // Noted before the clamp, and whether or not anything moves: this is
         // the operator's standing choice, and it outlives the front end that
         // happens to be open when they make it.
         self.want_decimation = wanted_decimation(factor);
-        let factor = decimation_for(factor, self.radio_fs, self.audio_mode);
+        let factor = decimation_for(factor, self.radio_fs, self.no_front_end_decimation());
         if factor == self.state.decimation {
             return;
         }
@@ -18668,7 +18676,11 @@ impl Engine {
         self.center_trail.clear();
         self.stream_center_hz = self.source.center_hz();
         self.state.center_hz = self.stream_center_hz;
-        self.rebuild_receive_path(decimation_for(self.want_decimation, rate, audio_mode));
+        self.rebuild_receive_path(decimation_for(
+            self.want_decimation,
+            rate,
+            audio_mode || !self.source.front_end_decimation(),
+        ));
         // Onto AF with the AGC off: the radio's AGC is now the one heard.
         if self.settle_rig_agc() {
             self.push_control_agc();
@@ -19017,7 +19029,8 @@ impl Engine {
         // The decimation is the operator's, so it carries across the swap — but
         // re-asked of the new front end, which may not have the bandwidth to
         // spare for it (or, in audio mode, any IQ to decimate at all).
-        let decimation = decimation_for(self.want_decimation, self.radio_fs, self.audio_mode);
+        let decimation =
+            decimation_for(self.want_decimation, self.radio_fs, self.no_front_end_decimation());
         self.decim = (decimation > 1).then(|| Decimator::new(decimation));
 
         // A swap changes the front end, not the operating position. The mode,

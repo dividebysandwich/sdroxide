@@ -241,6 +241,12 @@ fn quarter_mix(x: f32, phase: u8) -> Complex32 {
 }
 
 impl IqSource for SoundCardSource {
+    /// The card decimates itself by the /2, /4 or /8 chosen in Settings →
+    /// Radio; the engine's DEC chip would be a second factor on top of that.
+    fn front_end_decimation(&self) -> bool {
+        false
+    }
+
     fn sample_rate(&self) -> f64 {
         self.card_rate / f64::from(self.factor)
     }
