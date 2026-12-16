@@ -3487,9 +3487,10 @@ fn zoom_about(view: &mut ViewState, x: f32, rect: &Rect, factor: f64, dev_span: 
     view.view_hi_hz = fpos + (view.view_hi_hz - fpos) * k;
 }
 
-/// A frequency in Hz as `xx.xxxxx MHz`.
+/// A frequency in Hz as `xx.xxxxx MHz` (kHz below 1 MHz — see
+/// [`super::fmt_freq`]).
 fn fmt_mhz(hz: f64) -> String {
-    format!("{e6:.5} MHz", e6 = hz / 1e6)
+    super::fmt_freq(hz, 5)
 }
 
 /// Draw `text` in a small box centred on `cx`, top at `y`, clamped to `rect`,
@@ -3629,7 +3630,7 @@ fn click_tune_label(
         } else {
             (hz / CLICK_TUNE_STEP).round() * CLICK_TUNE_STEP
         };
-        format!("{e6:.5} MHz", e6 = tuned / 1e6)
+        super::fmt_freq(tuned, 5)
     }
 }
 
@@ -3723,6 +3724,17 @@ fn draw_scale(painter: &egui::Painter, view: &ViewState, rect: &Rect) {
             Stroke::new(1.0, crate::theme::scope_gray(80)),
         );
     }
+    // A view entirely below 1 MHz — a VLF/LF receiver — is labelled in kHz,
+    // to as many decimals as the step needs; everything else keeps the
+    // unit-less MHz the axis has always had.
+    let khz_axis = view.view_hi_hz < 1_000_000.0;
+    let khz_dec = if step >= 1000.0 {
+        0
+    } else if step >= 100.0 {
+        1
+    } else {
+        2
+    };
     for hz in gridlines_at(view.view_lo_hz, view.view_hi_hz, step) {
         let x = view.freq_to_x(hz, rect);
         painter.vline(
@@ -3733,7 +3745,11 @@ fn draw_scale(painter: &egui::Painter, view: &ViewState, rect: &Rect) {
         painter.text(
             pos2(x, rect.center().y + 2.0),
             Align2::CENTER_CENTER,
-            format!("{:.4}", hz / 1e6),
+            if khz_axis {
+                format!("{:.*} kHz", khz_dec, hz / 1e3)
+            } else {
+                format!("{:.4}", hz / 1e6)
+            },
             FontId::monospace(10.0 * crate::theme::panadapter_font_scale()),
             crate::theme::scope_gray(190),
         );

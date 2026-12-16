@@ -445,7 +445,7 @@ pub fn show(
         let line = Color32::from_rgba_unmultiplied(185, 205, 225, 70);
         painter.vline(p.x, rect.y_range(), Stroke::new(1.0, line));
         let hz = hz_at(&rect, lo, hi, p.x);
-        let mut boxes = vec![(format!("{:.5} MHz", tuned(hz) / 1e6), Color32::WHITE)];
+        let mut boxes = vec![(super::fmt_freq(tuned(hz), 5), Color32::WHITE)];
         // With the S/N or SK line on, their values under the pointer, from the
         // strip's own means, in the lines' colours — as the panadapter does.
         // Why: HDZ 2026-11-10: "im Panorama dann auch wie unten im Spektrum

@@ -9,6 +9,18 @@ pub mod spectrum_view;
 pub mod wide_spectrum;
 pub mod worldmap;
 
+/// A frequency for a label: kHz below 1 MHz, where a VLF/LF receiver lives and
+/// "0.02090 MHz" is not how anyone reads 20.9 kHz, MHz everywhere else.
+/// `mhz_decimals` is the MHz precision; the kHz form keeps the same resolution
+/// (three decimals fewer).
+pub(crate) fn fmt_freq(hz: f64, mhz_decimals: usize) -> String {
+    if hz.abs() < 1_000_000.0 {
+        format!("{:.*} kHz", mhz_decimals.saturating_sub(3), hz / 1e3)
+    } else {
+        format!("{:.*} MHz", mhz_decimals, hz / 1e6)
+    }
+}
+
 /// Scroll points worth one detent — one notch of the wheel — until the
 /// operator says otherwise ([`set_wheel_points_per_step`]).
 pub(crate) const SCROLL_PER_DETENT: f32 = 30.0;
@@ -360,5 +372,18 @@ mod tests {
         let line = vec![wheel(MouseWheelUnit::Line, 1.0)];
         assert_eq!(count_wheel_steps(&line, false, 13.0, false, &mut g, &mut bank).main, 1.0);
         assert_eq!(count_wheel_steps(&line, false, 200.0, false, &mut g, &mut bank).main, 1.0);
+    }
+}
+
+#[cfg(test)]
+mod fmt_freq_tests {
+    use super::fmt_freq;
+
+    #[test]
+    fn below_a_megahertz_reads_in_kilohertz() {
+        assert_eq!(fmt_freq(20_900.0, 5), "20.90 kHz");
+        assert_eq!(fmt_freq(77_500.0, 5), "77.50 kHz");
+        assert_eq!(fmt_freq(14_074_000.0, 5), "14.07400 MHz");
+        assert_eq!(fmt_freq(10_489_540_000.0, 5), "10489.54000 MHz");
     }
 }
