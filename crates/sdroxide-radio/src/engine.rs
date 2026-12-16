@@ -5490,12 +5490,37 @@ fn engine_thread(
     // remembered. Without moving the dial: the session has already put it
     // where the operator left it inside the passband, and the nominal
     // downlink saved with the lock is only where the lock *started*.
-    if engine.session.is_some()
+    //
+    // Only when the dial really came back from the session and is still on
+    // the satellite: `--freq` or a rig reporting its own frequency override
+    // the session's dial, and a lock left on over a dial off the bird would
+    // map every key-down through `uplink_for` onto the uplink band's edge.
+    // The rotator is left off — nothing should turn an antenna at start
+    // without the operator asking.
+    if session_restored
         && let Some(mut cfg) = engine.store.load_sat_lock()
     {
-        info!(sat = %cfg.name, norad = cfg.norad_id, "restoring the satellite lock");
-        cfg.downlink_hz = 0.0;
-        engine.start_sat_lock(cfg);
+        let dial = engine.state.active_freq_hz();
+        let on_bird = match cfg.uplink.as_ref() {
+            Some(up) => (up.down_lo_hz - 50e3..=up.down_hi_hz + 50e3).contains(&dial),
+            None => (dial - cfg.downlink_hz).abs() <= 500e3,
+        };
+        if on_bird {
+            info!(sat = %cfg.name, norad = cfg.norad_id, "restoring the satellite lock");
+            cfg.downlink_hz = 0.0;
+            cfg.rotator = false;
+            engine.start_sat_lock(cfg);
+        } else {
+            info!(
+                sat = %cfg.name,
+                dial,
+                "not restoring the satellite lock: the dial is no longer on the satellite"
+            );
+        }
+        let running = engine.sat_lock.as_ref().map(|l| &l.cfg);
+        if let Err(e) = engine.store.save_sat_lock(running) {
+            warn!("could not remember the satellite lock: {e}");
+        }
     }
 
     // Where the block loop's lanes go when the machine has cores to spare.

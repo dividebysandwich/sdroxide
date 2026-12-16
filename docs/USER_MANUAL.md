@@ -2887,6 +2887,11 @@ marked `inv`. **TUNE** just sets the dial and mode to the link, nothing more.
 (437.550 MHz) and 2 m (145.800 MHz) SSTV downlinks — tunes and locks in
 **SSTV FM**, so the picture is decoded with the Doppler corrected.
 
+A lock survives a restart: the next start locks the same satellite again,
+as long as the dial it comes back on is still in the downlink passband. A start on another frequency — `--freq`, or a rig
+reporting its own dial — forgets the lock instead. The rotator is not
+restored; switch it on again in the SAT window.
+
 **What a lock does.** The engine — not the screen — propagates the orbit with
 SGP4 a few times a second and:
 
