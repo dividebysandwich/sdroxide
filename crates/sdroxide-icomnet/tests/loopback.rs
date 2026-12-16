@@ -177,6 +177,62 @@ fn civ_goes_out_and_the_reply_comes_back() {
 }
 
 #[test]
+fn standby_keeps_the_session_and_recovers_on_a_front_panel_wake() {
+    let sim = Sim::start(SimOptions { scope: false, ..Default::default() }).unwrap();
+    let dev = connect(&sim, |_| {}).expect("connect");
+    let mut rx = dev.take_audio_rx().unwrap();
+    wait_for("initial audio", Duration::from_secs(3), || rx.pop().is_ok());
+
+    dev.set_rig_power(false, vec![vec![0xfe, 0xfe, 0xb6, 0xe0, 0x18, 0x00, 0xfd]]).unwrap();
+    wait_for("standby", Duration::from_secs(3), || dev.is_standby() && !sim.powered_on());
+    std::thread::sleep(Duration::from_millis(300));
+    let opens = sim.civ_opens();
+    std::thread::sleep(Duration::from_millis(2500));
+    assert!(dev.is_alive());
+    assert!(dev.is_standby(), "queued audio must not cancel standby");
+    assert_eq!(sim.civ_opens(), opens, "CI-V open retries must stop in standby");
+
+    sim.set_powered_on(true);
+    wait_for("front-panel wake", Duration::from_secs(3), || !dev.is_standby());
+    assert!(dev.is_alive());
+
+    dev.set_rig_power(false, vec![vec![0xfe, 0xfe, 0xb6, 0xe0, 0x18, 0x00, 0xfd]]).unwrap();
+    wait_for("second standby", Duration::from_secs(3), || dev.is_standby() && !sim.powered_on());
+    dev.set_rig_power(true, vec![vec![0xfe, 0xfe, 0xb6, 0xe0, 0x18, 0x01, 0xfd]]).unwrap();
+    wait_for("remote wake", Duration::from_secs(3), || !dev.is_standby() && sim.powered_on());
+
+    dev.set_rig_power(false, vec![vec![0xfe, 0xfe, 0xb6, 0xe0, 0x18, 0x00, 0xfd]]).unwrap();
+    wait_for("third standby", Duration::from_secs(3), || dev.is_standby() && !sim.powered_on());
+    sim.set_powered_on(true);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(dev.is_standby(), "audio during the settle interval must not cancel standby");
+    wait_for("wake after settle", Duration::from_secs(3), || !dev.is_standby());
+
+    dev.shutdown();
+    assert!(matches!(dev.set_rig_power(true, Vec::new()), Err(Error::Closed)));
+}
+
+#[test]
+fn connecting_to_a_sleeping_radio_keeps_the_wake_path() {
+    let sim = Sim::start(SimOptions {
+        initially_on: false,
+        power_on_delay: Duration::from_secs(3),
+        scope: false,
+        ..Default::default()
+    })
+    .unwrap();
+    let dev = connect(&sim, |_| {}).expect("connect");
+    let mut rx = dev.take_audio_rx().unwrap();
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(dev.is_alive());
+    assert!(!sim.powered_on());
+    assert!(rx.pop().is_err());
+    dev.set_rig_power(true, vec![vec![0xfe, 0xfe, 0xb6, 0xe0, 0x18, 0x01, 0xfd]]).unwrap();
+    wait_for("audio after wake", Duration::from_secs(6), || rx.pop().is_ok());
+    assert!(dev.is_alive());
+}
+
+#[test]
 fn the_scope_sweep_arrives_whole_the_way_a_lan_icom_sends_it() {
     let sim = Sim::start(SimOptions::default()).unwrap();
     let dev = connect(&sim, |_| {}).expect("connect");

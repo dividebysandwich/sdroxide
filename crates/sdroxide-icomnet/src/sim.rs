@@ -75,6 +75,10 @@ pub struct SimOptions {
     /// model is it the value that means LAN — so a test can tell "the client
     /// put this back" from "it was never changed".
     pub menu_default: u8,
+    /// Begin with the radio asleep but network control available.
+    pub initially_on: bool,
+    /// Delay receive data after a wake.
+    pub power_on_delay: Duration,
 }
 
 impl Default for SimOptions {
@@ -96,6 +100,8 @@ impl Default for SimOptions {
             ignore_tunes: 0,
             ignore_modes: false,
             menu_default: 0x00,
+            initially_on: true,
+            power_on_delay: Duration::ZERO,
         }
     }
 }
@@ -108,6 +114,7 @@ struct Recorded {
     tx_audio: Vec<f32>,
     /// CI-V frames the client sent.
     civ: Vec<Vec<u8>>,
+    civ_opens: usize,
     /// Set once the client has completed the stream request.
     streaming: bool,
     /// Set when the client asked for something to be resent.
@@ -141,6 +148,7 @@ pub struct Sim {
     /// it. See [`Sim::stall_scope`].
     scope_out: Arc<AtomicBool>,
     ptt: Arc<AtomicBool>,
+    powered_on: Arc<AtomicBool>,
     join: Option<JoinHandle<()>>,
 }
 
@@ -160,10 +168,12 @@ impl Sim {
         // on the radio's own display streams nothing until `27 11`.
         let scope_out = Arc::new(AtomicBool::new(false));
         let ptt = Arc::new(AtomicBool::new(false));
+        let powered_on = Arc::new(AtomicBool::new(opts.initially_on));
 
         let menu_default = opts.menu_default;
         let start_dial = opts.freq_hz;
         let ignore_tunes = opts.ignore_tunes;
+        let initially_on = opts.initially_on;
         let mut civ = SimStream::new(civ, "civ");
         let mut audio_stream = SimStream::new(audio, "audio");
         civ.mute = opts.mute_data_ports;
@@ -177,6 +187,9 @@ impl Sim {
             recorded: recorded.clone(),
             scope_out: scope_out.clone(),
             ptt: ptt.clone(),
+            powered_on: powered_on.clone(),
+            was_on: initially_on,
+            power_ready_at: Instant::now(),
             token: 0x1234_5678,
             token_request: 0,
             civ_open: false,
@@ -198,6 +211,7 @@ impl Sim {
             start_dial,
             scope_out,
             ptt,
+            powered_on,
             join: Some(join),
         })
     }
@@ -205,6 +219,19 @@ impl Sim {
     /// The control port to point a client at.
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    pub fn powered_on(&self) -> bool {
+        self.powered_on.load(Ordering::Relaxed)
+    }
+
+    pub fn civ_opens(&self) -> usize {
+        self.recorded.lock().unwrap_or_else(|e| e.into_inner()).civ_opens
+    }
+
+    /// Simulate operating the radio's front-panel power switch.
+    pub fn set_powered_on(&self, on: bool) {
+        self.powered_on.store(on, Ordering::Relaxed);
     }
 
     /// Everything the client has transmitted so far.
@@ -482,6 +509,9 @@ struct SimRadio {
     civ_open: bool,
     scope_out: Arc<AtomicBool>,
     ptt: Arc<AtomicBool>,
+    powered_on: Arc<AtomicBool>,
+    was_on: bool,
+    power_ready_at: Instant,
     audio_started: Option<Instant>,
     audio_sent: u64,
     next_scope: Instant,
@@ -502,6 +532,14 @@ impl SimRadio {
             let mut worked = false;
             let mut flags = PollFlags::default();
 
+            let on = self.powered_on.load(Ordering::Relaxed);
+            if on && !self.was_on {
+                self.power_ready_at = Instant::now() + self.opts.power_on_delay;
+                self.audio_started = Some(self.power_ready_at);
+                self.audio_sent = 0;
+            }
+            self.was_on = on;
+
             while self.control.poll(&mut buf, &mut flags) {
                 worked = true;
                 let pkt = std::mem::take(&mut buf);
@@ -516,6 +554,9 @@ impl SimRadio {
                     self.on_civ(&frame);
                 } else if buf.len() == proto::OPENCLOSE_SIZE {
                     self.civ_open = buf[0x15] == 0x04;
+                    if self.civ_open {
+                        self.record(|r| r.civ_opens += 1);
+                    }
                 }
             }
             // An open/close packet is the same length as a retransmit-range
@@ -649,6 +690,11 @@ impl SimRadio {
             return;
         }
         let cmd = frame[4];
+        if cmd != 0x18
+            && (!self.powered_on.load(Ordering::Relaxed) || Instant::now() < self.power_ready_at)
+        {
+            return;
+        }
         let addr = self.opts.civ_address;
         let reply = |body: Vec<u8>| {
             let mut f = vec![0xfe, 0xfe, 0xe0, addr];
@@ -657,6 +703,10 @@ impl SimRadio {
             f
         };
         let out = match cmd {
+            0x18 if frame.len() == 7 && frame[5] <= 1 => {
+                self.powered_on.store(frame[5] == 1, Ordering::Relaxed);
+                Some(reply(vec![0xfb]))
+            }
             // Read frequency.
             0x03 => Some(reply({
                 let mut b = vec![0x03];
@@ -774,6 +824,8 @@ impl SimRadio {
     /// One `27 00` sweep, in the single-frame form a LAN Icom sends.
     fn pump_scope(&mut self) {
         if !self.opts.scope
+            || !self.powered_on.load(Ordering::Relaxed)
+            || Instant::now() < self.power_ready_at
             || !self.civ_open
             || !self.scope_out.load(Ordering::Relaxed)
             || Instant::now() < self.next_scope
@@ -810,6 +862,9 @@ impl SimRadio {
 
     /// Pace PCM off a wall clock so the client sees a real-time stream.
     fn pump_audio(&mut self) {
+        if !self.powered_on.load(Ordering::Relaxed) || Instant::now() < self.power_ready_at {
+            return;
+        }
         let Some(start) = self.audio_started else { return };
         let rate = f64::from(self.opts.sample_rate);
         let due = (start.elapsed().as_secs_f64() * rate) as u64;

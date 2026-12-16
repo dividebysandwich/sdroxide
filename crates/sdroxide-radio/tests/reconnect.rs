@@ -7,7 +7,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use sdroxide_radio::{Complex32, EngineConfig, EngineSwap, IqSource, Result, start_engine};
+use sdroxide_radio::{
+    Complex32, EngineConfig, EngineSwap, IqSource, RadioError, Result, start_engine,
+};
 use sdroxide_types::{Command, DeviceCaps, Mode, RadioEvent, RadioState, RxId, Vfo};
 
 const RATE: f64 = 48_000.0;
@@ -64,6 +66,54 @@ impl IqSource for Online {
     fn describe(&self) -> String {
         "live rig".into()
     }
+}
+
+struct FailedPowerLink;
+
+impl IqSource for FailedPowerLink {
+    fn sample_rate(&self) -> f64 {
+        RATE
+    }
+    fn center_hz(&self) -> f64 {
+        CENTER
+    }
+    fn set_center_hz(&mut self, _: f64) -> Result<()> {
+        Ok(())
+    }
+    fn read(&mut self, _: &mut [Complex32]) -> Result<usize> {
+        std::thread::sleep(Duration::from_millis(5));
+        Ok(0)
+    }
+    fn describe(&self) -> String {
+        "failed power link".into()
+    }
+    fn commands_rig_power(&self) -> bool {
+        true
+    }
+    fn set_rig_power(&mut self, _: bool) -> Result<()> {
+        Err(RadioError::Msg("control session closed".into()))
+    }
+}
+
+#[test]
+fn failed_power_command_is_reported_to_the_operator() {
+    let mut h = start_engine(Box::new(FailedPowerLink), caps("power-link"), EngineConfig::default());
+    let thread = h.thread.take();
+    h.cmd_tx.send(Command::SetRigPower(true)).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut found = false;
+    while Instant::now() < deadline {
+        if let Ok(RadioEvent::Notice(Some(note))) =
+            h.event_rx.recv_timeout(Duration::from_millis(50))
+            && note.contains("control session closed")
+        {
+            found = true;
+            break;
+        }
+    }
+    assert!(found, "failed power request was not reported");
+    drop(h);
+    thread.unwrap().join().unwrap();
 }
 
 /// A dongle: it holds its device exclusively, so it has to be stood down
