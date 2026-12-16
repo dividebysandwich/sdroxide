@@ -125,6 +125,40 @@ pub(crate) fn tx_buffer_samples(rate_hz: f64) -> usize {
     (want / 1024 * 1024).max(TX_BUFFER_BOUNDS.0)
 }
 
+/// The retune to make when `msg` is one: the newest of the run of retunes
+/// queued straight behind it, with how many it stood for. Anything else
+/// comes back as it is. Whatever was taken off the channel to look goes into
+/// `queued`, in order, so a command sent between two retunes still runs
+/// between them.
+///
+/// Each LO write is a round trip to `iiod`, and a pan sends one per frame:
+/// written one by one the queue grew faster than the Pluto worked it off,
+/// the LO ran seconds behind the hand, and the receive stream starved until
+/// the engine reopened the radio. Every retune but the last in a run is a
+/// place the LO would leave again at once.
+// Why: HDZ 2026-12-04, Pluto fully zoomed out: „das schieben flackert und
+//      wehrt sich“; 2026-12-08: „beim schieben … SDR reconnecting“.
+// Why: in the driver rather than a hold in the client (#1041, closed): the
+//      client predicting where the engine puts the LO had to copy every rule
+//      the engine keeps (guard, LO offset, range), and drifted from them.
+fn latest_retune(
+    msg: Ctrl,
+    rx: &crossbeam_channel::Receiver<Ctrl>,
+    queued: &mut std::collections::VecDeque<Ctrl>,
+) -> (Ctrl, usize) {
+    if !matches!(msg, Ctrl::RxFreq { .. }) {
+        return (msg, 0);
+    }
+    queued.extend(rx.try_iter());
+    let mut msg = msg;
+    let mut skipped = 0;
+    while matches!(queued.front(), Some(Ctrl::RxFreq { .. })) {
+        msg = queued.pop_front().expect("front was a retune");
+        skipped += 1;
+    }
+    (msg, skipped)
+}
+
 /// Control messages from the stream handles to the control thread.
 pub(crate) enum Ctrl {
     /// Retune the receive LO. The AD9361's two receive chains share the one
@@ -1537,12 +1571,19 @@ fn control_thread(
     // Control sockets replaced with no command completing in between — see
     // [`MAX_BLIND_CTRL_REDIALS`].
     let mut blind_redials = 0u32;
+    // Commands taken off the channel ahead of their turn by
+    // [`latest_retune`], in the order they were sent.
+    let mut queued = std::collections::VecDeque::new();
     'ctrl: while shared.alive.load(Ordering::Relaxed) {
-        let msg = match ctrl.recv_timeout(Duration::from_millis(200)) {
-            Ok(m) => m,
-            Err(crossbeam_channel::RecvTimeoutError::Timeout) => continue,
-            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+        let msg = match queued.pop_front() {
+            Some(m) => m,
+            None => match ctrl.recv_timeout(Duration::from_millis(200)) {
+                Ok(m) => m,
+                Err(crossbeam_channel::RecvTimeoutError::Timeout) => continue,
+                Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+            },
         };
+        let (msg, skipped) = latest_retune(msg, &ctrl, &mut queued);
         // A command that dies on the transport is given one more go on a fresh
         // socket before the radio is declared gone — see [`redial_ctrl`].
         let mut redialled = false;
@@ -1556,10 +1597,18 @@ fn control_thread(
                     if (hz - rx_hz).abs() < 0.5 {
                         Ok(())
                     } else {
+                        let took = std::time::Instant::now();
                         match phy.set_rx_lo(&mut conn, PlutoConfig::apply_ppm(hz, ppm)) {
                             Ok(()) => {
                                 rx_hz = hz;
                                 notify_lo_moved(&shared, hz, origin);
+                                tracing::debug!(
+                                    target: "sdroxide::pluto",
+                                    hz,
+                                    ms = took.elapsed().as_secs_f64() * 1e3,
+                                    skipped,
+                                    "RX LO retuned"
+                                );
                                 Ok(())
                             }
                             Err(e) => Err(e),
@@ -1968,5 +2017,48 @@ mod tests {
     fn a_bad_address_is_reported_not_guessed_at() {
         assert!(resolve("").is_err());
         assert!(resolve("192.168.2.1:not-a-port").is_err());
+    }
+}
+
+#[cfg(test)]
+mod latest_retune_tests {
+    use super::*;
+
+    fn hz(c: &Ctrl) -> Option<f64> {
+        match c {
+            Ctrl::RxFreq { hz, .. } => Some(*hz),
+            _ => None,
+        }
+    }
+
+    /// A run of retunes collapses to its last; a command between two runs
+    /// keeps its place.
+    #[test]
+    fn a_run_of_retunes_is_written_once_and_nothing_else_moves() {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        for f in [2.0, 3.0] {
+            tx.send(Ctrl::RxFreq { hz: f, origin: 0 }).unwrap();
+        }
+        tx.send(Ctrl::TxOff).unwrap();
+        tx.send(Ctrl::RxFreq { hz: 4.0, origin: 0 }).unwrap();
+        let mut queued = std::collections::VecDeque::new();
+        let (msg, skipped) = latest_retune(Ctrl::RxFreq { hz: 1.0, origin: 0 }, &rx, &mut queued);
+        assert_eq!((hz(&msg), skipped), (Some(3.0), 2));
+        assert!(matches!(queued.pop_front(), Some(Ctrl::TxOff)));
+        assert_eq!(queued.pop_front().as_ref().and_then(hz), Some(4.0));
+        assert!(queued.is_empty());
+    }
+
+    /// Anything but a retune comes back untouched, and nothing is read.
+    #[test]
+    fn other_commands_pass_through() {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        tx.send(Ctrl::RxFreq { hz: 2.0, origin: 0 }).unwrap();
+        let mut queued = std::collections::VecDeque::new();
+        let (msg, skipped) = latest_retune(Ctrl::TxOff, &rx, &mut queued);
+        assert!(matches!(msg, Ctrl::TxOff));
+        assert_eq!(skipped, 0);
+        assert!(queued.is_empty());
+        assert_eq!(rx.len(), 1);
     }
 }
