@@ -176,8 +176,7 @@ impl TciDevice {
         // The upgrade's whole budget in one read — the rig can take tens of
         // milliseconds to answer while it is busy with its own DSP, and on
         // Windows a read that expires mid-upgrade cannot be resumed from (see
-        // `ws_handshake`) — then the short streaming timeout once the socket
-        // is a WebSocket.
+        // `ws_handshake`) — then non-blocking once the socket is a WebSocket.
         stream
             .set_read_timeout(Some(crate::HANDSHAKE_TIMEOUT))
             .map_err(|e| TciError::Msg(e.to_string()))?;
@@ -965,8 +964,15 @@ impl NetThread {
                         for rx in rxs {
                             self.stop_stream(rx);
                         }
+                        // The socket is non-blocking: a full send buffer
+                        // would return `WouldBlock` here and drop the unkey
+                        // with the socket. Block for the last flush.
+                        let sock = self.ws.get_ref();
+                        let _ = sock.set_nonblocking(false);
+                        let _ = sock.set_write_timeout(Some(Duration::from_millis(500)));
                         let _ = self.ws.flush();
                         let _ = self.ws.close(None);
+                        let _ = self.ws.flush();
                         return;
                     }
                 }
