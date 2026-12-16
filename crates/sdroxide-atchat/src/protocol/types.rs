@@ -63,9 +63,13 @@ pub struct TransferIn {
     pub total_blocks: usize,
     pub src: String,
     pub dst: String,
+    /// The blocks so far. Emptied once the file is saved: the bytes are on
+    /// disk then, and kept here they would add up with every file received.
     pub received: BTreeMap<usize, Vec<u8>>,
     pub complete: bool,
     pub saved_path: Option<String>,
+    /// When the sender was last heard on this transfer (META, a block, END).
+    pub last_heard: Instant,
 }
 
 impl TransferIn {

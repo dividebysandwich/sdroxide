@@ -76,6 +76,95 @@ fn plain_name_part(raw: &str, fallback: &str, max_bytes: usize) -> String {
     if cleaned.is_empty() { fallback.to_string() } else { cleaned.to_string() }
 }
 
+// What a station will hold for other stations' files. Nothing authenticates
+// a sender and a BULK_META costs a few bytes, so without these anyone could
+// announce transfers until memory ran out, or send files until the disk did.
+
+/// Unfinished incoming transfers held at once.
+const MAX_OPEN_INCOMING: usize = 8;
+/// Blocks those may announce between them: four full-size transfers.
+const MAX_OPEN_INCOMING_BLOCKS: usize = 4 * MAX_BULK_BLOCKS;
+/// An unfinished transfer nothing has arrived for in this long is dropped.
+/// Long, because a sender that drops off resumes when it comes back.
+const INCOMING_IDLE_LIMIT: Duration = Duration::from_secs(60 * 60);
+/// Finished incoming transfers kept for the transfer list. Their blocks are
+/// gone by then; this bounds the names and ids.
+const MAX_FINISHED_INCOMING: usize = 64;
+/// The receive folder takes no new file once it holds this much.
+const RECEIVED_DIR_BUDGET: u64 = 1 << 30;
+
+/// Drops unfinished transfers idle past [`INCOMING_IDLE_LIMIT`] and the
+/// oldest finished ones past [`MAX_FINISHED_INCOMING`]. Returns the
+/// `(id, sender)` of each unfinished one dropped, for the log.
+fn prune_incoming(
+    transfers: &mut BTreeMap<String, TransferIn>,
+    now: Instant,
+) -> Vec<(String, String)> {
+    let mut expired = Vec::new();
+    transfers.retain(|id, t| {
+        let keep = t.complete || now.saturating_duration_since(t.last_heard) < INCOMING_IDLE_LIMIT;
+        if !keep {
+            expired.push((id.clone(), t.src.clone()));
+        }
+        keep
+    });
+    let mut finished: Vec<(Instant, String)> = transfers
+        .values()
+        .filter(|t| t.complete)
+        .map(|t| (t.last_heard, t.transfer_id.clone()))
+        .collect();
+    if finished.len() > MAX_FINISHED_INCOMING {
+        finished.sort();
+        for (_, id) in &finished[..finished.len() - MAX_FINISHED_INCOMING] {
+            transfers.remove(id);
+        }
+    }
+    expired
+}
+
+/// Why a new incoming transfer of `total_blocks` cannot be taken on beside
+/// the unfinished ones in `transfers`, if it cannot. `replacing` is an id
+/// the new one replaces, not counted.
+fn no_room_for(
+    transfers: &BTreeMap<String, TransferIn>,
+    replacing: &str,
+    total_blocks: usize,
+) -> Option<String> {
+    let open: Vec<&TransferIn> =
+        transfers.values().filter(|t| !t.complete && t.transfer_id != replacing).collect();
+    let blocks: usize = open.iter().map(|t| t.total_blocks).sum();
+    if open.len() >= MAX_OPEN_INCOMING {
+        Some(format!("{MAX_OPEN_INCOMING} transfers are already coming in"))
+    } else if blocks + total_blocks > MAX_OPEN_INCOMING_BLOCKS {
+        Some(format!(
+            "the transfers already coming in hold {blocks} of the {MAX_OPEN_INCOMING_BLOCKS} \
+             blocks this station keeps for them"
+        ))
+    } else {
+        None
+    }
+}
+
+/// The bytes in the files directly inside `dir`. Symlinks count as
+/// themselves, not as what they point at.
+fn dir_bytes(dir: &Path) -> u64 {
+    std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .filter_map(|e| e.ok()?.metadata().ok())
+                .filter(|m| m.is_file())
+                .map(|m| m.len())
+                .sum()
+        })
+        .unwrap_or(0)
+}
+
+/// The bytes already in `dir`, if `incoming` more would take it past `budget`.
+fn over_budget(dir: &Path, incoming: u64, budget: u64) -> Option<u64> {
+    let used = dir_bytes(dir);
+    (used.saturating_add(incoming) > budget).then_some(used)
+}
+
 /// How many numbered names [`save_new_file`] tries before it gives up.
 const MAX_NAME_TRIES: usize = 1000;
 
@@ -850,42 +939,65 @@ impl<C: Connector> StationShared<C> {
             ));
             return;
         }
-        {
+        let (refused, expired) = {
             let mut st = self.state.lock().unwrap();
-            // A transfer belongs to the station that announced it. Another
-            // station reusing the id may not take it over, and the sender
-            // announcing it again must not throw away the blocks already here.
-            if let Some(t) = st.transfers_in.get(transfer_id) {
-                if t.src != *src {
-                    let owner = t.src.clone();
+            let now = Instant::now();
+            let expired = prune_incoming(&mut st.transfers_in, now);
+            let refused = match st.transfers_in.get_mut(transfer_id) {
+                // A transfer belongs to the station that announced it. Another
+                // station reusing the id may not take it over, and the sender
+                // announcing it again must not throw away the blocks already here.
+                Some(t) if t.src != *src => {
+                    Some(format!("{src} announced a transfer {} already started", t.src))
+                }
+                Some(t) if t.filename == *filename && t.total_blocks == *total_blocks => {
+                    t.last_heard = now;
                     drop(st);
-                    self.log(format!(
-                        "[{transfer_id}] {src} announced a transfer {owner} already started; ignored"
-                    ));
+                    self.log_expired(&expired);
                     return;
                 }
-                if t.filename == *filename && t.total_blocks == *total_blocks {
-                    return;
-                }
+                _ => no_room_for(&st.transfers_in, transfer_id, *total_blocks)
+                    .map(|why| format!("{src} announced {filename}, but {why}")),
+            };
+            if refused.is_none() {
+                st.transfers_in.insert(
+                    transfer_id.clone(),
+                    TransferIn {
+                        transfer_id: transfer_id.clone(),
+                        filename: filename.clone(),
+                        total_blocks: *total_blocks,
+                        src: src.clone(),
+                        dst: dst.clone(),
+                        received: BTreeMap::new(),
+                        complete: false,
+                        saved_path: None,
+                        last_heard: now,
+                    },
+                );
             }
-            st.transfers_in.insert(
-                transfer_id.clone(),
-                TransferIn {
-                    transfer_id: transfer_id.clone(),
-                    filename: filename.clone(),
-                    total_blocks: *total_blocks,
-                    src: src.clone(),
-                    dst: dst.clone(),
-                    received: BTreeMap::new(),
-                    complete: false,
-                    saved_path: None,
-                },
-            );
+            (refused, expired)
+        };
+        self.log_expired(&expired);
+        if let Some(why) = refused {
+            self.log(format!("[{transfer_id}] {why}; ignored"));
+            return;
         }
         self.log(format!(
             "[{transfer_id}] {src} started a transfer: {filename} ({total_blocks} blocks)"
         ));
         let _ = self.events.send(StationEvent::StateChanged);
+    }
+
+    fn log_expired(&self, expired: &[(String, String)]) {
+        for (id, src) in expired {
+            self.log(format!(
+                "[{id}] nothing from {src} for {} min, the unfinished transfer is dropped",
+                INCOMING_IDLE_LIMIT.as_secs() / 60
+            ));
+        }
+        if !expired.is_empty() {
+            let _ = self.events.send(StationEvent::StateChanged);
+        }
     }
 
     fn on_bulk_block(&self, frame: &Frame) {
@@ -911,6 +1023,7 @@ impl<C: Connector> StationShared<C> {
                     return;
                 }
                 t.received.insert(*seq, bytes);
+                t.last_heard = Instant::now();
             }
         }
         let _ = self.events.send(StationEvent::StateChanged);
@@ -921,14 +1034,15 @@ impl<C: Connector> StationShared<C> {
             return;
         };
         let (missing, total, complete_already) = {
-            let st = self.state.lock().unwrap();
-            let Some(t) = st.transfers_in.get(&transfer_id) else {
+            let mut st = self.state.lock().unwrap();
+            let Some(t) = st.transfers_in.get_mut(&transfer_id) else {
                 return;
             };
             // Nor may another station close it, or be sent its status.
             if t.src != src {
                 return;
             }
+            t.last_heard = Instant::now();
             (t.missing_blocks(), t.total_blocks, t.complete)
         };
         if complete_already {
@@ -960,15 +1074,32 @@ impl<C: Connector> StationShared<C> {
                 return;
             };
             t.complete = true;
+            // Taken, not copied: once the file is saved the blocks are not
+            // needed, and kept they would add up with every file received.
+            let received = std::mem::take(&mut t.received);
             let mut buf = Vec::new();
             for seq in 0..t.total_blocks {
-                if let Some(b) = t.received.get(&seq) {
+                if let Some(b) = received.get(&seq) {
                     buf.extend_from_slice(b);
                 }
             }
             (buf, t.filename.clone(), t.src.clone())
         };
         let _ = std::fs::create_dir_all(&self.cfg.received_dir);
+        if let Some(used) =
+            over_budget(&self.cfg.received_dir, data.len() as u64, RECEIVED_DIR_BUDGET)
+        {
+            const MIB: u64 = 1 << 20;
+            self.log(format!(
+                "[{transfer_id}] {filename} not saved: {} already holds {} MiB, and {} MiB \
+                 more would pass the {} MiB it may hold; delete files there to receive more",
+                self.cfg.received_dir.display(),
+                used / MIB,
+                (data.len() as u64).div_ceil(MIB),
+                RECEIVED_DIR_BUDGET / MIB
+            ));
+            return;
+        }
         let name = received_file_name(transfer_id, &filename);
         let out_path = match save_new_file(&self.cfg.received_dir, &name, &data) {
             Ok(p) => p,
@@ -1117,7 +1248,7 @@ impl<C: Connector> StationShared<C> {
                     id: t.transfer_id.clone(),
                     filename: t.filename.clone(),
                     peer: t.src.clone(),
-                    have: t.received.len(),
+                    have: if t.complete { t.total_blocks } else { t.received.len() },
                     total: t.total_blocks,
                     complete: t.complete,
                     arq_round: 0,
@@ -1487,5 +1618,110 @@ mod tests {
         assert!(rx.try_recv().is_err(), "a stranger's status was taken");
         sh.on_bulk_status(status(OWNER)).await;
         assert_eq!(rx.try_recv().unwrap(), Vec::<usize>::new());
+    }
+
+    // ---- what a station holds for other stations' files ---- //
+
+    use super::{
+        INCOMING_IDLE_LIMIT, MAX_FINISHED_INCOMING, MAX_OPEN_INCOMING, MAX_OPEN_INCOMING_BLOCKS,
+        TransferIn, no_room_for, over_budget, prune_incoming,
+    };
+    use crate::netproto::MAX_BULK_BLOCKS;
+    use std::collections::BTreeMap;
+    use tokio::time::Instant;
+
+    fn incoming(id: &str, total_blocks: usize, complete: bool, last_heard: Instant) -> TransferIn {
+        TransferIn {
+            transfer_id: id.into(),
+            filename: "f".into(),
+            total_blocks,
+            src: OWNER.into(),
+            dst: "ALL".into(),
+            received: BTreeMap::new(),
+            complete,
+            saved_path: None,
+            last_heard,
+        }
+    }
+
+    #[test]
+    fn idle_unfinished_and_surplus_finished_transfers_are_dropped() {
+        let t0 = Instant::now();
+        let later = t0 + INCOMING_IDLE_LIMIT + Duration::from_secs(1);
+        let mut map = BTreeMap::new();
+        map.insert("stale".into(), incoming("stale", 3, false, t0));
+        map.insert("fresh".into(), incoming("fresh", 3, false, later));
+        for n in 0..MAX_FINISHED_INCOMING + 5 {
+            let id = format!("done{n:03}");
+            map.insert(id.clone(), incoming(&id, 1, true, t0 + Duration::from_secs(n as u64)));
+        }
+        let expired = prune_incoming(&mut map, later);
+        assert_eq!(expired, vec![("stale".to_string(), OWNER.to_string())]);
+        assert!(map.contains_key("fresh"));
+        assert_eq!(map.values().filter(|t| t.complete).count(), MAX_FINISHED_INCOMING);
+        // The oldest finished ones went; idle finished ones are not "expired".
+        assert!(!map.contains_key("done004") && map.contains_key("done005"));
+    }
+
+    #[test]
+    fn new_transfers_are_refused_past_the_count_and_block_caps() {
+        let now = Instant::now();
+        let mut map = BTreeMap::new();
+        for n in 0..MAX_OPEN_INCOMING {
+            assert_eq!(no_room_for(&map, "new", 1), None, "transfer {n}");
+            map.insert(format!("t{n}"), incoming(&format!("t{n}"), 1, false, now));
+        }
+        assert!(no_room_for(&map, "new", 1).is_some());
+        // The one being replaced does not count against its replacement, and
+        // finished ones do not count at all.
+        assert_eq!(no_room_for(&map, "t0", 1), None);
+        map.values_mut().for_each(|t| t.complete = true);
+        assert_eq!(no_room_for(&map, "new", 1), None);
+
+        let mut map = BTreeMap::new();
+        let full = MAX_OPEN_INCOMING_BLOCKS / MAX_BULK_BLOCKS;
+        for n in 0..full {
+            map.insert(format!("t{n}"), incoming(&format!("t{n}"), MAX_BULK_BLOCKS, false, now));
+        }
+        assert!(no_room_for(&map, "new", 1).is_some());
+    }
+
+    /// A finished transfer keeps none of its blocks, and still shows as whole.
+    #[tokio::test]
+    async fn a_saved_transfer_lets_go_of_its_blocks() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = quiet_station(dir.path()).await;
+        let sh = &st.shared;
+        sh.handle_frame(meta(OWNER, "t1", "a.txt", 2)).await;
+        sh.handle_frame(block(OWNER, "t1", 0, b"ab")).await;
+        sh.handle_frame(block(OWNER, "t1", 1, b"cd")).await;
+        sh.on_bulk_end(end(OWNER, "t1")).await;
+        let t = sh.state.lock().unwrap().transfers_in["t1"].clone();
+        assert!(t.complete && t.received.is_empty());
+        assert_eq!(std::fs::read(t.saved_path.unwrap()).unwrap(), b"abcd");
+        let snap = sh.snapshot();
+        assert_eq!((snap.transfers_in[0].have, snap.transfers_in[0].total), (2, 2));
+    }
+
+    /// Past the cap, a station's BULK_META is ignored and its blocks with it.
+    #[tokio::test]
+    async fn a_flood_of_announcements_is_capped() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = quiet_station(dir.path()).await;
+        let sh = &st.shared;
+        for n in 0..MAX_OPEN_INCOMING + 3 {
+            sh.handle_frame(meta(OTHER, &format!("f{n}"), "x", 2)).await;
+            sh.handle_frame(block(OTHER, &format!("f{n}"), 0, b"zz")).await;
+        }
+        assert_eq!(sh.state.lock().unwrap().transfers_in.len(), MAX_OPEN_INCOMING);
+    }
+
+    #[test]
+    fn the_receive_folder_stops_at_its_budget() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a"), [0u8; 600]).unwrap();
+        std::fs::create_dir(dir.path().join("sub")).unwrap();
+        assert_eq!(over_budget(dir.path(), 400, 1000), None);
+        assert_eq!(over_budget(dir.path(), 401, 1000), Some(600));
     }
 }
