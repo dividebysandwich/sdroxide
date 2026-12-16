@@ -1580,7 +1580,7 @@ settings-radio-receiver-address = Empfängeradresse
 settings-radio-where-receiver-serves-web-page =
     Wo der Empfänger seine Webseite bereitstellt: eine Adresse oder eine Adresse und ein Port. Der Port ist standardmäßig 8073, dem eigenen Port eines KiwiSDR.
 
-    Beachten Sie, dass ein Empfänger, der über den Proxy des Projekts erreicht wird (etwas.proxy.kiwisdr.com — fast die Hälfte der öffentlichen), stattdessen auf Port 80 antwortet, daher ausdrücklich angeben. Einen Empfänger aus „Öffentliche SDRs“ zu wählen, füllt das richtig aus.
+    Empfänger hinter dem Proxy des KiwiSDR-Projekts (etwas.proxy.kiwisdr.com) werden abgelehnt: Das Projekt sperrt die Adresse von Apps, die sich darüber verbinden. Einen Empfänger aus „Öffentliche SDRs“ zu wählen, füllt das richtig aus.
 
     Wirkt nach Übernehmen.
 settings-radio-host-host-port-e-g-3 = Host oder Host:Port, z. B. kiwi.example.org:8073

@@ -1547,8 +1547,6 @@ settings-radio-receiver-address = Endereço do receptor
 settings-radio-where-receiver-serves-web-page =
     Onde o receptor serve a página web dele: um endereço, ou um endereço e porta. A porta padrão é 8073, que é a do próprio KiwiSDR.
 
-    Atenção: um receptor acessado pelo proxy do projeto (algo.proxy.kiwisdr.com — quase metade dos públicos) responde na porta 80, então informe-a explicitamente. Escolher um receptor em "SDRs públicos" preenche isto corretamente.
-
     Tem efeito em Aplicar.
 settings-radio-host-host-port-e-g-3 = host ou host:porta, ex.: kiwi.example.org:8073
 settings-radio-password = Senha

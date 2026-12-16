@@ -123,6 +123,7 @@ impl KiwiStatus {
 /// Its `/status` page answers the same thing for the cost of a GET.
 pub fn probe(address: &str, timeout: Duration) -> Result<KiwiStatus> {
     let (host, port) = net::split_addr(address)?;
+    net::refuse_proxy(&host)?;
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_connect(Some(timeout))
         .timeout_global(Some(timeout))

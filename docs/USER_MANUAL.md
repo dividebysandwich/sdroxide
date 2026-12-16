@@ -13911,10 +13911,14 @@ A **KiwiSDR**, or the Web-888 board its listing calls a KiwiSDR 2 — the ~870
 0–30 MHz receivers published on `rx.kiwisdr.com`, and any private one running
 the same firmware. Receive only.
 
-Give it an address and press **Apply / reconnect**. The port defaults to 8073,
-but a receiver reached through the project's own proxy — at a
-`something.proxy.kiwisdr.com` address, which is nearly half the public ones —
-answers on **80** instead, so give the port explicitly.
+Give it an address and press **Apply / reconnect**. The port defaults to 8073.
+
+Receivers reached only through the KiwiSDR project's own proxy — a
+`something.proxy.kiwisdr.com` address, a large share of the public ones — are
+left out of the public SDR list, and sdroxide refuses to connect to one. The
+project pays for that proxy and bans the address of anyone who uses it from an
+app, for a day at a time. A receiver that answers with "forbidden" or "too many
+requests" is not retried either.
 
 - **Password** is the receiver's *user* password where its operator set one.
   Blank on almost every public receiver, and not the admin password.
@@ -19257,7 +19261,10 @@ demodulators, same digital modes, same logbook. Two networks are covered, and
 a third is listed but not yet reachable.
 
 **KiwiSDR and Web-888** (the board its own listing calls "KiwiSDR 2") are the
-0–30 MHz receivers, about 870 of them online. **SpyServer** is Airspy's own
+0–30 MHz receivers, about 870 of them online. Those reachable only through the
+KiwiSDR project's proxy (`*.proxy.kiwisdr.com`) are left out: the project bans
+apps that connect through it (see [6.2.19](#6219-kiwisdr--web-888-network-receivers)).
+**SpyServer** is Airspy's own
 server and the several that speak its protocol, about 230 online, mostly
 VHF/UHF dongles.
 

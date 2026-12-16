@@ -1540,8 +1540,6 @@ settings-radio-receiver-address = Alıcı adresi
 settings-radio-where-receiver-serves-web-page =
     Alıcının web sayfasını sunduğu yer: bir adres ya da bir adres ve bağlantı noktası. Bağlantı noktası varsayılan olarak 8073'tür; bu, bir KiwiSDR'ın kendi varsayılanıdır.
 
-    Proje vekili üzerinden erişilen bir alıcının (something.proxy.kiwisdr.com — kamuya açık olanların neredeyse yarısı) bunun yerine 80 numaralı bağlantı noktasında yanıt verdiğini unutmayın; bu yüzden açıkça belirtin. “Public SDRs”tan bir alıcı seçmek bunu doğru doldurur.
-
     Uygula ile etkinleşir.
 settings-radio-host-host-port-e-g-3 = ana makine ya da ana makine:bağlantı noktası, örn. kiwi.example.org:8073
 settings-radio-password = Parola

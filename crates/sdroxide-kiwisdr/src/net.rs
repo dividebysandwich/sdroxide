@@ -146,6 +146,8 @@ fn connect(host: &str, port: u16, path: &str) -> Result<WebSocket<TcpStream>> {
 }
 
 fn connect_hop(host: &str, port: u16, path: &str, hops: u8) -> Result<WebSocket<TcpStream>> {
+    // Checked on every hop, so a redirect cannot lead there either.
+    refuse_proxy(host)?;
     let sockaddr = (host, port)
         .to_socket_addrs()
         .map_err(|e| Error::Net(format!("resolve {host}:{port}: {e}")))?
@@ -188,14 +190,15 @@ fn connect_hop(host: &str, port: u16, path: &str, hops: u8) -> Result<WebSocket<
             }
             Err(e) => {
                 let msg = e.to_string();
-                // Nearly half the public receivers are reached through the
-                // project's own reverse proxy, and that is what it answers for
-                // one whose owner has switched it off. "404" would send an
-                // operator hunting for a wrong address.
-                if host.contains("proxy.kiwisdr.com") && msg.contains("404") {
-                    return Err(Error::Refused(
-                        "this receiver is listed but not currently online".into(),
-                    ));
+                // A receiver that answers 403 or 429 has said no, or to slow
+                // down: retrying at once only makes it worse.
+                if let HandshakeError::Failure(tungstenite::Error::Http(resp)) = &e
+                    && matches!(resp.status().as_u16(), 403 | 429)
+                {
+                    return Err(Error::Refused(format!(
+                        "the receiver refused the connection ({})",
+                        resp.status()
+                    )));
                 }
                 return Err(Error::Net(format!("WebSocket handshake failed: {msg}")));
             }
@@ -205,6 +208,20 @@ fn connect_hop(host: &str, port: u16, path: &str, hops: u8) -> Result<WebSocket<
         .set_read_timeout(Some(POLL))
         .map_err(|e| Error::Net(format!("set read timeout: {e}")))?;
     Ok(ws)
+}
+
+/// Refuse a receiver behind the KiwiSDR project's proxy: the project bans the
+/// address of anyone who reaches it through the proxy with an app, for a day
+/// at a time (#1069). A refusal, so it is never retried.
+pub(crate) fn refuse_proxy(host: &str) -> Result<()> {
+    if sdroxide_types::publicsdr::is_kiwi_proxy(host) {
+        return Err(Error::Refused(
+            "this receiver is behind the KiwiSDR proxy (*.proxy.kiwisdr.com), which bans the \
+             address of apps that connect through it — use a receiver with its own address"
+                .into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Send one `SET` line, ignoring a socket that has already gone: the read side

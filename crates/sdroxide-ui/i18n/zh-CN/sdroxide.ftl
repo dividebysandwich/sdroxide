@@ -1518,8 +1518,6 @@ settings-radio-receiver-address = 接收机地址
 settings-radio-where-receiver-serves-web-page =
     接收机提供其网页的位置：一个地址，或一个地址加端口。端口默认为 8073，即 KiwiSDR 自身的默认端口。
 
-    请注意，通过本项目代理（something.proxy.kiwisdr.com——约占公共接收机的近一半）连接的接收机，改为在 80 端口上应答，因此请明确填写端口。从“公共 SDR”中选择接收机会正确地自动填入。
-
     在“应用”后生效。
 settings-radio-host-host-port-e-g-3 = 主机或 主机:端口，例如 kiwi.example.org:8073
 settings-radio-password = 密码

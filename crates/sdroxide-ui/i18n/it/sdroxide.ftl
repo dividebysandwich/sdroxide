@@ -1551,8 +1551,6 @@ settings-radio-receiver-address = Indirizzo del ricevitore
 settings-radio-where-receiver-serves-web-page =
     Dove il ricevitore serve la sua pagina web: un indirizzo, oppure un indirizzo e una porta. La porta predefinita è 8073, quella di un KiwiSDR.
 
-    Tieni presente che un ricevitore raggiunto tramite il proxy del progetto (qualcosa.proxy.kiwisdr.com — quasi la metà di quelli pubblici) risponde invece sulla porta 80, quindi indicala esplicitamente. Scegliere un ricevitore da "SDR pubblici" compila questo campo correttamente.
-
     Ha effetto con Applica.
 settings-radio-host-host-port-e-g-3 = host o host:porta, ad es. kiwi.example.org:8073
 settings-radio-password = Password

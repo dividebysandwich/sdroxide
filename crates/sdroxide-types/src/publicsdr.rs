@@ -648,6 +648,24 @@ pub fn parse_sdr_list_directory(json: &str) -> Result<Vec<PublicSdrEntry>, Strin
 /// for a directory listing.
 pub const KIWI_IQ_RATE_HZ: f64 = 12_000.0;
 
+/// Whether `addr` (`host`, `host:port`, or a URL) is a KiwiSDR reached through
+/// the project's reverse proxy, `*.proxy.kiwisdr.com`.
+///
+/// sdroxide neither lists nor opens those (#1069). The proxy is paid for by
+/// the KiwiSDR project, which bans the address of anyone using an app to
+/// connect through it — for a day at a time — and was banning sdroxide users
+/// for it.
+pub fn is_kiwi_proxy(addr: &str) -> bool {
+    let rest = addr.trim().split_once("://").map_or(addr.trim(), |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = match authority.rsplit_once(':') {
+        Some((h, p)) if p.bytes().all(|b| b.is_ascii_digit()) => h,
+        _ => authority,
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    host == "proxy.kiwisdr.com" || host.ends_with(".proxy.kiwisdr.com")
+}
+
 /// `http://host:8073` → `host:8073`, `http://x.proxy.kiwisdr.com` → `…:80`.
 ///
 /// The port is always made explicit. Nearly half the public Kiwis are reached
@@ -871,6 +889,21 @@ var kiwisdr_com =
 	},
 ]
 ;"#;
+
+    #[test]
+    fn a_proxied_kiwi_is_recognised_however_it_is_written() {
+        for a in [
+            "22033.proxy.kiwisdr.com:80",
+            "22033.proxy.kiwisdr.com",
+            "http://22848.PROXY.kiwisdr.com:8073/kiwi/1/SND",
+            "ws://1.proxy.kiwisdr.com.",
+        ] {
+            assert!(is_kiwi_proxy(a), "{a}");
+        }
+        for a in ["porky.dahlbros.net:8073", "kiwisdr.com", "proxy.kiwisdr.com.example.org:80"] {
+            assert!(!is_kiwi_proxy(a), "{a}");
+        }
+    }
 
     #[test]
     fn the_javascript_wrapper_and_trailing_comma_are_handled() {

@@ -1520,8 +1520,6 @@ settings-radio-receiver-address = 受信機のアドレス
 settings-radio-where-receiver-serves-web-page =
     受信機がウェブページを提供している場所です。アドレス、またはアドレスとポートです。ポートの既定値は 8073 で、これは KiwiSDR 自身の既定値です。
 
-    プロジェクトのプロキシ（something.proxy.kiwisdr.com。公開されているものの約半分）経由で到達する受信機は、代わりにポート 80 で応答します。そのため、明示的に指定してください。「Public SDRs」から受信機を選ぶと、ここは正しく入力されます。
-
     適用で有効になります。
 settings-radio-host-host-port-e-g-3 = ホストまたはホスト:ポート。例：kiwi.example.org:8073
 settings-radio-password = パスワード

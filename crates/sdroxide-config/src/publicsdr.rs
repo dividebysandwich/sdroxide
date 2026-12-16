@@ -140,6 +140,11 @@ pub fn public_sdr_directory(refresh: bool) -> PublicSdrDirectory {
             out.notes.push(n);
         }
     }
+    // Receivers behind the KiwiSDR project's proxy are not offered: the
+    // project bans the address of any app user who connects through it
+    // (#1069). Here rather than in the parser, so a cached file and another
+    // directory's copy of the same receiver are dropped as well.
+    out.entries.retain(|e| !publicsdr::is_kiwi_proxy(&e.address));
     // Steadiest order there is: the receiver an operator saw yesterday is in
     // the same place today, whatever the user counts have done.
     out.entries.sort_by(|a, b| {

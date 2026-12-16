@@ -1623,7 +1623,7 @@ settings-radio-receiver-address = Receiver address
 settings-radio-where-receiver-serves-web-page =
     Where the receiver serves its web page: an address, or an address and port. The port defaults to 8073, which is a KiwiSDR's own.
 
-    Note that a receiver reached through the project's proxy (something.proxy.kiwisdr.com — nearly half the public ones) answers on port 80 instead, so give it explicitly. Picking a receiver from "Public SDRs" fills this in correctly.
+    Receivers behind the KiwiSDR project's proxy (something.proxy.kiwisdr.com) are refused: the project bans the address of apps that connect through it. Picking a receiver from "Public SDRs" fills this in correctly.
 
     Takes effect on Apply.
 settings-radio-host-host-port-e-g-3 = host or host:port, e.g. kiwi.example.org:8073
