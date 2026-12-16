@@ -2480,7 +2480,7 @@ fn signal_width_hz(mode: Mode, cfg: &sdroxide_types::DigiConfig) -> f64 {
         Mode::Mt63 => f64::from(cfg.mt63_mode.bandwidth_hz()),
         Mode::DominoEx => f64::from(cfg.domino_mode.bandwidth_hz()),
         Mode::Thor => f64::from(cfg.thor_mode.bandwidth_hz()),
-        Mode::Hell => f64::from(cfg.hell_variant.bandwidth_hz()),
+        Mode::Hell => cfg.hell_variant.bandwidth_hz(),
         Mode::Rtty => f64::from(cfg.rtty_shift_hz) + 2.0 * f64::from(cfg.rtty_baud),
         Mode::Psk if cfg.psk_coded != PskCoded::Off => cfg.psk_coded.bandwidth_hz(),
         Mode::Psk => 2.0 * cfg.psk_speed.baud(),

@@ -724,14 +724,14 @@ impl QsoMachine {
             // A Hound is exempt: a Fox is *always* working somebody, and a Hound
             // that stood down each time would never be answered at all. So is an
             // operator who switched the hold off and keeps calling regardless.
-            if let Some(other) = other.filter(|_| !hound && self.cfg.hold_when_dx_busy) {
-                if matches!(self.step, QsoStep::TxGrid | QsoStep::TxReport | QsoStep::TxRReport) {
-                    self.note_working(from, other);
-                    self.step = QsoStep::WaitCq;
-                    self.deadline_utc = now_utc + WAIT_CQ_S;
-                    changed = true;
-                    continue;
-                }
+            if let Some(other) = other.filter(|_| !hound && self.cfg.hold_when_dx_busy)
+                && matches!(self.step, QsoStep::TxGrid | QsoStep::TxReport | QsoStep::TxRReport)
+            {
+                self.note_working(from, other);
+                self.step = QsoStep::WaitCq;
+                self.deadline_utc = now_utc + WAIT_CQ_S;
+                changed = true;
+                continue;
             }
 
             if !to_me {

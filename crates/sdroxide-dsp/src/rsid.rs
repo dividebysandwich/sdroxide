@@ -694,8 +694,8 @@ impl Codes {
             .collect();
         let mut index: [std::collections::HashMap<u32, Vec<u16>>; PARTS] = Default::default();
         let mut present: [Vec<u64>; PARTS] = Default::default();
-        for p in 0..PARTS {
-            present[p] = vec![0; (1 << (4 * PART_LEN)) / 64];
+        for slot in &mut present {
+            *slot = vec![0; (1 << (4 * PART_LEN)) / 64];
         }
         for (n, (_, tones)) in list.iter().enumerate() {
             for p in 0..PARTS {
@@ -898,7 +898,7 @@ fn hamming(n: usize) -> Vec<f64> {
 fn smooth_len(target: f64) -> usize {
     let smooth = |mut n: usize| {
         for p in [2, 3, 5, 7] {
-            while n % p == 0 {
+            while n.is_multiple_of(p) {
                 n /= p;
             }
         }
@@ -1336,8 +1336,10 @@ mod fldigi_recordings {
         let rate = u32::from_le_bytes(b[24..28].try_into().unwrap()) as f64;
         let data = b.windows(4).position(|w| w == b"data").unwrap() + 8;
         let s = b[data..]
-            .chunks_exact(2)
-            .map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0)
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| i16::from_le_bytes(*c) as f32 / 32768.0)
             .collect();
         (rate, s)
     }
