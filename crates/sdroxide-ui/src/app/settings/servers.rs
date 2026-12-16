@@ -28,16 +28,18 @@ pub(in crate::app) struct TciServerStatus {
     pub(in crate::app) client_error: Option<String>,
 }
 
-/// One radio of this station as the TCI server section's picker shows it.
+/// One radio of this station as the TCI and rigctld server sections' pickers
+/// show it.
 ///
-/// The server is per radio — each engine binds its own, from its own
-/// `tciserver.json` — so the page edits the server of the radio whose dialog
-/// it is, and the picker moves the dialog to another radio rather than
-/// editing that radio's file from here.
+/// Both servers are per radio — each engine binds its own, from its own
+/// `tciserver.json` and `rigctld.json` — so the page edits the servers of the
+/// radio whose dialog it is, and the picker moves the dialog to another radio
+/// rather than editing that radio's file from here.
 pub(in crate::app) struct TciRadio {
     pub(in crate::app) id: u32,
     pub(in crate::app) name: String,
     pub(in crate::app) tci: Option<crate::app::TciBrief>,
+    pub(in crate::app) rigctld: Option<crate::app::TciBrief>,
     /// The radio whose server this page edits.
     pub(in crate::app) own: bool,
 }
@@ -48,6 +50,17 @@ pub(in crate::app) fn tci_port_holders(port: u16, radios: &[TciRadio]) -> Vec<&s
     radios
         .iter()
         .filter(|r| !r.own && r.tci.is_some_and(|b| b.enabled && b.port == port))
+        .map(|r| r.name.as_str())
+        .collect()
+}
+
+/// The other radios whose rigctld server is switched on at `port` — the
+/// second to bind it fails, and the first holds it whatever this radio's own
+/// switch says (#1056).
+pub(in crate::app) fn rigctld_port_holders(port: u16, radios: &[TciRadio]) -> Vec<&str> {
+    radios
+        .iter()
+        .filter(|r| !r.own && r.rigctld.is_some_and(|b| b.enabled && b.port == port))
         .map(|r| r.name.as_str())
         .collect()
 }
@@ -68,7 +81,13 @@ pub(in crate::app) fn first_free_tci_port(radios: &[TciRadio]) -> u16 {
 // Why: HDZ 2026-11-15: "der Status aus ist in den Namen gerutscht" — "RX-888 · aus"
 //      read as if the radio were called that; the port moved to the tooltip.
 fn tci_chip_text(r: &TciRadio) -> String {
-    match r.tci {
+    server_chip_text(r, r.tci)
+}
+
+/// A picker chip's text for either server: the radio's name behind its
+/// server's mark.
+fn server_chip_text(r: &TciRadio, brief: Option<crate::app::TciBrief>) -> String {
+    match brief {
         Some(b) if b.enabled && b.failed => tr!("settings-servers-tci-radio-failed", name = r.name),
         Some(b) if b.enabled => tr!("settings-servers-tci-radio-on", name = r.name),
         Some(_) => tr!("settings-servers-tci-radio-off", name = r.name),
@@ -224,14 +243,58 @@ pub(in crate::app) fn settings_wsjtx_tab(
     }
 }
 
+/// First tooltip line of a radio's chip in the rigctld picker.
+fn rigctld_chip_state(r: &TciRadio) -> Option<String> {
+    let b = r.rigctld?;
+    Some(if b.enabled && b.failed {
+        tr!("settings-servers-rigctld-radio-state-failed", port = b.port.to_string())
+    } else if b.enabled {
+        tr!("settings-servers-rigctld-radio-state-on", port = b.port.to_string())
+    } else {
+        tr!("settings-servers-rigctld-radio-state-off")
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(in crate::app) fn settings_rigctld_tab(
     ui: &mut egui::Ui,
     cfg: &mut sdroxide_types::RigctldConfig,
     seeded: bool,
     status: &Option<TciServerStatus>,
+    radios: &[TciRadio],
     apply: &mut bool,
+    requests: &mut Vec<crate::app::RadioTabRequest>,
 ) {
     use sdroxide_types::RigctldConfig;
+
+    // Which radio's server this is, as for TCI below: each radio binds its
+    // own, and without the picker a radio's server that was switched on
+    // elsewhere held 4532 while this page said "Not running" (#1056).
+    if radios.len() > 1 {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(tr!("settings-servers-tci-radio")).strong());
+            for r in radios {
+                let mut text = RichText::new(server_chip_text(r, r.rigctld)).size(12.5);
+                if r.own {
+                    text = text.strong().color(crate::theme::INK_ON_CYAN());
+                }
+                let action = if r.own {
+                    tr!("settings-servers-rigctld-radio-own-tip")
+                } else {
+                    tr!("settings-servers-tci-radio-other-tip")
+                };
+                let tip = match rigctld_chip_state(r) {
+                    Some(state) => format!("{state}\n{action}"),
+                    None => action,
+                };
+                let chip = crate::chrome::chip(ui, r.own, text).on_hover_text(tip);
+                if chip.clicked() && !r.own {
+                    requests.push(crate::app::RadioTabRequest::FocusServers(r.id));
+                }
+            }
+        });
+        ui.add_space(6.0);
+    }
 
     ui.label(
         RichText::new(tr!("settings-servers-hamlib-rigctld-server"))
@@ -293,6 +356,20 @@ pub(in crate::app) fn settings_rigctld_tab(
         )
         .on_hover_text(tr!("settings-servers-off-refuses-every-key-request"));
     });
+
+    // Two radios on one port: the second to bind fails.
+    let holders = rigctld_port_holders(cfg.port, radios);
+    if cfg.enabled && !holders.is_empty() {
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new(tr!(
+                "settings-servers-rigctld-port-taken",
+                port = cfg.port.to_string(),
+                radios = holders.join(", ")
+            ))
+            .color(Color32::from_rgb(230, 170, 60)),
+        );
+    }
 
     // Same hazard as TCI: the protocol has no authentication at all.
     if cfg.enabled && cfg.is_open_to_network() {
@@ -903,6 +980,7 @@ mod tci_port_tests {
             id,
             name: name.into(),
             tci: tci.map(|(enabled, port)| TciBrief { enabled, port, failed: false }),
+            rigctld: None,
             own,
         }
     }
@@ -921,6 +999,24 @@ mod tci_port_tests {
         // The radio being edited never clashes with itself.
         let alone = [radio(11, "RSP1a", Some((true, 50001)), true)];
         assert!(tci_port_holders(50001, &alone).is_empty());
+    }
+
+    /// The rigctld server is per radio too (#1056): another radio's server
+    /// that is on holds its port; this radio's own never clashes with itself.
+    #[test]
+    fn a_rigctld_port_is_taken_only_by_another_radio_whose_server_is_on() {
+        let rig = |id, name, on, port, own| TciRadio {
+            rigctld: Some(TciBrief { enabled: on, port, failed: false }),
+            ..radio(id, name, None, own)
+        };
+        let radios = [
+            rig(0, "G90", true, 4532, false),
+            rig(11, "HERMES", false, 4532, true),
+            rig(12, "GMX", false, 4534, false),
+        ];
+        assert_eq!(rigctld_port_holders(4532, &radios), vec!["G90"]);
+        assert!(rigctld_port_holders(4534, &radios).is_empty());
+        assert!(rigctld_port_holders(4533, &radios).is_empty());
     }
 
     #[test]

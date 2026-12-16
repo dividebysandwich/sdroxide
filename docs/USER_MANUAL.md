@@ -15221,7 +15221,13 @@ extra daemon, no serial cable and no virtual COM port pair.
 
 The status line shows whether the server is listening, on which address, and how
 many clients are connected. Press **APPLY** to save and (re)bind. If the bind
-fails on 4532, the usual cause is a real `rigctld` already running.
+fails on 4532, the usual cause is a real `rigctld` already running — or, with
+several radios, another radio's own rigctld server. Each radio has its own, so
+with more than one radio the section starts with a **Radio:** picker, like the
+TCI server's: ● marks a radio whose server is on, ○ one whose server is off,
+⚠ one whose server failed to bind, and clicking a radio moves the dialog to its
+Servers page. A port another radio's server already holds is flagged before you
+press APPLY.
 
 Supported: frequency, mode and passband, PTT, VFO A/B and split (including split
 frequency and mode), RIT and XIT, the `RFPOWER` / `AF` / `MICGAIN` / `STRENGTH`

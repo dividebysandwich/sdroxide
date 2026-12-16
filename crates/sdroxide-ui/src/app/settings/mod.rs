@@ -3562,12 +3562,15 @@ impl SdroxideApp {
                 self.input.last_tmate2.clone(),
             ),
             SettingsTab::Servers => {
+                let radios = self.tci_radios();
                 settings_rigctld_tab(
                     ui,
                     io.rigctld_edit,
                     self.rigctld_seeded,
                     &self.rigctld_status,
+                    &radios,
                     io.rigctld_apply,
+                    io.radio_tabs,
                 );
                 ui.add_space(12.0);
                 ui.separator();
@@ -3578,7 +3581,7 @@ impl SdroxideApp {
                     self.tci_srv_seeded,
                     self.tci_srv_cfg.as_ref(),
                     &self.tci_srv_status,
-                    &self.tci_radios(),
+                    &radios,
                     io.tci_srv_apply,
                     io.radio_tabs,
                 );
@@ -4004,6 +4007,7 @@ impl SdroxideApp {
                     // This radio's own from this tab, current this frame; the
                     // others as the shell last published them.
                     tci: if own { self.tci_brief() } else { c.tci },
+                    rigctld: if own { self.rigctld_brief() } else { c.rigctld },
                     own,
                 }
             })

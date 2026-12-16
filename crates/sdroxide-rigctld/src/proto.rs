@@ -346,9 +346,8 @@ const ARGLESS: &str = "fmtvsixjz_1";
 fn argless_run(rest: &str) -> Option<impl Iterator<Item = &str>> {
     let n = rest.chars().filter(|c| !c.is_whitespace()).count();
     let all = rest.chars().all(|c| c.is_whitespace() || ARGLESS.contains(c));
-    (n > 1 && all).then(|| {
-        rest.split_whitespace().flat_map(|w| (0..w.len()).map(move |i| &w[i..i + 1]))
-    })
+    (n > 1 && all)
+        .then(|| rest.split_whitespace().flat_map(|w| (0..w.len()).map(move |i| &w[i..i + 1])))
 }
 
 /// One command and its arguments.

@@ -497,6 +497,7 @@ impl MultiApp {
                     first_local == Some(t.id)
                 },
                 tci: t.app.tci_brief(),
+                rigctld: t.app.rigctld_brief(),
             })
             .collect()
     }

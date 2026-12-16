@@ -14108,7 +14108,10 @@ impl Engine {
                 // operator with a bare "address in use".
                 warn!("rigctld server: {e}");
                 let hint = if self.rigctld_cfg.port == 4532 {
-                    format!("{e} — a real rigctld may already own this port")
+                    format!(
+                        "{e} — another radio's rigctld server or a real rigctld may already own \
+                         this port"
+                    )
                 } else {
                     e
                 };

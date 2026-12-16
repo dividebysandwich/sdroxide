@@ -1491,10 +1491,14 @@ pub(crate) struct RadioChip {
     /// for the radio being edited if another radio of the same station holds
     /// it; Settings → Servers reads that off here.
     pub tci: Option<TciBrief>,
+    /// This radio's rigctld server, the same way: each radio binds its own
+    /// from its own `rigctld.json` (#1056).
+    pub rigctld: Option<TciBrief>,
 }
 
-/// One radio's TCI server in a word: whether it is on, on which port, and
-/// whether the engine failed to bind it (the port held by another program).
+/// One radio's TCI or rigctld server in a word: whether it is on, on which
+/// port, and whether the engine failed to bind it (the port held by another
+/// program).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TciBrief {
     pub enabled: bool,
@@ -2686,6 +2690,16 @@ impl SdroxideApp {
     pub(crate) fn tci_brief(&self) -> Option<TciBrief> {
         let cfg = self.tci_srv_cfg.as_ref()?;
         let failed = self.tci_srv_status.as_ref().is_some_and(|s| !s.running && s.error.is_some());
+        Some(TciBrief { enabled: cfg.enabled, port: cfg.port, failed: cfg.enabled && failed })
+    }
+
+    /// This radio's rigctld server for the roster (see [`RadioChip::rigctld`]).
+    pub(crate) fn rigctld_brief(&self) -> Option<TciBrief> {
+        if !self.rigctld_seeded {
+            return None;
+        }
+        let cfg = &self.rigctld_edit;
+        let failed = self.rigctld_status.as_ref().is_some_and(|s| !s.running && s.error.is_some());
         Some(TciBrief { enabled: cfg.enabled, port: cfg.port, failed: cfg.enabled && failed })
     }
 
