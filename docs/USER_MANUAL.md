@@ -11371,6 +11371,11 @@ configured in exactly the same way as one on your desk.
   named for the hardware gain so it is not taken for the demodulator's AGC next
   to it: **LNA MAN**, **LNA SLOW**, **LNA FAST**; a click steps through them in
   that order (Hybrid is set here only).
+  The S-meter takes the receive gain off what it measures, so it reads the
+  level at the antenna: in manual the slider's gain, under an attack mode the
+  gain the AD9361 reports applying (read back five times a second). A meter
+  offset calibrated with version 1.8.1 or older was set against a reading that
+  included the gain, so check it again.
 - **RX gain** — 0–71 dB, applied as you move it. It only reaches the radio when
   the AGC is in manual: in the other modes the AD9361 owns that register and
   refuses the write outright, which is why the slider greys out. A value you set

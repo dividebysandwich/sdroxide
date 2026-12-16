@@ -1861,7 +1861,11 @@ use sdroxide_types::{
 ///
 /// v241: `DigiConfig.hold_when_dx_busy`, appended, switches off the FT8/FT4
 /// stand-down when the station we call is heard working someone else.
-pub const PROTO_VERSION: u16 = 241;
+///
+/// v242: `PlutoConfig` gains `tx_enabled` at its tail. It rides in
+/// `RadioConfig`, which travels whole in `ServerMsg::RadioConfig` and
+/// `Command::SetRadioConfig`, so a v241 peer reads the config out of step.
+pub const PROTO_VERSION: u16 = 242;
 const VERSION_BYTE: u8 = 0x13;
 
 #[derive(Debug, thiserror::Error)]

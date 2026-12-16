@@ -1604,7 +1604,15 @@ const AGC_POLL: Duration = Duration::from_millis(200);
 /// −13 dBm, "S9+60", at 60 dB of AGC gain).
 /// A chain in manual is cleared rather than read: its gain is the operator's,
 /// which [`PlutoRx::rx_gain_db`] already knows without a round trip.
-fn poll_agc_gain(conn: &mut Connection, shared: &Shared, agc_mode: &[String; 2]) {
+///
+/// A read that failed on the transport is handed back: it can leave the
+/// request/reply stream out of step, so the caller redials before the next
+/// real command reads this one's reply.
+fn poll_agc_gain(
+    conn: &mut Connection,
+    shared: &Shared,
+    agc_mode: &[String; 2],
+) -> Result<(), Error> {
     for (chain, mode) in agc_mode.iter().enumerate() {
         let slot = &shared.agc_gain_db[chain];
         if mode == Phy::MANUAL_AGC || (chain > 0 && !shared.phy.rx2_control) {
@@ -1615,9 +1623,13 @@ fn poll_agc_gain(conn: &mut Connection, shared: &Shared, agc_mode: &[String; 2])
             Ok(db) => slot.store(db.to_bits(), Ordering::Relaxed),
             // Not worth more than a debug line: the reading is a refinement,
             // and a stale one is still nearer the truth than none.
-            Err(e) => tracing::debug!("PlutoSDR: AGC gain of chain {chain} not read back: {e}"),
+            Err(e @ (Error::Remote { .. } | Error::Unsupported(_))) => {
+                tracing::debug!("PlutoSDR: AGC gain of chain {chain} not read back: {e}")
+            }
+            Err(e) => return Err(e),
         }
     }
+    Ok(())
 }
 
 /// Owns the control connection and the AD9361.
@@ -1662,7 +1674,12 @@ fn control_thread(
     'ctrl: while shared.alive.load(Ordering::Relaxed) {
         if agc_polled.elapsed() >= AGC_POLL {
             agc_polled = Instant::now();
-            poll_agc_gain(&mut conn, &shared, &agc_mode);
+            if let Err(e) = poll_agc_gain(&mut conn, &shared, &agc_mode)
+                && blind_redials < MAX_BLIND_CTRL_REDIALS
+                && redial_ctrl(&shared, &e, &mut conn)
+            {
+                blind_redials += 1;
+            }
         }
         let msg = match queued.pop_front() {
             Some(m) => m,

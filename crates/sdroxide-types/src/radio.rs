@@ -5457,17 +5457,6 @@ pub struct PlutoConfig {
     /// attenuation. `0` is full output. The default is well down: this is a
     /// transmitter, and a first key-up should not be a surprise.
     pub tx_gain_db: f64,
-    /// Offer the transmitter at all.
-    ///
-    /// On by default, unlike [`HackRfConfig::tx_enabled`]: a Pluto is a
-    /// transceiver by design and every existing `radio.json` has been
-    /// transmit-capable, so a missing field must keep it that way. Off is for a
-    /// Pluto used as a receiver — at a VHF aerial, or as an ADS-B front end —
-    /// where the transmit strip is clutter and a stray PTT a risk. With this off
-    /// the backend publishes no transmit channel, so the engine's own
-    /// capability check refuses to key and the window shows no transmit
-    /// controls. Applies on reconnect.
-    pub tx_enabled: bool,
     /// `rf_port_select` for receive; empty leaves the device's own choice. A
     /// Pluto wires only `A_BALANCED`, but the AD9361 has nine and a custom
     /// board may use another.
@@ -5529,6 +5518,17 @@ pub struct PlutoConfig {
     /// if receive keeps running through the over.
     #[serde(default)]
     pub aux: PlutoAuxConfig,
+    /// Offer the transmitter at all.
+    ///
+    /// On by default, unlike [`HackRfConfig::tx_enabled`]: a Pluto is a
+    /// transceiver by design and every existing `radio.json` has been
+    /// transmit-capable, so a missing field must keep it that way. Off is for a
+    /// Pluto used as a receiver — at a VHF aerial, or as an ADS-B front end —
+    /// where the transmit strip is clutter and a stray PTT a risk. With this off
+    /// the backend publishes no transmit channel, so the engine's own
+    /// capability check refuses to key and the window shows no transmit
+    /// controls. Applies on reconnect.
+    pub tx_enabled: bool,
 }
 
 impl Default for PlutoConfig {
