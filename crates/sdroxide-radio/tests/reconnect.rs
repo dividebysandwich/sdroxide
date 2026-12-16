@@ -97,7 +97,8 @@ impl IqSource for FailedPowerLink {
 
 #[test]
 fn failed_power_command_is_reported_to_the_operator() {
-    let mut h = start_engine(Box::new(FailedPowerLink), caps("power-link"), EngineConfig::default());
+    let mut h =
+        start_engine(Box::new(FailedPowerLink), caps("power-link"), EngineConfig::default());
     let thread = h.thread.take();
     h.cmd_tx.send(Command::SetRigPower(true)).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);

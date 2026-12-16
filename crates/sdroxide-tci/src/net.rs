@@ -189,12 +189,8 @@ impl TciDevice {
         // overlapped receive on expiry, which can surface `WSA_IO_PENDING`
         // (os error 997) or corrupt mid-frame TCP stream state; non-blocking
         // mode returns clean `WouldBlock` without touching the byte stream.
-        ws.get_ref()
-            .set_read_timeout(None)
-            .map_err(|e| TciError::Msg(e.to_string()))?;
-        ws.get_ref()
-            .set_nonblocking(true)
-            .map_err(|e| TciError::Msg(e.to_string()))?;
+        ws.get_ref().set_read_timeout(None).map_err(|e| TciError::Msg(e.to_string()))?;
+        ws.get_ref().set_nonblocking(true).map_err(|e| TciError::Msg(e.to_string()))?;
 
         // Read the status burst until `ready;` (or time out). The burst
         // carries the rig's current settings: the receiver count that decides

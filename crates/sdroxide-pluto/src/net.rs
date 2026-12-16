@@ -1608,11 +1608,7 @@ const AGC_POLL: Duration = Duration::from_millis(200);
 /// A read that failed on the transport is handed back: it can leave the
 /// request/reply stream out of step, so the caller redials before the next
 /// real command reads this one's reply.
-fn poll_agc_gain(
-    conn: &mut Connection,
-    shared: &Shared,
-    agc_mode: &[String; 2],
-) -> Result<()> {
+fn poll_agc_gain(conn: &mut Connection, shared: &Shared, agc_mode: &[String; 2]) -> Result<()> {
     for (chain, mode) in agc_mode.iter().enumerate() {
         let slot = &shared.agc_gain_db[chain];
         if mode == Phy::MANUAL_AGC || (chain > 0 && !shared.phy.rx2_control) {

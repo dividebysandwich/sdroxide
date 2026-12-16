@@ -5525,9 +5525,7 @@ fn engine_thread(
     // map every key-down through `uplink_for` onto the uplink band's edge.
     // The rotator is left off — nothing should turn an antenna at start
     // without the operator asking.
-    if session_restored
-        && let Some(mut cfg) = engine.store.load_sat_lock()
-    {
+    if session_restored && let Some(mut cfg) = engine.store.load_sat_lock() {
         let dial = engine.state.active_freq_hz();
         let on_bird = match cfg.uplink.as_ref() {
             Some(up) => (up.down_lo_hz - 50e3..=up.down_hi_hz + 50e3).contains(&dial),
