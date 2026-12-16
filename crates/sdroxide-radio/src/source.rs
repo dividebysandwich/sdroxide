@@ -1001,9 +1001,10 @@ pub trait IqSource: Send {
     /// Whether receive audio must be silenced while this source is
     /// transmitting, without the receiver being stopped.
     ///
-    /// Only ever true where the transmitter and the receiver are different
-    /// devices, which is the one arrangement where receiving through an over is
-    /// both possible and unwanted: the receiver hears our own transmitter.
+    /// True where receiving through an over is both possible and unwanted:
+    /// a transmitter and receiver that are different devices, where the
+    /// receiver hears our own transmitter, and a full-duplex PlutoSDR whose
+    /// operator asked for silence (`PlutoConfig::mute_on_tx`).
     /// A half-duplex source ([`DeviceCaps::full_duplex`] false) is not read at
     /// all during an over and needs nothing here.
     ///

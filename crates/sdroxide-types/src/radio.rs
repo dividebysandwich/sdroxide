@@ -5497,16 +5497,6 @@ pub struct PlutoConfig {
     /// and what goes on the air is chopped.
     #[serde(default)]
     pub full_duplex: bool,
-    /// Silence the speakers for the length of an over that [`Self::full_duplex`]
-    /// keeps receiving through. Only the speakers: the panadapter, the
-    /// waterfall and the digital-mode decoders still get the receiver, so a
-    /// QO-100 station still sees its own downlink and decodes its own FT8.
-    ///
-    /// Off by default, because hearing the downlink through the over is what
-    /// full duplex is usually turned on for. Nothing to do in half duplex,
-    /// where receive is not read during an over at all.
-    #[serde(default)]
-    pub mute_on_tx: bool,
     /// Which duplex to put the AD9361's enable state machine in. FDD is how a
     /// Pluto boots and what every earlier version of this backend left alone;
     /// TDD is what [`Self::ptt_gpo`] needs, and it rules out
@@ -5539,6 +5529,16 @@ pub struct PlutoConfig {
     /// capability check refuses to key and the window shows no transmit
     /// controls. Applies on reconnect.
     pub tx_enabled: bool,
+    /// Silence the speakers for the length of an over that [`Self::full_duplex`]
+    /// keeps receiving through. Only the speakers: the panadapter, the
+    /// waterfall and the digital-mode decoders still get the receiver, so a
+    /// QO-100 station still sees its own downlink and decodes its own FT8.
+    ///
+    /// Off by default, because hearing the downlink through the over is what
+    /// full duplex is usually turned on for. Nothing to do in half duplex,
+    /// where receive is not read during an over at all.
+    #[serde(default)]
+    pub mute_on_tx: bool,
 }
 
 impl Default for PlutoConfig {
