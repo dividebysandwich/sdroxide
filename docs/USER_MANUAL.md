@@ -4520,6 +4520,9 @@ Click **SETUP** in the QSO area to open the **FT8 / FT4 / FT2 Setup** window:
   opposite the one they were last heard transmitting in, whichever that is; the
   readout beside your transmit offset says which period is actually in use.
 - **Auto-sequence** — advance the QSO automatically (recommended on).
+- **Hold while DX is busy** — stop calling a station heard working someone
+  else and wait for its next CQ (on by default). Switch it off where a DX
+  station answers several callers in turn, and the call keeps going out.
 - **Decode depth** (FT8) — how hard the decoder digs for weak signals hidden
   under stronger ones. The quick single pass is always shown first, so a reply
   is never held up; **Normal** and **Deep** then add a signal-subtraction pass
@@ -4717,7 +4720,8 @@ lets it go. Decoded stations stay on the FT8/FT4 map for ten minutes, fading.
   so it's clear they aren't talking to you, and calling resumes automatically
   when they call CQ again (or come back to you). The hold gives up after five
   minutes. A 73 / RR73 you already owe still goes out, so a finished contact is
-  never dropped unlogged.
+  never dropped unlogged. **Hold while DX is busy** in the setup panel
+  switches this off.
 - **Call CQ:** click **CALL CQ**. When several stations come back in the same
   slot, sdroxide picks which to work first rather than taking whichever decoded
   first: a station already worked this session goes last, among signals of

@@ -979,12 +979,9 @@ impl SdroxideApp {
                             ui.label(tr!("setup-auto-sequence"));
                             changed |= crate::chrome::checkbox(ui, &mut cfg.auto_seq, "").changed();
                             ui.end_row();
-                            ui.label("Hold while DX is busy");
+                            ui.label(tr!("setup-hold-dx-busy"));
                             changed |= crate::chrome::checkbox(ui, &mut cfg.hold_when_dx_busy, "")
-                                .on_hover_text(
-                                    "Stop calling a station heard working someone else and wait \
-                                     for its next CQ. Off: keep sending regardless.",
-                                )
+                                .on_hover_text(tr!("setup-hold-dx-busy-hover"))
                                 .changed();
                             ui.end_row();
                         }
