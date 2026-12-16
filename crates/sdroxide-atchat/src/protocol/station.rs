@@ -783,9 +783,27 @@ impl<C: Connector> StationShared<C> {
     }
 
     async fn on_bulk_status(self: &Arc<Self>, frame: Frame) {
-        let Frame::BulkStatus { transfer_id, missing, .. } = frame else {
+        let Frame::BulkStatus { src, transfer_id, missing, .. } = frame else {
             return;
         };
+
+        // Only the station a transfer went to answers for it. Anyone else's
+        // "nothing missing" would end the ARQ loop early and its list would
+        // make us resend at its bidding. A transfer to ALL has many rightful
+        // receivers, so there any of them may answer.
+        let addressee = {
+            let st = self.state.lock().unwrap();
+            st.transfers_out.get(&transfer_id).map(|t| t.dst.clone())
+        };
+        if let Some(dst) = &addressee
+            && dst != "ALL"
+            && *dst != src
+        {
+            self.log(format!(
+                "[{transfer_id}] status from {src}, but the transfer went to {dst}; ignored"
+            ));
+            return;
+        }
 
         if let Some(tx) = self.status_waiters.lock().unwrap().remove(&transfer_id) {
             let _ = tx.send(missing);
@@ -793,11 +811,7 @@ impl<C: Connector> StationShared<C> {
         }
 
         // No active ARQ loop but we still hold the blocks -> a delayed "carry on".
-        let dst = {
-            let st = self.state.lock().unwrap();
-            st.transfers_out.get(&transfer_id).map(|t| t.dst.clone())
-        };
-        if let Some(dst) = dst
+        if let Some(dst) = addressee
             && !missing.is_empty()
         {
             self.log(format!(
@@ -838,6 +852,22 @@ impl<C: Connector> StationShared<C> {
         }
         {
             let mut st = self.state.lock().unwrap();
+            // A transfer belongs to the station that announced it. Another
+            // station reusing the id may not take it over, and the sender
+            // announcing it again must not throw away the blocks already here.
+            if let Some(t) = st.transfers_in.get(transfer_id) {
+                if t.src != *src {
+                    let owner = t.src.clone();
+                    drop(st);
+                    self.log(format!(
+                        "[{transfer_id}] {src} announced a transfer {owner} already started; ignored"
+                    ));
+                    return;
+                }
+                if t.filename == *filename && t.total_blocks == *total_blocks {
+                    return;
+                }
+            }
             st.transfers_in.insert(
                 transfer_id.clone(),
                 TransferIn {
@@ -859,7 +889,7 @@ impl<C: Connector> StationShared<C> {
     }
 
     fn on_bulk_block(&self, frame: &Frame) {
-        let Frame::BulkBlock { transfer_id, seq, data, crc, .. } = frame else {
+        let Frame::BulkBlock { src, transfer_id, seq, data, crc, .. } = frame else {
             return;
         };
         let Ok(bytes) = crate::netproto::b64d(data) else {
@@ -871,6 +901,10 @@ impl<C: Connector> StationShared<C> {
         {
             let mut st = self.state.lock().unwrap();
             if let Some(t) = st.transfers_in.get_mut(transfer_id) {
+                // Only the station that announced the transfer adds to it.
+                if t.src != *src {
+                    return;
+                }
                 // A block past the announced end is not part of the file and
                 // would only be kept: nothing ever reads it back out.
                 if t.complete || *seq >= t.total_blocks {
@@ -891,6 +925,10 @@ impl<C: Connector> StationShared<C> {
             let Some(t) = st.transfers_in.get(&transfer_id) else {
                 return;
             };
+            // Nor may another station close it, or be sent its status.
+            if t.src != src {
+                return;
+            }
             (t.missing_blocks(), t.total_blocks, t.complete)
         };
         if complete_already {
@@ -1325,5 +1363,129 @@ mod tests {
         let p = save_new_file(&recv, "1a2b3c4d_x.txt", b"evil").unwrap();
         assert_eq!(p.file_name().unwrap(), "1a2b3c4d_x_2.txt");
         assert_eq!(std::fs::read(&target).unwrap(), b"keep");
+    }
+
+    // ---- frames fed straight into a station, as if heard off the air ---- //
+
+    use super::Station;
+    use crate::channel::{ChannelConfig, ChannelCore, InProcConnector};
+    use crate::netproto::{Frame, Mode, b64e, crc32};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    const ME: &str = "DL1ME";
+    const OWNER: &str = "AA1AA";
+    const OTHER: &str = "EV1L";
+
+    async fn quiet_station(dir: &Path) -> Station<InProcConnector> {
+        let core = ChannelCore::spawn(ChannelConfig::default());
+        let cfg = super::StationConfig {
+            beacon_interval: Duration::from_secs(3600),
+            beacon_timeout: Duration::from_secs(3600),
+            lost_timeout: Duration::from_secs(3600),
+            remove_timeout: Duration::from_secs(3600),
+            received_dir: dir.to_path_buf(),
+            ..Default::default()
+        };
+        Station::start(InProcConnector::new(Arc::clone(&core), ME), ME, Mode::Qpsk, cfg)
+            .await
+            .unwrap()
+    }
+
+    fn meta(src: &str, id: &str, name: &str, total: usize) -> Frame {
+        Frame::BulkMeta {
+            src: src.into(),
+            dst: "ALL".into(),
+            transfer_id: id.into(),
+            filename: name.into(),
+            total_blocks: total,
+            total_size: total * crate::netproto::BLOCK_SIZE,
+        }
+    }
+
+    fn block(src: &str, id: &str, seq: usize, data: &[u8]) -> Frame {
+        Frame::BulkBlock {
+            src: src.into(),
+            dst: "ALL".into(),
+            transfer_id: id.into(),
+            seq,
+            data: b64e(data),
+            crc: crc32(data),
+        }
+    }
+
+    fn end(src: &str, id: &str) -> Frame {
+        Frame::BulkEnd { src: src.into(), dst: "ALL".into(), transfer_id: id.into() }
+    }
+
+    /// Another station using a transfer's id can neither rename it, add
+    /// blocks to it nor close it; the station that announced it still can.
+    /// (END and STATUS go to their handlers directly: `handle_frame` spawns
+    /// them, and the test would race the task.)
+    #[tokio::test]
+    async fn only_the_announcing_station_can_change_a_transfer() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = quiet_station(dir.path()).await;
+        let sh = &st.shared;
+
+        sh.handle_frame(meta(OWNER, "t1", "a.txt", 2)).await;
+        sh.handle_frame(block(OWNER, "t1", 0, b"ab")).await;
+
+        sh.handle_frame(meta(OTHER, "t1", "evil.sh", 1)).await;
+        sh.handle_frame(block(OTHER, "t1", 1, b"zz")).await;
+        sh.handle_frame(block(OTHER, "t1", 0, b"zz")).await;
+        sh.on_bulk_end(end(OTHER, "t1")).await;
+        {
+            let s = sh.state.lock().unwrap();
+            let t = &s.transfers_in["t1"];
+            assert_eq!((t.src.as_str(), t.filename.as_str()), (OWNER, "a.txt"));
+            assert_eq!(t.received.len(), 1);
+            assert_eq!(t.received[&0], b"ab");
+            assert!(!t.complete);
+        }
+
+        // The owner announcing it again keeps what has arrived.
+        sh.handle_frame(meta(OWNER, "t1", "a.txt", 2)).await;
+        assert_eq!(sh.state.lock().unwrap().transfers_in["t1"].received.len(), 1);
+
+        sh.handle_frame(block(OWNER, "t1", 1, b"cd")).await;
+        sh.on_bulk_end(end(OWNER, "t1")).await;
+        let saved = sh.state.lock().unwrap().transfers_in["t1"].saved_path.clone().unwrap();
+        assert_eq!(std::fs::read(saved).unwrap(), b"abcd");
+    }
+
+    /// A status for one of our transfers counts only from the station it
+    /// went to.
+    #[tokio::test]
+    async fn only_the_addressee_answers_for_a_transfer() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = quiet_station(dir.path()).await;
+        let sh = &st.shared;
+        sh.state.lock().unwrap().transfers_out.insert(
+            "t9".into(),
+            super::TransferOut {
+                transfer_id: "t9".into(),
+                filename: "x".into(),
+                dst: OWNER.into(),
+                blocks: Default::default(),
+                mode: Mode::Qpsk,
+                arq_round: 0,
+                sent: 0,
+                done: false,
+            },
+        );
+        let (tx, mut rx) = tokio::sync::oneshot::channel();
+        sh.status_waiters.lock().unwrap().insert("t9".into(), tx);
+        let status = |src: &str| Frame::BulkStatus {
+            src: src.into(),
+            dst: ME.into(),
+            transfer_id: "t9".into(),
+            missing: vec![],
+        };
+
+        sh.on_bulk_status(status(OTHER)).await;
+        assert!(rx.try_recv().is_err(), "a stranger's status was taken");
+        sh.on_bulk_status(status(OWNER)).await;
+        assert_eq!(rx.try_recv().unwrap(), Vec::<usize>::new());
     }
 }
