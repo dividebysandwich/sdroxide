@@ -625,6 +625,9 @@ fn dispatch(
                     Some(p) => p.on,
                     None => return out.finish(ENAVAIL, true),
                 },
+                // Read-only: not one of Hamlib's own functions, so a client
+                // asks for it by name, and one that doesn't know it never does.
+                "SCANNING" => st.scanning,
                 "" => return out.finish(EINVAL, true),
                 _ => return out.finish(ENAVAIL, true),
             };
@@ -657,6 +660,8 @@ fn dispatch(
                     }),
                     None => return out.finish(ENAVAIL, false),
                 },
+                // A scan is started and stopped in the scanner, not here.
+                "SCANNING" => return out.finish(ENAVAIL, false),
                 "" => return out.finish(EINVAL, false),
                 _ => return out.finish(ENAVAIL, false),
             }
@@ -1263,6 +1268,24 @@ mod tests {
         assert_eq!(run_with("u NB", &s, &cfg).0, "1\n");
         assert_eq!(run_with("L RFPOWER 0.8", &s, &cfg).1, vec![Command::SetTxDrive(0.8)]);
         assert_eq!(run_with("U NB 0", &s, &cfg).1, vec![Command::SetNoiseBlanker(false)]);
+    }
+
+    /// `SCANNING` says whether the scanner is running (MEM, RANGE or PANO),
+    /// so a client following the dial can leave a scan's steps alone.
+    /// Read-only, with or without the long form.
+    #[test]
+    fn scanning_is_read_only() {
+        let cfg = RigctldConfig::default();
+        assert_eq!(run("u SCANNING").0, "0\n");
+        let s = RigState { scanning: true, ..st() };
+        assert_eq!(run_with("u SCANNING", &s, &cfg).0, "1\n");
+        assert_eq!(run_with("u scanning", &s, &cfg).0, "1\n");
+        assert_eq!(
+            run_with("+\\get_func SCANNING", &s, &cfg).0,
+            "get_func: SCANNING\nFunc Status: 1\nRPRT 0\n"
+        );
+        let (reply, cmds) = run_with("U SCANNING 0", &s, &cfg);
+        assert_eq!((reply.as_str(), cmds.is_empty()), ("RPRT -11\n", true));
     }
 
     /// SQL is the squelch across its own rail — 0 open, 1 closed — and AGC a

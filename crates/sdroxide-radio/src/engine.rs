@@ -6162,6 +6162,8 @@ struct RigDigest {
     rf_gain: Option<(u64, u64, u64)>,
     /// The CW peak filter: on, width and gain by bit pattern — `APF`.
     cw_peak: Option<(bool, u32, u32)>,
+    /// The scanner running — `SCANNING`.
+    scanning: bool,
     ranges: (usize, usize),
 }
 
@@ -6201,6 +6203,7 @@ impl RigDigest {
                 .as_ref()
                 .map(|g| (g.value.to_bits(), g.min.to_bits(), g.max.to_bits())),
             cw_peak: s.cw_peak.map(|p| (p.on, p.width_hz.to_bits(), p.gain_db.to_bits())),
+            scanning: s.scanning,
             ranges: (s.rx_ranges.len(), s.tx_ranges.len()),
         }
     }
@@ -14128,6 +14131,7 @@ impl Engine {
                 value,
             }),
             cw_peak: self.rigctld_cw_peak(),
+            scanning: self.state.scan.running,
             can_tx: self.caps.is_transmit_capable(),
             rx_ranges: self.caps.freq_ranges_rx.clone(),
             tx_ranges: self.caps.freq_ranges_tx.clone(),
@@ -14202,6 +14206,7 @@ impl Engine {
             cw_peak: self
                 .rigctld_cw_peak()
                 .map(|p| (p.on, p.width_hz.to_bits(), p.gain_db.to_bits())),
+            scanning: self.state.scan.running,
             ranges: (self.caps.freq_ranges_rx.len(), self.caps.freq_ranges_tx.len()),
         }
     }
