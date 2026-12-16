@@ -72,6 +72,11 @@ pub struct RigState {
     /// demodulated audio, where the filter does not run, which then has no
     /// `APF` at all.
     pub cw_peak: Option<CwPeak>,
+    /// Whether the scanner (MEM, RANGE or PANO) is running, reported as the
+    /// read-only `SCANNING` function. A scan steps the dial; a client that
+    /// follows the dial can tell those steps from the operator tuning, and
+    /// leave them alone, instead of echoing one back and stopping the scan.
+    pub scanning: bool,
     /// Whether this radio can transmit at all. False empties the TX range list
     /// in `\dump_state`, which makes Hamlib itself refuse to key.
     pub can_tx: bool,
@@ -113,6 +118,7 @@ impl Default for RigState {
             can_decimate: false,
             rf_gain: None,
             cw_peak: None,
+            scanning: false,
             can_tx: false,
             rx_ranges: Vec::new(),
             tx_ranges: Vec::new(),

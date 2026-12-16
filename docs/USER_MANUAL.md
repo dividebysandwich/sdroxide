@@ -15163,7 +15163,9 @@ fails on 4532, the usual cause is a real `rigctld` already running.
 Supported: frequency, mode and passband, PTT, VFO A/B and split (including split
 frequency and mode), RIT and XIT, the `RFPOWER` / `AF` / `MICGAIN` / `STRENGTH`
 / `RF` / `SQL` / `AGC` / `NR` / `APF` levels, the `NB` / `NR` / `ANF` / `MUTE` /
-`APF` functions,
+`APF` functions, the read-only `SCANNING` function (`u SCANNING` answers `1`
+while the scanner runs, PANO included, so a client that follows the dial can
+leave a scan's steps alone),
 the `XCHG` / `CPY` /
 `TOGGLE` / `BAND_UP` / `BAND_DOWN` / `TUNE` VFO operations, and the voice keyer
 (`send_voice_mem 1`…`10`, `stop_voice_mem` — see
