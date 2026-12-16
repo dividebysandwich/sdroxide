@@ -223,6 +223,30 @@ pub fn volume(db: i32) -> String {
 pub fn split_enable(rx: u32, on: bool) -> String {
     format!("split_enable:{rx},{on};")
 }
+/// Hand `text` to the rig's own CW keyer. The radio keys itself for the
+/// length of the message — no `trx:` around it. TCI reserves `:` `,` `;`, so
+/// they travel as `^` `~` `*`, which the rig turns back (the escape ftl/tci
+/// and ExpertSDR's own macro tools use).
+pub fn cw_macros(rx: u32, text: &str) -> String {
+    let text: String = text
+        .chars()
+        .map(|c| match c {
+            ':' => '^',
+            ',' => '~',
+            ';' => '*',
+            c => c,
+        })
+        .collect();
+    format!("cw_macros:{rx},{text};")
+}
+/// Stop a CW message part way through.
+pub fn cw_macros_stop() -> &'static str {
+    "cw_macros_stop;"
+}
+/// The rig keyer's speed, in words per minute.
+pub fn cw_macros_speed(wpm: u32) -> String {
+    format!("cw_macros_speed:{wpm};")
+}
 pub fn tune(rx: u32, on: bool) -> String {
     format!("tune:{rx},{on};")
 }
@@ -374,6 +398,16 @@ pub fn tci_to_mode(s: &str) -> Option<Mode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// CW goes to the rig's keyer with TCI's reserved characters escaped
+    /// (#1054).
+    #[test]
+    fn cw_commands() {
+        assert_eq!(cw_macros(0, "CQ TEST DL1ABC"), "cw_macros:0,CQ TEST DL1ABC;");
+        assert_eq!(cw_macros(0, "5NN, 73; DE:K"), "cw_macros:0,5NN~ 73* DE^K;");
+        assert_eq!(cw_macros_stop(), "cw_macros_stop;");
+        assert_eq!(cw_macros_speed(24), "cw_macros_speed:24;");
+    }
 
     #[test]
     fn commands() {

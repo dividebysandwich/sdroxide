@@ -26,6 +26,10 @@ use crate::device_registry::{DeviceKey, SharedDevice, registry};
 
 /// Panadapter width for an audio-only rig: `CatConfig::audio_bw_hz`'s default.
 const AUDIO_DISPLAY_BW_HZ: f64 = 4000.0;
+/// How much CW text one `cw_macros:` carries. The engine paces the next lot
+/// by the length of this one, so a short chunk keeps an abort or an edit of
+/// the typed-ahead text close to what is on the air.
+const CW_CHUNK: usize = 24;
 
 impl SharedDevice for TciDevice {
     fn is_alive(&self) -> bool {
@@ -315,6 +319,30 @@ impl IqSource for TciSource {
     fn set_tune_drive(&mut self, frac: f64) {
         if let Some(rx) = self.rx.as_ref() {
             rx.set_tune_drive(frac);
+        }
+    }
+
+    // ── CW from the rig's own keyer ──────────────────────────────────────────
+    // A TCI rig in CW keys its own transmitter and ignores the audio stream,
+    // so a keyed sidetone sent there opened PTT and put nothing on the air
+    // (#1054). The panel's keyer hands it text instead, the way ExpertSDR's
+    // own macro tools do.
+    fn cw_text_keying(&self) -> Option<usize> {
+        self.rx.as_ref().is_some_and(TciRx::can_transmit).then_some(CW_CHUNK)
+    }
+    fn send_cw(&mut self, text: &str) {
+        if let Some(rx) = self.rx.as_ref() {
+            rx.send_cw(text);
+        }
+    }
+    fn abort_cw(&mut self) {
+        if let Some(rx) = self.rx.as_ref() {
+            rx.abort_cw();
+        }
+    }
+    fn set_cw_wpm(&mut self, wpm: f32) {
+        if let Some(rx) = self.rx.as_ref() {
+            rx.set_cw_wpm(wpm);
         }
     }
 

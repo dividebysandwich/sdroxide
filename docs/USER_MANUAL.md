@@ -2751,8 +2751,9 @@ radio keyed as MCW audio. A CAT radio sending text through its own keyer has
 nothing a hand key can drive: **KEY** is greyed out there, and says so on hover
 along with the setting that changes it.
 
-> **Transmitting** on an IQ radio (SoapySDR, HPSDR, TCI, SmartSDR) is the
-> keyer building its own sideband signal. On a CAT radio the keyer transmits by
+> **Transmitting** on an IQ radio (SoapySDR, HPSDR, SmartSDR) is the
+> keyer building its own sideband signal. A TCI rig is handed the text for its
+> own keyer instead ([§6.2.4](#624-tci-network-expertsdr3-and-thetis)). On a CAT radio the keyer transmits by
 > the route the **CW keying** setting picks: text handed to the rig's own keyer
 > with the rig in CW, or the keyed tone as audio (MCW) with the rig held on a
 > sideband ([§6.2.2](#622-cat-radios-serial-control--usb-audio)).
@@ -11053,6 +11054,12 @@ the TCI server, which modulates it. Receive reaches 160 MHz and transmit covers
 HF, 6 m and 2 m, so a rig with a VHF section (a SunSDR2 PRO or DX, an MB1) keys
 up on 2 m without a stated TX range; the amateur-band gate keeps you inside your
 region's allocation, and the rig declines anything it cannot do.
+
+CW is the exception to "transmit sends audio": a TCI rig in CW keys its own
+transmitter and ignores the audio stream, so the CW panel hands the text to the
+rig's own keyer (`cw_macros`) at the panel's speed, and the rig keys itself for
+the length of the message. **KEY** (hand keying) is greyed out on a TCI rig for
+the same reason.
 
 **Audio-only TCI servers.** Some radios speak TCI from their own firmware but
 stream no IQ — **OpenX6X00** on a Xiegu X6100 is one. sdroxide notices this
