@@ -996,6 +996,20 @@ impl Store {
         self.save("relay.json", cfg)
     }
 
+    /// The satellite lock this radio was last on, so a restart picks it up
+    /// again (`satlock.json`). `None` — no file, or `null` — after an
+    /// UNLOCK, or when there never was one.
+    pub fn load_sat_lock(&self) -> Option<sdroxide_types::SatLockConfig> {
+        self.load("satlock.json")
+    }
+
+    pub fn save_sat_lock(
+        &self,
+        cfg: Option<&sdroxide_types::SatLockConfig>,
+    ) -> Result<(), ConfigError> {
+        self.save("satlock.json", &cfg)
+    }
+
     pub fn load_wsjtx_config(&self) -> sdroxide_types::WsjtxConfig {
         self.load("wsjtx.json")
     }
