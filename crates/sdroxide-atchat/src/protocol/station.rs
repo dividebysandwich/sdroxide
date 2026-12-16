@@ -14,7 +14,7 @@
 //!   - Master conflict: the alphabetically smaller callsign wins.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex};
@@ -49,22 +49,73 @@ fn new_transfer_id() -> String {
 /// cut down to letters, digits, `-`, `_` and `.`, may not start with a dot,
 /// and is capped in length; what is left can only name a file in the one
 /// directory it is joined to.
+///
+/// The caps are in bytes, not characters: a name of 120 four-byte letters
+/// would pass a character cap and then fail the file system's 255-byte limit.
+/// 16 + 1 + 200 also leaves room for the `_N` that [`save_new_file`] adds.
 fn received_file_name(transfer_id: &str, filename: &str) -> String {
     format!(
         "{}_{}",
         plain_name_part(transfer_id, "transfer", 16),
-        plain_name_part(filename, "file", 120)
+        plain_name_part(filename, "file", 200)
     )
 }
 
-fn plain_name_part(raw: &str, fallback: &str, max_chars: usize) -> String {
-    let cleaned: String = raw
+fn plain_name_part(raw: &str, fallback: &str, max_bytes: usize) -> String {
+    let mut cleaned = String::new();
+    for c in raw
         .chars()
         .map(|c| if c.is_alphanumeric() || matches!(c, '-' | '_' | '.') { c } else { '_' })
-        .take(max_chars)
-        .collect();
+    {
+        if cleaned.len() + c.len_utf8() > max_bytes {
+            break;
+        }
+        cleaned.push(c);
+    }
     let cleaned = cleaned.trim_start_matches('.');
     if cleaned.is_empty() { fallback.to_string() } else { cleaned.to_string() }
+}
+
+/// How many numbered names [`save_new_file`] tries before it gives up.
+const MAX_NAME_TRIES: usize = 1000;
+
+/// Writes `data` to a new file called `name` in `dir`, or `name_2`, `name_3`…
+/// when that is taken, and returns where it went.
+///
+/// It never writes over a file that is already there. The transfer id in the
+/// name comes from the sender, so a sender could otherwise send `1a2b3c4d` +
+/// `qsl-card.jpg` again and quietly replace a file another station sent.
+/// `create_new` is also an exclusive create, so it does not follow a symlink
+/// that happens to sit at the name either.
+fn save_new_file(dir: &Path, name: &str, data: &[u8]) -> std::io::Result<PathBuf> {
+    use std::io::{ErrorKind, Write};
+    for n in 1..=MAX_NAME_TRIES {
+        let path = dir.join(if n == 1 { name.to_string() } else { numbered_name(name, n) });
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut f) => {
+                if let Err(e) = f.write_all(data) {
+                    drop(f);
+                    let _ = std::fs::remove_file(&path);
+                    return Err(e);
+                }
+                return Ok(path);
+            }
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(
+        ErrorKind::AlreadyExists,
+        format!("{name} and {MAX_NAME_TRIES} numbered variants of it are all taken"),
+    ))
+}
+
+/// `name` with `_n` before its extension, so `x.jpg` stays an image: `x_2.jpg`.
+fn numbered_name(name: &str, n: usize) -> String {
+    match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => format!("{stem}_{n}.{ext}"),
+        _ => format!("{name}_{n}"),
+    }
 }
 
 struct StationState {
@@ -880,11 +931,14 @@ impl<C: Connector> StationShared<C> {
             (buf, t.filename.clone(), t.src.clone())
         };
         let _ = std::fs::create_dir_all(&self.cfg.received_dir);
-        let out_path = self.cfg.received_dir.join(received_file_name(transfer_id, &filename));
-        if let Err(e) = std::fs::write(&out_path, &data) {
-            self.log(format!("[{transfer_id}] could not be saved: {e}"));
-            return;
-        }
+        let name = received_file_name(transfer_id, &filename);
+        let out_path = match save_new_file(&self.cfg.received_dir, &name, &data) {
+            Ok(p) => p,
+            Err(e) => {
+                self.log(format!("[{transfer_id}] could not be saved: {e}"));
+                return;
+            }
+        };
         let p = out_path.display().to_string();
         if let Some(t) = self.state.lock().unwrap().transfers_in.get_mut(transfer_id) {
             t.saved_path = Some(p.clone());
@@ -1189,7 +1243,7 @@ impl<C: Connector> Drop for Station<C> {
 
 #[cfg(test)]
 mod tests {
-    use super::received_file_name;
+    use super::{numbered_name, received_file_name, save_new_file};
     use std::path::{Component, Path};
 
     /// Whatever a sender puts in the two fields, the result is one plain file
@@ -1228,5 +1282,48 @@ mod tests {
         assert_eq!(received_file_name("1a2b3c4d", "qsl-card.jpg"), "1a2b3c4d_qsl-card.jpg");
         assert_eq!(received_file_name("1a2b3c4d", "Grüße.txt"), "1a2b3c4d_Grüße.txt");
         assert_eq!(received_file_name("1a2b3c4d", "my file.txt"), "1a2b3c4d_my_file.txt");
+    }
+
+    /// Four-byte letters: a character cap would let 200 of them through as
+    /// 800 bytes, past the 255 a file name may have.
+    #[test]
+    fn a_long_name_fits_the_file_system_with_room_for_a_number() {
+        let name = received_file_name(&"𝔞".repeat(40), &"𝔟".repeat(300));
+        assert!(name.len() <= 16 + 1 + 200, "{} bytes", name.len());
+        assert!(numbered_name(&name, super::MAX_NAME_TRIES).len() <= 255);
+    }
+
+    #[test]
+    fn a_number_goes_before_the_extension() {
+        assert_eq!(numbered_name("1a2b_x.jpg", 2), "1a2b_x_2.jpg");
+        assert_eq!(numbered_name("1a2b_x.tar.gz", 3), "1a2b_x.tar_3.gz");
+        assert_eq!(numbered_name("1a2b_x", 2), "1a2b_x_2");
+    }
+
+    /// The same name twice keeps both files, the first one unchanged.
+    #[test]
+    fn a_second_file_of_the_same_name_does_not_replace_the_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = save_new_file(dir.path(), "1a2b3c4d_qsl.jpg", b"first").unwrap();
+        let b = save_new_file(dir.path(), "1a2b3c4d_qsl.jpg", b"second").unwrap();
+        assert_ne!(a, b);
+        assert_eq!(std::fs::read(&a).unwrap(), b"first");
+        assert_eq!(std::fs::read(&b).unwrap(), b"second");
+        assert_eq!(b.file_name().unwrap(), "1a2b3c4d_qsl_2.jpg");
+    }
+
+    /// A symlink already at the name is not written through.
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_at_the_name_is_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("outside.txt");
+        std::fs::write(&target, b"keep").unwrap();
+        let recv = dir.path().join("recv");
+        std::fs::create_dir(&recv).unwrap();
+        std::os::unix::fs::symlink(&target, recv.join("1a2b3c4d_x.txt")).unwrap();
+        let p = save_new_file(&recv, "1a2b3c4d_x.txt", b"evil").unwrap();
+        assert_eq!(p.file_name().unwrap(), "1a2b3c4d_x_2.txt");
+        assert_eq!(std::fs::read(&target).unwrap(), b"keep");
     }
 }
