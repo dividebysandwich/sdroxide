@@ -305,7 +305,48 @@ pub fn handle(
     if rest.is_empty() {
         return Reply::Send(String::new());
     }
+    if let Some(run) = argless_run(rest) {
+        // Hamlib reads one command character at a time, so commands without
+        // arguments may follow each other on one line — CQRLOG polls with
+        // `fmv` (#1066). Each is answered in turn, and as in Hamlib an
+        // extended-protocol prefix belongs to the first command only.
+        let mut body = String::new();
+        for (i, c) in run.enumerate() {
+            let f = if i == 0 { fmt } else { Format::PLAIN };
+            match handle_one(f, c, st, cfg, sess, cmds) {
+                Reply::Send(t) => body.push_str(&t),
+                Reply::Close => return Reply::Close,
+            }
+        }
+        return Reply::Send(body);
+    }
+    handle_one(fmt, rest, st, cfg, sess, cmds)
+}
 
+/// Single-character commands that take no argument, which Hamlib lets run
+/// together on one line. `q` is not among them: nothing may follow a quit.
+const ARGLESS: &str = "fmtvsixjz_1";
+
+/// The commands of a line made only of argument-less single-character
+/// commands, run together (`fmv`) or spaced (`f m v`) — or `None` for any
+/// other line, which is one command with its arguments.
+fn argless_run(rest: &str) -> Option<impl Iterator<Item = &str>> {
+    let n = rest.chars().filter(|c| !c.is_whitespace()).count();
+    let all = rest.chars().all(|c| c.is_whitespace() || ARGLESS.contains(c));
+    (n > 1 && all).then(|| {
+        rest.split_whitespace().flat_map(|w| (0..w.len()).map(move |i| &w[i..i + 1]))
+    })
+}
+
+/// One command and its arguments.
+fn handle_one(
+    fmt: Format,
+    rest: &str,
+    st: &RigState,
+    cfg: &RigctldConfig,
+    sess: &mut Session,
+    cmds: &mut Vec<Command>,
+) -> Reply {
     let mut tokens = rest.split_whitespace();
     let head = tokens.next().unwrap_or_default();
     let long = if let Some(stripped) = head.strip_prefix('\\') {
@@ -1039,6 +1080,22 @@ mod tests {
         let (reply, cmds) = run("F 14076000");
         assert_eq!(reply, "RPRT 0\n");
         assert_eq!(cmds, vec![Command::SetVfo { vfo: Vfo::A, hz: 14_076_000.0 }]);
+    }
+
+    /// CQRLOG polls with `fmv`: argument-less commands run together on one
+    /// line are answered one after another, as Hamlib's rigctld does (#1066).
+    #[test]
+    fn argless_commands_run_together_on_one_line() {
+        let each = format!("{}{}{}", run("f").0, run("m").0, run("v").0);
+        assert_eq!(run("fmv").0, each);
+        assert_eq!(run("f m v").0, each);
+        // The extended prefix belongs to the first command only.
+        let (reply, _) = run("+fv");
+        assert_eq!(reply, format!("get_freq:\nFrequency: 14074000\nRPRT 0\n{}", run("v").0));
+        // A run with a command that takes arguments, or with a quit, is
+        // still one (unknown) command.
+        assert_eq!(run("fF").0, "RPRT -1\n");
+        assert_eq!(run("fq").0, "RPRT -1\n");
     }
 
     #[test]
