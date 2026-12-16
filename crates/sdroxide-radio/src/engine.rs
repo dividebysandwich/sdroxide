@@ -10279,6 +10279,11 @@ impl Engine {
             // The radio's own power step (the FDM-DUO's menu 34). The source
             // ignores it where the radio has none.
             SetRigPowerStep(code) => self.source.set_power_step(code),
+            // The radio's own power switch. A failed request is said, not only
+            // logged. What the link does across it is the source's business: on
+            // Icom LAN the session stays up through standby, elsewhere the
+            // reconnect that follows puts a radio switched back on into a
+            // known state.
             SetRigPower(on) => {
                 if !self.caps.commands_rig_power {
                     return;

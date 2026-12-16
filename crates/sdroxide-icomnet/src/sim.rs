@@ -75,7 +75,8 @@ pub struct SimOptions {
     /// model is it the value that means LAN — so a test can tell "the client
     /// put this back" from "it was never changed".
     pub menu_default: u8,
-    /// Begin with the radio asleep but network control available.
+    /// Whether the radio starts powered on; `false` starts it asleep with
+    /// network control available.
     pub initially_on: bool,
     /// Delay receive data after a wake.
     pub power_on_delay: Duration,
