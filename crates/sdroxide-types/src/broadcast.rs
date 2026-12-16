@@ -10,7 +10,10 @@
 //!
 //! Longwave and the HF standard-time stations are not in EiBi's file — it starts
 //! at 2300 kHz and skips time signals — so they are kept by hand in
-//! `broadcast_seed.json` and merged in.
+//! `broadcast_seed.json` and merged in. So are the VLF/LF transmitters below
+//! 150 kHz (navy, time signal, radionavigation, utility) that a sound-card
+//! receiver hears: not broadcasters, but the same question — what is this
+//! carrier — answered the same way.
 //!
 //! The site coordinates and the language, country and target-area names live in
 //! EiBi's human-readable README rather than in the schedule, so they are lifted
@@ -761,9 +764,11 @@ mod tests {
         for s in all {
             assert!(!s.name.is_empty(), "unnamed station at {} kHz", s.freq_khz);
             let khz = s.freq_khz;
-            let lw = (148.5..=283.5).contains(&khz);
+            // VLF and LF from 10 kHz: the navy, time-signal and utility
+            // transmitters a sound-card receiver hears, then the longwave band.
+            let lf = (10.0..=283.5).contains(&khz);
             let hf = (2300.0..=27_000.0).contains(&khz);
-            assert!(lw || hf, "{} at {khz} kHz is neither longwave nor shortwave", s.name);
+            assert!(lf || hf, "{} at {khz} kHz is neither VLF/LF nor shortwave", s.name);
             if let Some(lat) = s.lat {
                 assert!((-90.0..=90.0).contains(&lat), "{} has latitude {lat}", s.name);
             }
@@ -803,6 +808,20 @@ mod tests {
                 assert!(!s.site.contains(c), "{} lists the closed transmitter at {c}", s.name);
             }
         }
+    }
+
+    #[test]
+    fn the_vlf_time_and_navy_stations_are_seeded() {
+        let all = builtin();
+        // Taiwan's BSF shares 77.5 kHz.
+        let dcf =
+            all.iter().find(|s| s.freq_khz == 77.5 && s.name.starts_with("DCF77")).expect("DCF77");
+        assert_eq!(dcf.to_spot(THU_1234).radio_mode(), Some(crate::Mode::Cw));
+        assert!(all.iter().any(|s| s.freq_khz == 23.4 && s.name.starts_with("DHO38")));
+        // Worldwide, not only Europe: VLF goes round the world.
+        assert!(all.iter().any(|s| s.freq_khz == 60.0 && s.name.starts_with("WWVB")));
+        assert!(all.iter().any(|s| s.freq_khz == 40.0 && s.name.starts_with("JJY")));
+        assert!(all.iter().any(|s| s.freq_khz == 19.8 && s.name.starts_with("NWC")));
     }
 
     #[test]
@@ -869,11 +888,12 @@ mod tests {
     #[test]
     fn the_parser_reproduces_the_reference_conversion() {
         // The Python tool that used to do this conversion at build time turned
-        // the A-26 file into 4,629 transmissions, plus 23 hand-kept entries.
+        // the A-26 file into 4,629 transmissions, plus 23 hand-kept entries;
+        // the 41 VLF/LF transmitters were added to the hand-kept ones since.
         // Pinning the totals is what catches the parser silently losing rows.
-        assert_eq!(seed().len(), 23);
+        assert_eq!(seed().len(), 85);
         assert_eq!(parse_schedule(FALLBACK_SKED).len(), 4629);
-        assert_eq!(builtin().len(), 4652);
+        assert_eq!(builtin().len(), 4714);
     }
 
     #[test]
