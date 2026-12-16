@@ -598,11 +598,11 @@ impl SdroxideApp {
         if let Some(slot) = self.atchat_img_cache.get(path) {
             return slot.clone();
         }
+        let max_side = ctx.input(|i| i.max_texture_side).min(u32::MAX as usize) as u32;
         let handle = std::fs::read(path)
             .ok()
-            .and_then(|bytes| image::load_from_memory(&bytes).ok())
-            .map(|img| {
-                let rgba = img.to_rgba8();
+            .and_then(|bytes| decode_received_image(&bytes, max_side))
+            .map(|rgba| {
                 let (w, h) = rgba.dimensions();
                 let ci = egui::ColorImage::from_rgba_unmultiplied(
                     [w as usize, h as usize],
@@ -615,8 +615,72 @@ impl SdroxideApp {
     }
 }
 
+/// The widest or tallest picture decoded at all. A received file is up to
+/// 16 MiB of whatever the sender chose, and a few hundred bytes of PNG can
+/// claim to be enormous.
+const MAX_DECODED_SIDE: u32 = 16_384;
+/// The memory the decoder may take for one received picture.
+const MAX_DECODE_ALLOC: u64 = 256 << 20;
+
+/// A received picture as RGBA no larger than `max_side` either way, the GPU's
+/// texture limit. `load_texture` only checks that in debug builds; in a
+/// release build a picture past it reaches the renderer as is. A larger one
+/// is scaled down, keeping its shape; one too large to decode at all is
+/// `None`.
+fn decode_received_image(bytes: &[u8], max_side: u32) -> Option<image::RgbaImage> {
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_DECODED_SIDE);
+    limits.max_image_height = Some(MAX_DECODED_SIDE);
+    limits.max_alloc = Some(MAX_DECODE_ALLOC);
+    let mut reader =
+        image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?;
+    reader.limits(limits);
+    let img = reader.decode().ok()?;
+    let max_side = max_side.max(1);
+    let img = if img.width() > max_side || img.height() > max_side {
+        img.thumbnail(max_side, max_side)
+    } else {
+        img
+    };
+    Some(img.to_rgba8())
+}
+
 /// Unix seconds → `HH:MM:SS` UTC.
 fn hms(unix: u64) -> String {
     let (_, _, _, h, mi, s) = sdroxide_types::utc_ymd_hms(unix as i64);
     format!("{h:02}:{mi:02}:{s:02}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode_received_image;
+
+    fn png(w: u32, h: u32) -> Vec<u8> {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::new(w, h).write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+
+    #[test]
+    fn a_picture_past_the_texture_limit_is_scaled_to_fit() {
+        let img = decode_received_image(&png(5000, 10), 2048).unwrap();
+        assert!(img.width() <= 2048 && img.height() <= 2048, "{:?}", img.dimensions());
+        assert!(img.height() >= 1);
+    }
+
+    #[test]
+    fn a_picture_within_the_limit_is_kept_as_is() {
+        assert_eq!(decode_received_image(&png(300, 200), 2048).unwrap().dimensions(), (300, 200));
+    }
+
+    /// A small file claiming a huge picture is not decoded at all.
+    #[test]
+    fn a_picture_too_large_to_decode_is_refused() {
+        assert!(decode_received_image(&png(20_000, 1), 2048).is_none());
+    }
+
+    #[test]
+    fn a_file_that_is_no_picture_is_refused() {
+        assert!(decode_received_image(b"plain text, not a picture", 2048).is_none());
+    }
 }
