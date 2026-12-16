@@ -1612,7 +1612,7 @@ fn poll_agc_gain(
     conn: &mut Connection,
     shared: &Shared,
     agc_mode: &[String; 2],
-) -> Result<(), Error> {
+) -> Result<()> {
     for (chain, mode) in agc_mode.iter().enumerate() {
         let slot = &shared.agc_gain_db[chain];
         if mode == Phy::MANUAL_AGC || (chain > 0 && !shared.phy.rx2_control) {
