@@ -745,21 +745,30 @@ fn spot_color(spot: &SkimmerSpot, hovered: bool) -> Color32 {
     }
 }
 
+/// What a box shows first, in green: the callsign, or "RSID" for an RSID box.
+fn spot_head(spot: &SkimmerSpot) -> Option<String> {
+    match spot.kind {
+        SkimmerKind::Rsid => Some(SkimmerKind::Rsid.label().to_string()),
+        _ => spot.callsign.clone(),
+    }
+}
+
 /// The on-screen width a box needs to hold its content, capped at
 /// [`SPOT_BOX_W`]. In `callsign_only` mode (FT8) that is just the callsign;
 /// otherwise (CW) the callsign plus the current message tail, so the box hugs
 /// its text and the tail only starts scrolling once the box is genuinely full.
 fn spot_content_width(p: &egui::Painter, spot: &SkimmerSpot, callsign_only: bool) -> f32 {
+    let callsign_only = callsign_only && spot.kind != SkimmerKind::Rsid;
     let fs = crate::theme::skimmer_font_scale();
     let mut w = 2.0 * SPOT_PAD;
-    if let Some(call) = &spot.callsign {
+    if let Some(call) = &spot_head(spot) {
         w += p
             .layout_no_wrap(call.clone(), FontId::monospace(SPOT_CALL_PT * fs), Color32::WHITE)
             .size()
             .x;
     }
     if !callsign_only {
-        if spot.callsign.is_some() {
+        if spot_head(spot).is_some() {
             w += 6.0;
         }
         let text = if spot.text.is_empty() { "…" } else { spot.text.as_str() };
@@ -853,6 +862,9 @@ fn draw_spot_box(
     alpha: f32,
     callsign_only: bool,
 ) {
+    // An RSID box has no callsign, only the mode name, so it is always drawn
+    // with its text, also in the digital modes.
+    let callsign_only = callsign_only && spot.kind != SkimmerKind::Rsid;
     let rect = b.rect;
     p.rect_filled(rect, 2.0, fade(Color32::from_rgba_unmultiplied(5, 11, 18, 225), alpha));
     let border = spot_color(spot, hovered);
@@ -883,7 +895,7 @@ fn draw_spot_box(
     }
 
     let mut x = rect.left() + pad;
-    if let Some(call) = &spot.callsign {
+    if let Some(call) = &spot_head(spot) {
         let cc = fade(crate::theme::scope().good, alpha);
         let g = p.layout_no_wrap(call.clone(), FontId::monospace(SPOT_CALL_PT * fs), cc);
         p.galley(pos2(x, cy - g.size().y * 0.5), g.clone(), cc);
@@ -1553,6 +1565,10 @@ pub struct AudioCursor {
     /// the two paths agree about where the middle of the window is.
     pub center_on_cursor: bool,
 }
+
+/// Where a click on an RSID spot is left for the app: the mode name and the
+/// frequency, as `(String, f64)` in egui's temporary data.
+pub const RSID_CLICK_ID: &str = "sdroxide-rsid-click";
 
 /// The panadapter: spectrum trace, frequency scale and waterfall, with the
 /// tuning, filter and spot interactions on them.
@@ -2284,7 +2300,7 @@ pub fn show_ext(
                         // An aircraft's label on its carrier trace: a label and
                         // nothing else. Tuning onto it would move the decoder's
                         // window off 1090 MHz and lose every other aircraft.
-                    } else if click_sets_offset {
+                    } else if click_sets_offset && spot.kind != SkimmerKind::Rsid {
                         // FT8 station box. Moving our transmit onto the station
                         // is what Auto TX FRQ exists to avoid — they transmit in
                         // the period opposite ours, so their frequency says
@@ -2343,6 +2359,17 @@ pub fn show_ext(
                                     cmds.push(Command::SetMode { rx: RxId::Main, mode: m });
                                 }
                                 cmds.push(Command::SetDigiAudioFreq(af as f32));
+                            }
+                            SkimmerKind::Rsid => {
+                                // The burst names a mode and its settings. The
+                                // settings live in the digital-mode config, which
+                                // the app holds, so the app does the switch.
+                                ui.ctx().data_mut(|d| {
+                                    d.insert_temp(
+                                        egui::Id::new(RSID_CLICK_ID),
+                                        (spot.text.clone(), spot_hz),
+                                    )
+                                });
                             }
                         }
                     }

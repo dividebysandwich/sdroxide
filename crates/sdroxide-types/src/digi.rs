@@ -3056,6 +3056,11 @@ pub struct DigiConfig {
     /// keeps sending the current message regardless, for a band where the
     /// station may well be answering several callers in turn.
     pub hold_when_dx_busy: bool,
+    /// Send an RSID burst at the start of each transmission, so fldigi and
+    /// other programs can find the mode. Only modes that have an RSID code send
+    /// one; see [`crate::rsid_name`].
+    #[serde(default)]
+    pub rsid_tx: bool,
 }
 
 fn default_tnc_host_port() -> u16 {
@@ -3327,6 +3332,7 @@ impl Default for DigiConfig {
             psk_modulation: PskModulation::default(),
             psk_coded: PskCoded::default(),
             hold_when_dx_busy: true,
+            rsid_tx: false,
         }
     }
 }

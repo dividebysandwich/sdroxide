@@ -780,6 +780,10 @@ pub struct SdroxideApp {
     /// by the round-tripped status echo. Seeded once from the first status.
     digi_cfg_edit: sdroxide_types::DigiConfig,
     digi_cfg_seeded: bool,
+    /// An RSID click made before the digital settings were known: the mode
+    /// name, the frequency and when it was clicked. It is finished once
+    /// [`Self::digi_cfg_seeded`] is set. See [`Self::rsid_click`].
+    rsid_click_pending: Option<(String, f64, std::time::Instant)>,
     /// Whether the CW panel's message-button editor is open (issue #374).
     /// Screen state, not the operator's: the buttons themselves live in
     /// `DigiConfig`.
@@ -2029,6 +2033,7 @@ impl SdroxideApp {
             aprs_lat_buf: String::new(),
             aprs_lon_buf: String::new(),
             digi_cfg_seeded: false,
+            rsid_click_pending: None,
             cw_macro_edit: false,
             text_macro_edit: false,
             cw_straight: false,

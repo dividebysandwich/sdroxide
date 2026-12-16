@@ -1043,6 +1043,18 @@ impl eframe::App for SdroxideApp {
             }
             self.frame = frame;
         }
+        // An RSID spot clicked on the panadapter: switch to its mode.
+        // A click made before the digital settings were known is finished
+        // once they are here.
+        let rsid_click = ui
+            .ctx()
+            .data_mut(|d| {
+                d.remove_temp::<(String, f64)>(egui::Id::new(spectrum_view::RSID_CLICK_ID))
+            })
+            .or_else(|| self.pending_rsid_click());
+        if let Some((name, hz)) = rsid_click {
+            self.rsid_click(&name, hz, &mut cmds);
+        }
         // A spot clicked on the panadapter: pre-fill a log entry (tuning + mode
         // were already issued inside the widget).
         if let Some(spot) = clicked_spot {
@@ -1449,7 +1461,14 @@ impl SdroxideApp {
         } else if mode == Mode::Adsb {
             self.adsb_overlay()
         } else {
-            (Vec::new(), Vec::new())
+            // The other digital modes show no skimmer boxes, except RSID: a
+            // burst found next to the signal being worked must still show up.
+            let (spots, alpha) = self.cw_overlay(now);
+            spots
+                .into_iter()
+                .zip(alpha)
+                .filter(|(s, _)| s.kind == sdroxide_types::SkimmerKind::Rsid)
+                .unzip()
         };
         PanadapterInputs {
             // A click sets the tone offset in the modes that park on an agreed

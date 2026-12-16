@@ -1870,7 +1870,11 @@ use sdroxide_types::{
 /// [`sdroxide_types::PlutoConfig`] gains `mute_on_tx` at its tail, so a v242
 /// peer reads the radio configuration, which rides both a command and an
 /// event, out of step.
-pub const PROTO_VERSION: u16 = 243;
+///
+/// v244: RSID. `SkimmerKind` gains `Rsid` at its end, `SkimmerSettings` gains
+/// `rsid` and `DigiConfig` gains `rsid_tx` at their tails. A v243 peer cannot
+/// read an RSID spot, and reads the settings and the state out of step.
+pub const PROTO_VERSION: u16 = 244;
 const VERSION_BYTE: u8 = 0x13;
 
 #[derive(Debug, thiserror::Error)]
