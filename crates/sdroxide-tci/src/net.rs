@@ -185,8 +185,16 @@ impl TciDevice {
         let mut ws =
             crate::ws_handshake(stream, url.as_str(), Instant::now() + crate::HANDSHAKE_TIMEOUT)
                 .map_err(TciError::Msg)?;
+        // Clear the handshake read timeout and switch to non-blocking mode for
+        // streaming. On Windows, Winsock `SO_RCVTIMEO` cancels an in-flight
+        // overlapped receive on expiry, which can surface `WSA_IO_PENDING`
+        // (os error 997) or corrupt mid-frame TCP stream state; non-blocking
+        // mode returns clean `WouldBlock` without touching the byte stream.
         ws.get_ref()
-            .set_read_timeout(Some(Duration::from_millis(20)))
+            .set_read_timeout(None)
+            .map_err(|e| TciError::Msg(e.to_string()))?;
+        ws.get_ref()
+            .set_nonblocking(true)
             .map_err(|e| TciError::Msg(e.to_string()))?;
 
         // Read the status burst until `ready;` (or time out). The burst
@@ -235,7 +243,10 @@ impl TciDevice {
                 Ok(_) => {}
                 Err(tungstenite::Error::Io(e))
                     if e.kind() == std::io::ErrorKind::WouldBlock
-                        || e.kind() == std::io::ErrorKind::TimedOut => {}
+                        || e.kind() == std::io::ErrorKind::TimedOut =>
+                {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
                 Err(e) => return Err(TciError::Msg(format!("handshake read: {e}"))),
             }
         }
@@ -737,6 +748,7 @@ const MAX_TX_FRAMES: usize = 2048;
 impl NetThread {
     fn run(mut self) {
         let mut iq_scratch: Vec<f32> = Vec::with_capacity(1024);
+        let mut write_pending = false;
         loop {
             let mut dirty = false;
 
@@ -961,6 +973,7 @@ impl NetThread {
             }
 
             // 2) One inbound WebSocket message.
+            let mut read_idle = false;
             match self.ws.read() {
                 Ok(Message::Binary(b)) => {
                     if let Some(h) = p::parse_header(&b) {
@@ -1034,7 +1047,10 @@ impl NetThread {
                 Ok(_) => {}
                 Err(tungstenite::Error::Io(e))
                     if e.kind() == std::io::ErrorKind::WouldBlock
-                        || e.kind() == std::io::ErrorKind::TimedOut => {}
+                        || e.kind() == std::io::ErrorKind::TimedOut =>
+                {
+                    read_idle = true;
+                }
                 Err(e) => {
                     tracing::warn!("TCI read error: {e}; stopping");
                     return;
@@ -1069,8 +1085,16 @@ impl NetThread {
                 self.tx_pkts = 0;
             }
 
-            if dirty {
-                let _ = self.ws.flush();
+            if dirty || write_pending {
+                write_pending = matches!(
+                    self.ws.flush(),
+                    Err(tungstenite::Error::Io(ref e))
+                        if e.kind() == std::io::ErrorKind::WouldBlock
+                            || e.kind() == std::io::ErrorKind::Interrupted
+                );
+            }
+            if read_idle && (!dirty || write_pending) {
+                std::thread::sleep(Duration::from_millis(1));
             }
         }
     }
@@ -1184,6 +1208,13 @@ impl NetThread {
                         "TCI TX audio sent"
                     );
                 }
+            }
+            Err(tungstenite::Error::Io(ref e))
+                if e.kind() == std::io::ErrorKind::WouldBlock
+                    || e.kind() == std::io::ErrorKind::Interrupted =>
+            {
+                // Frame is buffered inside tungstenite; the main loop's
+                // write_pending flush will drain it once the socket is writable.
             }
             Err(e) => tracing::warn!("TCI TX audio write failed: {e}"),
         }
@@ -1348,7 +1379,10 @@ fn probe_iq_support(ws: &mut Ws, vfos: &mut HashMap<u32, f64>) -> bool {
             Ok(_) => {}
             Err(tungstenite::Error::Io(e))
                 if e.kind() == std::io::ErrorKind::WouldBlock
-                    || e.kind() == std::io::ErrorKind::TimedOut => {}
+                    || e.kind() == std::io::ErrorKind::TimedOut =>
+            {
+                std::thread::sleep(Duration::from_millis(1));
+            }
             // A dead socket is the net thread's to report: it reads the same
             // error and marks the connection down.
             Err(_) => return true,
