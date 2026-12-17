@@ -379,9 +379,9 @@ impl eframe::App for SdroxideApp {
         }
 
         let mut cmds = Vec::new();
-        // An FDM-DUO's power buttons and the AMP panel need the radio's
-        // settings from the first frame, not from when Settings is opened.
-        self.load_radio_cfg_for_duo();
+        // The main TX meter needs the HPSDR detector calibration from the
+        // first frame, and the FDM-DUO presets / AMP panel need the same config.
+        self.load_radio_cfg();
         // A channel list chosen in the memories window: parsed here and sent
         // to the engine, which owns the list and the numbering in it.
         self.poll_chirp_import(&mut cmds);
