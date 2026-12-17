@@ -122,6 +122,8 @@ pub struct HpsdrSource {
     label: String,
     /// See [`sdroxide_types::HpsdrConfig::tx_latency_ms`].
     tx_latency_ms: f64,
+    /// Whether this radio's external bridge uses logarithmic detectors for SWR.
+    logarithmic_swr: bool,
 
     // ── PureSignal ──
     /// The predistortion loop, present exactly when the operator has asked for
@@ -302,6 +304,7 @@ impl HpsdrSource {
             label,
             rx: Some(rx),
             board: Some(board),
+            logarithmic_swr: cfg.logarithmic_swr,
             // Held to the offered range here rather than trusting the file: a
             // cushion deeper than the host TX ring cannot be delivered, and
             // asking for one only saturates the ring (see
@@ -873,7 +876,8 @@ impl IqSource for HpsdrSource {
     }
 
     fn tx_telemetry(&mut self) -> Option<sdroxide_types::TxTelemetry> {
-        let swr = self.rx.as_ref()?.swr()?;
+        let rx = self.rx.as_ref()?;
+        let swr = if self.logarithmic_swr { rx.swr_log_detector()? } else { rx.swr()? };
         Some(sdroxide_types::TxTelemetry {
             fwd_w: None,
             swr: Some(swr),
@@ -881,6 +885,15 @@ impl IqSource for HpsdrSource {
             po: None,
             rfl_w: None,
         })
+    }
+
+    fn power_detector_readings(&self) -> Option<(f32, f32)> {
+        let (fwd, rev) = self.rx.as_ref()?.power_detector_readings()?;
+        Some((f32::from(fwd), f32::from(rev)))
+    }
+
+    fn power_detector_peak_reading(&self) -> Option<f32> {
+        self.rx.as_ref()?.take_power_detector_peak_reading().map(f32::from)
     }
 
     /// The board's own ADC-overflow flag — see [`IqSource::adc_overload`]. It

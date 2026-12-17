@@ -43,10 +43,10 @@ use sdroxide_tci::TciTuneClient;
 use sdroxide_tci::server::{ServerRequest, TciServerController, TciStateSnapshot};
 use sdroxide_types::{
     AgcMode, Band, BandStackEntry, Command, DeviceCaps, DigiConfig, Direction, ImageKind,
-    MemoryChannel, MemoryFolder, Meters, Mode, NrEngine, NrLevel, PlaybackCommand, RadioEvent,
-    RadioState, RecordingFile, RecordingListing, RepeaterState, RigctldConfig, RxId, RxState,
-    ScanKind, ScanResume, SpectrumConfig, SpectrumFrame, TX_VOICE_TEST_MAX_S, TciServerConfig,
-    TxMeters, TxVoiceLive, TxVoiceState, TxVoiceTest, Vfo,
+    MemoryChannel, MemoryFolder, Meters, Mode, NrEngine, NrLevel, PlaybackCommand,
+    PowerMeterCalibration, RadioEvent, RadioState, RecordingFile, RecordingListing, RepeaterState,
+    RigctldConfig, RxId, RxState, ScanKind, ScanResume, SpectrumConfig, SpectrumFrame,
+    TX_VOICE_TEST_MAX_S, TciServerConfig, TxMeters, TxVoiceLive, TxVoiceState, TxVoiceTest, Vfo,
 };
 use sdroxide_vdl2::{Vdl2Action, Vdl2Controller};
 use sdroxide_wxsat::WxsatLane;
@@ -3055,6 +3055,9 @@ struct Engine {
     caps: DeviceCaps,
     state: RadioState,
     cfg: SpectrumConfig,
+    /// The HPSDR detector-to-watts calibration, applied to forward and reverse
+    /// detector readings independently while transmitting.
+    power_meter: PowerMeterCalibration,
     /// Where the centre has been, newest last, for a front end whose samples
     /// arrive later than the command that moved them
     /// ([`IqSource::stream_delay_s`]).
@@ -3700,6 +3703,8 @@ struct Engine {
     /// The S-meter as this engine measures it, after its ballistics, and
     /// when: see [`meter_ballistics`].
     meter_held: Option<(f32, Instant)>,
+    /// Forward TX power after measurement ballistics.
+    tx_power_held: Option<(f32, Instant)>,
     /// Dial the RDS decoder was last reading, so a retune can be told from the
     /// endless small offset changes this engine makes for its own reasons
     /// (centre moves, satellite Doppler). See [`RDS_RETUNE_HZ`].
@@ -5019,6 +5024,7 @@ fn engine_thread(
         caps,
         state,
         cfg,
+        power_meter: radio_cfg.hpsdr.power_meter.clone(),
         analyzer,
         event_tx,
         main,
@@ -5233,6 +5239,7 @@ fn engine_thread(
         rigctld_seen: None,
         last_s_dbm: -127.0,
         meter_held: None,
+        tx_power_held: None,
         rds_dial_hz: 0.0,
         drm_dial_hz: 0.0,
         hd_dial_hz: 0.0,
@@ -5968,6 +5975,10 @@ fn engine_thread(
                 // IQ sources have no such sensor and leave both `None` (the meter
                 // then falls back to showing drive-side ALC).
                 let tele = engine.source.tx_telemetry().unwrap_or_default();
+                let detector_readings = engine.source.power_detector_readings();
+                // Consume one interval's peak; the HPSDR thread accumulates the
+                // maximum raw forward detector count between meter ticks.
+                let detector_peak = engine.source.power_detector_peak_reading();
                 // The rig's own ALC where it reports one, our modulator's peak
                 // otherwise. They are different measurements and the rig's is
                 // the one that answers the operator's question: `alc_peak` is
@@ -6094,9 +6105,69 @@ fn engine_thread(
                         // is the case this is for. The meter only: the SWR guard
                         // above still reads what the radio reports, and the
                         // amplifier trips on its own SWR by itself.
-                        let (fwd_w, swr, rfl_w) =
-                            engine.amp_tx_meter(tele.fwd_w, tele.swr, tele.rfl_w);
-                        TxMeters { fwd_w, swr, alc, po: tele.po, rfl_w }
+                        // Apply the same measured detector curve independently
+                        // to forward and reverse counts. The detector baseline is
+                        // the zero-watt point; readings below that baseline remain
+                        // unavailable, while readings above the last point saturate
+                        // at max(last calibrated power, display full scale). Native
+                        // telemetry takes precedence where a backend supplies it.
+                        let calibrated_fwd = detector_readings
+                            .and_then(|(fwd, _)| engine.power_meter.power_w_at(fwd));
+                        let calibrated_fwd_peak =
+                            detector_peak.and_then(|peak| engine.power_meter.power_w_at(peak));
+                        let calibrated_rfl = detector_readings
+                            .and_then(|(_, rev)| engine.power_meter.power_w_at(rev));
+
+                        // The calibrated HL2 detector is the only source that
+                        // needs software ballistics. Native rig telemetry and an
+                        // amplifier's own meter already have their own response
+                        // characteristics and must pass through unchanged.
+                        let calibrated_hl2_fwd = calibrated_fwd_peak.or(calibrated_fwd);
+                        let calibrated_hl2_fwd = if tele.fwd_w.is_none() {
+                            match calibrated_hl2_fwd.filter(|w| w.is_finite() && *w >= 0.0) {
+                                Some(measured) => {
+                                    let shown = match engine.tx_power_held {
+                                        Some((held, at)) => tx_power_ballistics(
+                                            held,
+                                            measured,
+                                            now.duration_since(at),
+                                        ),
+                                        None => measured,
+                                    };
+                                    engine.tx_power_held = Some((shown, now));
+                                    Some(shown)
+                                }
+                                None => {
+                                    engine.tx_power_held = None;
+                                    None
+                                }
+                            }
+                        } else {
+                            engine.tx_power_held = None;
+                            calibrated_hl2_fwd
+                        };
+
+                        // Native telemetry takes precedence over the calibrated
+                        // HL2 reading. If an amplifier is feeding its own meter,
+                        // amp_tx_meter likewise replaces the radio-side value.
+                        let (fwd_w, swr, rfl_w) = engine.amp_tx_meter(
+                            tele.fwd_w.or(calibrated_hl2_fwd),
+                            tele.swr,
+                            tele.rfl_w.or(calibrated_rfl),
+                        );
+                        // Keep the previous validity guard for every source,
+                        // including native telemetry and amplifier readings.
+                        let fwd_w = fwd_w.filter(|w| w.is_finite() && *w >= 0.0);
+
+                        TxMeters {
+                            fwd_w,
+                            swr,
+                            alc,
+                            po: tele.po,
+                            rfl_w,
+                            fwd_detector: detector_readings.map(|(fwd, _)| fwd),
+                            rev_detector: detector_readings.map(|(_, rev)| rev),
+                        }
                     }),
                     stereo: false,
                     tone: None,
@@ -6107,6 +6178,10 @@ fn engine_thread(
                     voice: engine.tx_voice.take_meters(),
                 })
             } else {
+                // Drain any detector peak accumulated during receive so a
+                // later key-down starts with a fresh interval.
+                let _ = engine.source.power_detector_peak_reading();
+                engine.tx_power_held = None;
                 // Not transmitting: both SWR counters belong to an over, so they
                 // reset here. Doing it on every receive sample rather than at
                 // one un-key site means no path out of transmit can leave a
@@ -10950,6 +11025,10 @@ impl Engine {
                 // The external ATU owns the transmitter.
                 // Block CW key-down, but always allow key-up.
                 if !down || !self.atu_tx_interlocked() {
+                    if down {
+                        // A new CW element starts a fresh power-meter response.
+                        self.tx_power_held = None;
+                    }
                     if let Some(d) = self.digi.as_mut() {
                         d.key_down(down);
                     }
@@ -11919,6 +11998,13 @@ impl Engine {
                 // the radio running the configuration on disk, and the trim
                 // is corrected on the next reload either way.
                 self.drive_trim = cfg.tx_drive_trim.clone();
+                // Calibration changes take effect immediately, like the other
+                // live radio settings. Reject an invalid curve rather than
+                // replacing a working calibration with unusable values.
+                match cfg.hpsdr.power_meter.validate() {
+                    Ok(()) => self.power_meter = cfg.hpsdr.power_meter.clone(),
+                    Err(error) => warn!("ignoring invalid HPSDR power calibration: {error}"),
+                }
                 // And the ceiling beside it, live rather than at the next
                 // reopen: the operator setting one is very likely doing it
                 // because the radio is making too much power *now*.
@@ -24479,6 +24565,19 @@ mod tx_voice_tester_tests {
         t.stop();
         assert_eq!(t.status().0, TxVoiceTest::Idle);
     }
+}
+
+/// TX power ballistics: prompt attack for keyed carriers and short modulation
+/// peaks, with a slower release so the reading remains legible between syllables.
+fn tx_power_ballistics(held: f32, measured: f32, dt: Duration) -> f32 {
+    const ATTACK_S: f32 = 0.015;
+    const RELEASE_S: f32 = 0.300;
+    if !held.is_finite() {
+        return measured;
+    }
+    let tau = if measured > held { ATTACK_S } else { RELEASE_S };
+    let k = 1.0 - (-dt.as_secs_f32() / tau).exp();
+    held + k * (measured - held)
 }
 
 /// An S-meter's ballistics on this engine's own measurement: up quickly, so

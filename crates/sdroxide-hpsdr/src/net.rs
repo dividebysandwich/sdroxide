@@ -941,6 +941,10 @@ pub(crate) struct ThreadCtx {
     pub temp_centi_c: Arc<AtomicI32>,
     pub fwd_power_raw: Arc<AtomicU16>,
     pub rev_power_raw: Arc<AtomicU16>,
+    /// Highest raw forward detector count since the last meter read.
+    pub fwd_power_peak_raw: Arc<AtomicU16>,
+    /// Shared TX state: detector peaks are meaningful only while keyed.
+    pub transmitting: Arc<AtomicBool>,
     pub tx: Consumer<f32>,
     pub ctrl: Receiver<Ctrl>,
 }
@@ -1007,6 +1011,7 @@ struct DevInner {
     temp_centi_c: Arc<AtomicI32>,
     fwd_power_raw: Arc<AtomicU16>,
     rev_power_raw: Arc<AtomicU16>,
+    fwd_power_peak_raw: Arc<AtomicU16>,
     /// The TX ring's feed end, claimable exactly once — by DDC 0's stream.
     tx_endpoint: Mutex<Option<Producer<f32>>>,
     /// Which DDCs have a live [`HpsdrRx`], so one cannot be vended twice: two
@@ -1177,6 +1182,9 @@ impl HpsdrBoard {
         let temp_centi_c = Arc::new(AtomicI32::new(TEMP_UNKNOWN));
         let fwd_power_raw = Arc::new(AtomicU16::new(POWER_UNKNOWN));
         let rev_power_raw = Arc::new(AtomicU16::new(POWER_UNKNOWN));
+        // Zero is the empty-window sentinel; valid detector readings are positive.
+        let fwd_power_peak_raw = Arc::new(AtomicU16::new(0));
+        let transmitting = Arc::new(AtomicBool::new(false));
         let lna_gain_centi_db = Arc::new(AtomicI32::new((lna_gain_db * 100.0) as i32));
         let adc_overload = Arc::new(AtomicBool::new(false));
         if auto_gain.enabled && board_has_lna_gain(&board) {
@@ -1209,6 +1217,8 @@ impl HpsdrBoard {
             temp_centi_c: Arc::clone(&temp_centi_c),
             fwd_power_raw: Arc::clone(&fwd_power_raw),
             rev_power_raw: Arc::clone(&rev_power_raw),
+            fwd_power_peak_raw: Arc::clone(&fwd_power_peak_raw),
+            transmitting: Arc::clone(&transmitting),
             tuner_status: Arc::clone(&tuner_status),
             tx: tx_cons,
             ctrl: ctrl_rx,
@@ -1242,11 +1252,12 @@ impl HpsdrBoard {
                 lna_gain_centi_db,
                 adc_overload,
                 opened_at,
-                transmitting: Arc::new(AtomicBool::new(false)),
+                transmitting,
                 radio_ptt,
                 temp_centi_c,
                 fwd_power_raw,
                 rev_power_raw,
+                fwd_power_peak_raw,
                 tuner_status,
                 tx_endpoint: Mutex::new(Some(tx_prod)),
                 attached: Mutex::new(std::collections::HashSet::new()),
@@ -1434,6 +1445,34 @@ fn hl2_swr_from_raw(fwd: u16, rev: u16) -> Option<f32> {
     Some(((1.0 + gamma) / (1.0 - gamma)).min(HL2_SWR_MAX))
 }
 
+/// Log-detector SWR calibration from two measured load references:
+/// D=1869.75 counts at 1.02:1 (matched 50-ohm load), and D=591 counts at
+/// 2.0:1 (two 50-ohm loads in parallel). A straight-line fit in return loss is
+/// RL(dB) = -4.5741 + D / 41.8658. The third load data set is deliberately not
+/// used because its actual impedance was not confirmed.
+const HL2_LOG_SWR_RL_OFFSET_DB: f32 = -4.5741;
+const HL2_LOG_SWR_COUNTS_PER_DB: f32 = 41.8658;
+
+/// Calculate SWR from the difference between logarithmic forward and reverse
+/// detector readings. The native linear-bridge calculation is separate and
+/// unchanged. This empirical two-point fit is provisional and is best supported
+/// between the measured 1.02:1 and 2.0:1 references.
+fn hl2_swr_from_log_detector(fwd: u16, rev: u16) -> Option<f32> {
+    if fwd <= 6 {
+        return None;
+    }
+    let difference = fwd as f32 - rev as f32;
+    if difference <= 0.0 {
+        return Some(HL2_SWR_MAX);
+    }
+    let return_loss_db = HL2_LOG_SWR_RL_OFFSET_DB + difference / HL2_LOG_SWR_COUNTS_PER_DB;
+    let gamma = 10.0_f32.powf(-return_loss_db / 20.0);
+    if gamma >= 1.0 {
+        return Some(HL2_SWR_MAX);
+    }
+    Some(((1.0 + gamma) / (1.0 - gamma)).min(HL2_SWR_MAX))
+}
+
 impl HpsdrRx {
     /// Which DDC this stream is (0-based, as the wire counts them).
     pub fn ddc(&self) -> u8 {
@@ -1454,20 +1493,44 @@ impl HpsdrRx {
         self.dev.tx_rate_hz
     }
 
-    /// Hermes-Lite 2 SWR from Protocol-1 forward/reverse detector readings.
-    pub fn swr(&self) -> Option<f32> {
+    /// Latest Hermes-Lite 2 forward/reverse detector readings from Protocol 1.
+    /// These are raw ADC counts, not power values in watts.
+    pub fn power_detector_readings(&self) -> Option<(u16, u16)> {
         if self.dev.protocol != 1 || !board_is_hermes_lite(&self.dev.board) {
             return None;
         }
 
         let fwd = self.dev.fwd_power_raw.load(Ordering::Relaxed);
         let rev = self.dev.rev_power_raw.load(Ordering::Relaxed);
-
         if fwd == POWER_UNKNOWN || rev == POWER_UNKNOWN {
             return None;
         }
 
+        Some((fwd, rev))
+    }
+
+    /// Consume the highest raw forward-detector count since the previous call.
+    /// This peak window is independent of the continuously smoothed reading
+    /// used for SWR and diagnostics.
+    pub fn take_power_detector_peak_reading(&self) -> Option<u16> {
+        if self.dev.protocol != 1 || !board_is_hermes_lite(&self.dev.board) {
+            return None;
+        }
+        let peak = self.dev.fwd_power_peak_raw.swap(0, Ordering::Relaxed);
+        (peak > 0).then_some(peak)
+    }
+
+    /// Hermes-Lite 2 SWR from Protocol-1 forward/reverse detector readings.
+    pub fn swr(&self) -> Option<f32> {
+        let (fwd, rev) = self.power_detector_readings()?;
         hl2_swr_from_raw(fwd, rev)
+    }
+
+    /// SWR for an external logarithmic-detector bridge, calibrated from the
+    /// differential ADC count. Native bridge callers continue to use swr().
+    pub fn swr_log_detector(&self) -> Option<f32> {
+        let (fwd, rev) = self.power_detector_readings()?;
+        hl2_swr_from_log_detector(fwd, rev)
     }
 
     pub fn board(&self) -> &str {
@@ -1593,6 +1656,8 @@ impl HpsdrRx {
                 "HPSDR: TX begin at {tx_freq_hz:.0} Hz ({:.0} Hz I/Q)",
                 self.dev.tx_rate_hz
             );
+            // Discard any receive-time peak accumulated before the TX edge.
+            self.dev.fwd_power_peak_raw.swap(0, Ordering::Relaxed);
             self.dev.transmitting.store(true, Ordering::Relaxed);
             let _ = self.dev.ctrl.send(Ctrl::TxOn(tx_freq_hz));
         }
@@ -2133,7 +2198,7 @@ mod tests {
 
 #[cfg(test)]
 mod hl2_swr_regression_tests {
-    use super::{HL2_SWR_MAX, hl2_swr_from_raw};
+    use super::{HL2_SWR_MAX, hl2_swr_from_log_detector, hl2_swr_from_raw};
 
     #[test]
     fn known_hl2_reading_is_about_1_30_to_1() {
@@ -2163,6 +2228,36 @@ mod hl2_swr_regression_tests {
             last = swr;
         }
         assert_eq!(last, HL2_SWR_MAX);
+    }
+
+    #[test]
+    fn logarithmic_detector_calibration_matches_the_two_reference_loads() {
+        // Mean differential counts from the 50-ohm and parallel-25-ohm tests.
+        let matched = hl2_swr_from_log_detector(2813, 943).expect("driven");
+        let parallel_25_ohm = hl2_swr_from_log_detector(2564, 1973).expect("driven");
+        assert!((matched - 1.02).abs() < 0.02, "matched-load SWR was {matched}");
+        assert!(
+            (parallel_25_ohm - 2.0).abs() < 0.02,
+            "parallel-25-ohm-load SWR was {parallel_25_ohm}"
+        );
+    }
+
+    #[test]
+    fn logarithmic_detector_swr_rises_as_forward_reverse_difference_falls() {
+        let mut last = 1.0_f32;
+        for difference in (1..=2000).rev().step_by(10) {
+            let swr = hl2_swr_from_log_detector(3000, 3000 - difference).expect("driven");
+            assert!(swr >= last, "difference {difference}: {swr} fell below {last}");
+            last = swr;
+        }
+        assert_eq!(hl2_swr_from_log_detector(1000, 1000), Some(HL2_SWR_MAX));
+        assert_eq!(hl2_swr_from_log_detector(1000, 1001), Some(HL2_SWR_MAX));
+    }
+
+    #[test]
+    fn logarithmic_detector_no_forward_drive_has_no_meaningful_swr() {
+        assert_eq!(hl2_swr_from_log_detector(0, 0), None);
+        assert_eq!(hl2_swr_from_log_detector(6, 0), None);
     }
 
     #[test]

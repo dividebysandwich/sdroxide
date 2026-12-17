@@ -1874,7 +1874,13 @@ use sdroxide_types::{
 /// v244: RSID. `SkimmerKind` gains `Rsid` at its end, `SkimmerSettings` gains
 /// `rsid` and `DigiConfig` gains `rsid_tx` at their tails. A v243 peer cannot
 /// read an RSID spot, and reads the settings and the state out of step.
-pub const PROTO_VERSION: u16 = 244;
+///
+/// v245: `TxMeters` gains `fwd_detector` / `rev_detector`, and
+/// `HpsdrConfig` gains `power_meter` / `logarithmic_swr`. These fields cross
+/// the client/server link; the HPSDR fields are appended after `oc_table`
+/// because postcard encodes struct fields positionally. Both peers must use
+/// this version before exchanging the new meter data and configuration.
+pub const PROTO_VERSION: u16 = 245;
 const VERSION_BYTE: u8 = 0x13;
 
 #[derive(Debug, thiserror::Error)]
@@ -2463,6 +2469,40 @@ pub fn decode<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Result<T, ProtoError> 
 mod tests {
     use super::*;
     use sdroxide_types::ImageSlotInfo;
+
+    /// The HL2 detector values and calibration options cross the client/server
+    /// link. Keep this round-trip explicit: postcard encodes struct fields by
+    /// position, so the HPSDR options must remain appended after `oc_table`.
+    #[test]
+    fn hl2_meter_wire_fields_roundtrip() {
+        use sdroxide_types::{HpsdrConfig, PowerCalibrationPoint, PowerMeterCalibration, TxMeters};
+
+        let config = HpsdrConfig {
+            logarithmic_swr: true,
+            power_meter: PowerMeterCalibration {
+                full_scale_w: 100.0,
+                points: vec![
+                    PowerCalibrationPoint { reading: 100.0, power_w: 0.0 },
+                    PowerCalibrationPoint { reading: 900.0, power_w: 100.0 },
+                ],
+            },
+            ..HpsdrConfig::default()
+        };
+        let config_back: HpsdrConfig = decode(&encode(&config).unwrap()).unwrap();
+        assert_eq!(config_back, config);
+
+        let meters = TxMeters {
+            fwd_w: Some(42.5),
+            swr: Some(1.3),
+            alc: 0.2,
+            po: None,
+            rfl_w: Some(1.5),
+            fwd_detector: Some(1842.0),
+            rev_detector: Some(731.0),
+        };
+        let meters_back: TxMeters = decode(&encode(&meters).unwrap()).unwrap();
+        assert_eq!(meters_back, meters);
+    }
 
     #[test]
     fn external_ptt_status_roundtrips_independently_of_commanded_ptt() {
