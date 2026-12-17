@@ -1003,6 +1003,13 @@ pub struct SdroxideApp {
     /// Which decoded stations are currently up, and how brightly. Shared with
     /// the 3D globe so the flat map and the globe never disagree.
     digi_stations: crate::digi_map::DigiStations,
+    /// The stations the decode list is showing right now, after its CQ-only
+    /// and new-only filters, each with the locator it is known by: what the
+    /// FT8 panel map pins. Written by the list, read by the map beside it.
+    digi_list_pins: Vec<crate::digi_map::ListPin>,
+    /// Call → locator from the logbook, keyed by log length like the other
+    /// log caches: where a station in the list sent no grid this session.
+    log_grid_cache: Option<(usize, std::collections::HashMap<String, String>)>,
     /// Every source's view of what is getting through, per band. Fed by the
     /// decode list, the WSPR receptions, the logbook and — when it is switched
     /// on — the Reverse Beacon Network; drawn by the flat map and the globe
@@ -2057,6 +2064,8 @@ impl SdroxideApp {
             sonde: sonde::SondeUi::default(),
             show_tx_window: false,
             digi_stations: Default::default(),
+            digi_list_pins: Vec::new(),
+            log_grid_cache: None,
             prop: Default::default(),
             prop_heat: Default::default(),
             night_shade: Default::default(),
