@@ -16,6 +16,134 @@ use serde::{Deserialize, Serialize};
 /// follow.
 pub const OVERLOAD_FRACTION: f32 = 0.005;
 
+/// Standard full-scale ranges offered by the power-meter calibration UI.
+pub const POWER_METER_FULL_SCALES_W: [f32; 7] = [10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0];
+
+/// One measured point in a power-detector calibration curve.
+///
+/// `reading` is the detector input in a consistent unit for the whole curve:
+/// an ADC count, a voltage, or another detector reading. `power_w` is the
+/// independently measured RF power corresponding to it. Points are
+/// interpolated between; the detector itself need not be linear.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PowerCalibrationPoint {
+    pub reading: f32,
+    pub power_w: f32,
+}
+
+/// A reusable detector-to-watts calibration curve and its display full scale.
+///
+/// An empty `points` vector means that no calibrated power meter is configured.
+/// A populated curve begins with a zero-watt reference point. Its detector
+/// reading is the actual baseline measured with no RF output; it need not be
+/// zero (for example, an AD8307 has a non-zero output at its noise floor).
+/// Subsequent detector readings must increase strictly, while corresponding
+/// power values must be non-decreasing: equal adjacent wattage values are
+/// permitted, but decreasing values are rejected. Readings below the measured
+/// baseline are unavailable; readings above the last point saturate at the
+/// greater of the last calibrated power and the selected display full scale.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PowerMeterCalibration {
+    pub full_scale_w: f32,
+    pub points: Vec<PowerCalibrationPoint>,
+}
+
+impl Default for PowerMeterCalibration {
+    fn default() -> Self {
+        Self { full_scale_w: 10.0, points: Vec::new() }
+    }
+}
+
+impl PowerMeterCalibration {
+    /// Whether the operator has recorded any calibration points.
+    pub fn is_configured(&self) -> bool {
+        !self.points.is_empty()
+    }
+
+    /// Validate the selected full scale and recorded calibration curve.
+    ///
+    /// An empty curve is valid and means "use the backend's native metering".
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if !POWER_METER_FULL_SCALES_W.contains(&self.full_scale_w) {
+            return Err("full-scale power must be one of the supported ranges");
+        }
+        if self.points.is_empty() {
+            return Ok(());
+        }
+        if self.points.len() < 2 {
+            return Err("at least two calibration points are required");
+        }
+        if self.points[0].power_w != 0.0 {
+            return Err("the first calibration point must be the zero-watt detector reference");
+        }
+        for (index, point) in self.points.iter().enumerate() {
+            if !point.reading.is_finite() || point.reading < 0.0 {
+                return Err("calibration readings must be finite and non-negative");
+            }
+            if !point.power_w.is_finite() || point.power_w < 0.0 {
+                return Err("calibration power must be finite and non-negative");
+            }
+            if point.power_w > self.full_scale_w * 1.25 {
+                return Err("calibration power must not exceed 125% of the selected full scale");
+            }
+            if index > 0 {
+                let previous = &self.points[index - 1];
+                if point.reading <= previous.reading {
+                    return Err("calibration readings must be strictly increasing");
+                }
+                if point.power_w < previous.power_w {
+                    return Err("calibration power must not decrease");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Convert a detector reading to watts by linear interpolation.
+    ///
+    /// Interpolate within the recorded range. The zero-watt reference maps its
+    /// measured detector baseline to zero; values below that baseline are
+    /// unavailable. Above the last measured point, return the greater of the
+    /// last calibrated power and the selected display full scale. This keeps
+    /// the meter pegged at full scale without allowing a 125%-scale calibration
+    /// point to make the reading fall when the detector moves beyond it. No
+    /// wattage is extrapolated beyond the calibration curve.
+    /// Invalid or incomplete curves return `None`.
+    pub fn power_w_at(&self, reading: f32) -> Option<f32> {
+        if !reading.is_finite() || reading < 0.0 {
+            return None;
+        }
+        self.validate().ok()?;
+        if self.points.len() < 2 {
+            return None;
+        }
+
+        let first = self.points.first()?;
+        if reading < first.reading {
+            return None;
+        }
+        if reading == first.reading {
+            return Some(first.power_w);
+        }
+        let last = self.points.last()?;
+        if reading > last.reading {
+            return Some(last.power_w.max(self.full_scale_w));
+        }
+
+        for pair in self.points.windows(2) {
+            let lower = pair[0];
+            let upper = pair[1];
+            if reading <= upper.reading {
+                let fraction =
+                    (reading - lower.reading) as f32 / (upper.reading - lower.reading) as f32;
+                return Some(lower.power_w + fraction * (upper.power_w - lower.power_w));
+            }
+        }
+        None
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct TxMeters {
     /// Forward power in watts, if the device exposes a sensor for it.
@@ -30,6 +158,14 @@ pub struct TxMeters {
     /// [`TxTelemetry::rfl_w`].
     #[serde(default)]
     pub rfl_w: Option<f32>,
+    /// Raw input from the forward power detector, in that detector's units
+    /// (for example an ADC count or voltage). This is not a wattage reading.
+    #[serde(default)]
+    pub fwd_detector: Option<f32>,
+    /// Raw input from the reverse power detector, in that detector's units.
+    /// This is not a wattage reading.
+    #[serde(default)]
+    pub rev_detector: Option<f32>,
 }
 
 /// TX-side telemetry a rig reports out-of-band (CAT / TCI): forward power,
@@ -204,5 +340,137 @@ impl Meters {
             let units = 9.0 + over / 6.0;
             (units.max(0.0) as u8, 0.0)
         }
+    }
+}
+
+#[cfg(test)]
+mod power_meter_calibration_tests {
+    use super::*;
+
+    fn curve() -> PowerMeterCalibration {
+        PowerMeterCalibration {
+            full_scale_w: 100.0,
+            points: vec![
+                PowerCalibrationPoint { reading: 100.0, power_w: 0.0 },
+                PowerCalibrationPoint { reading: 200.0, power_w: 0.2 },
+                PowerCalibrationPoint { reading: 600.0, power_w: 10.0 },
+                PowerCalibrationPoint { reading: 1000.0, power_w: 100.0 },
+            ],
+        }
+    }
+
+    #[test]
+    fn default_is_an_empty_ten_watt_meter() {
+        let calibration = PowerMeterCalibration::default();
+        assert_eq!(calibration.full_scale_w, 10.0);
+        assert!(calibration.points.is_empty());
+        assert!(!calibration.is_configured());
+        assert!(calibration.validate().is_ok());
+        assert_eq!(calibration.power_w_at(500.0), None);
+    }
+
+    #[test]
+    fn interpolates_recorded_curve_including_detector_knee() {
+        let calibration = curve();
+        assert!(calibration.validate().is_ok());
+        assert_eq!(calibration.power_w_at(50.0), None);
+        assert_eq!(calibration.power_w_at(100.0), Some(0.0));
+        assert_eq!(calibration.power_w_at(150.0), Some(0.1));
+        assert_eq!(calibration.power_w_at(200.0), Some(0.2));
+        assert!((calibration.power_w_at(400.0).unwrap() - 5.1).abs() < 1e-5);
+        assert_eq!(calibration.power_w_at(600.0), Some(10.0));
+        assert_eq!(calibration.power_w_at(800.0), Some(55.0));
+        assert_eq!(calibration.power_w_at(1000.0), Some(100.0));
+        assert_eq!(calibration.power_w_at(1001.0), Some(100.0));
+    }
+
+    #[test]
+    fn over_range_after_an_above_full_scale_calibration_point_does_not_fall_back() {
+        let mut calibration = curve();
+        calibration.points.push(PowerCalibrationPoint { reading: 1100.0, power_w: 125.0 });
+        assert!(calibration.validate().is_ok());
+        assert_eq!(calibration.power_w_at(1100.0), Some(125.0));
+        assert_eq!(calibration.power_w_at(1101.0), Some(125.0));
+    }
+
+    #[test]
+    fn accepts_all_supported_full_scale_ranges() {
+        for full_scale_w in POWER_METER_FULL_SCALES_W {
+            let calibration = PowerMeterCalibration { full_scale_w, points: Vec::new() };
+            assert!(calibration.validate().is_ok());
+        }
+    }
+
+    #[test]
+    fn rejects_incomplete_curve() {
+        let mut calibration = curve();
+        calibration.points.truncate(1);
+        assert!(calibration.validate().is_err());
+        assert_eq!(calibration.power_w_at(100.0), None);
+    }
+
+    #[test]
+    fn requires_zero_watt_at_the_measured_detector_baseline() {
+        let mut calibration = curve();
+        calibration.points[0].power_w = 0.05;
+        assert!(calibration.validate().is_err());
+        calibration.points[0].power_w = 0.0;
+        assert!(calibration.validate().is_ok());
+        assert_eq!(calibration.power_w_at(99.0), None);
+        assert_eq!(calibration.power_w_at(100.0), Some(0.0));
+    }
+
+    #[test]
+    fn rejects_non_increasing_readings() {
+        let mut calibration = curve();
+        calibration.points[2].reading = calibration.points[1].reading;
+        assert!(calibration.validate().is_err());
+    }
+
+    #[test]
+    fn rejects_decreasing_or_non_finite_values() {
+        let mut decreasing = curve();
+        decreasing.points[2].power_w = 0.1;
+        assert!(decreasing.validate().is_err());
+
+        let mut non_finite_reading = curve();
+        non_finite_reading.points[2].reading = f32::NAN;
+        assert!(non_finite_reading.validate().is_err());
+
+        let mut non_finite = curve();
+        non_finite.points[2].power_w = f32::NAN;
+        assert!(non_finite.validate().is_err());
+    }
+
+    #[test]
+    fn allows_equal_adjacent_power_readings_from_a_rounded_reference_meter() {
+        let mut calibration = curve();
+        calibration.points[2].power_w = calibration.points[1].power_w;
+        assert!(calibration.validate().is_ok());
+        assert_eq!(calibration.power_w_at(400.0), Some(0.2));
+    }
+
+    #[test]
+    fn permits_calibration_to_125_percent_of_full_scale() {
+        let mut calibration = curve();
+        calibration.points[3].power_w = 120.0;
+        assert!(calibration.validate().is_ok());
+
+        calibration.points[3].power_w = 125.0;
+        assert!(calibration.validate().is_ok());
+
+        calibration.points[3].power_w = 125.1;
+        assert!(calibration.validate().is_err());
+    }
+
+    #[test]
+    fn rejects_power_above_125_percent_and_unknown_range() {
+        let mut excessive = curve();
+        excessive.points[3].power_w = 126.0;
+        assert!(excessive.validate().is_err());
+
+        let mut unknown_range = curve();
+        unknown_range.full_scale_w = 75.0;
+        assert!(unknown_range.validate().is_err());
     }
 }
