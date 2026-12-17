@@ -10827,6 +10827,40 @@ involved:
   Only a Hermes Lite 2 has a front-end gain sdroxide can command, so this is a
   Hermes Lite feature today; the loop itself knows nothing about the board and
   will follow any front end that grows one.
+- **Transmit power calibration** — on a Hermes-Lite 2, this section turns the
+  forward detector's raw reading into watts for the transmit meter. It is
+  intended for a measured detector path, including an external bridge: the
+  detector need not be linear, because the saved curve interpolates between
+  measured points. Other radio interfaces do not show this HL2-specific
+  calibration section.
+
+  Select **Start calibration** to open the wizard. First key off and record the
+  **zero-watt reference**. This captures the detector's actual no-RF baseline;
+  it is not assumed to be ADC count or voltage zero. Then transmit into a
+  suitable dummy load and, at each calibration level, enter the independently
+  measured RF output and record the live **Forward detector** reading. Use
+  either watts or dBm referenced to 50 ohms for the measured power. Keep the
+  points in increasing detector-reading order, with power staying level or
+  increasing. The wizard rejects invalid or out-of-order points and readings
+  above 125% of the selected full scale.
+
+  Choose the display **Full scale** to match the meter range you want to use.
+  The supported ranges are 10, 20, 50, 100, 200, 500 and 1000 W. At least three
+  points, including the zero reference, are required before **Write table**
+  becomes available. Writing the table saves the calibration to the radio
+  configuration. The table shown afterwards lists the raw forward-detector
+  readings and their corresponding watts. A detector reading below the
+  measured zero baseline is unavailable; readings above the last calibration
+  point hold at the greater of the last calibrated power and the selected full
+  scale rather than extrapolating a new wattage.
+
+- **Use logarithmic detectors for SWR** — tick this when the HL2's forward and
+  reverse bridge detectors have logarithmic outputs, such as AD8307 detector
+  voltages. Leave it off for the ordinary linear SWR bridge. This selects the
+  logarithmic-detector SWR calculation; it is separate from the forward
+  power-to-watts calibration above. The setting takes effect when you select
+  **Apply / reconnect**, because the radio must reconnect to use the new SWR
+  calculation.
 - **Filter board** — how the board's seven open-collector outputs are driven.
   On a Hermes Lite 2 these are the J16 header; every other openHPSDR board has
   them too, **Protocol 2 boards included** (Odyssey 2, ANAN-G2, Saturn — before
