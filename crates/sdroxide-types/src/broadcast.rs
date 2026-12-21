@@ -817,6 +817,9 @@ mod tests {
         let dcf =
             all.iter().find(|s| s.freq_khz == 77.5 && s.name.starts_with("DCF77")).expect("DCF77");
         assert_eq!(dcf.to_spot(THU_1234).radio_mode(), Some(crate::Mode::Cw));
+        // DDH47 is RTTY, and a click puts the receiver in RTTY to decode it.
+        let ddh = all.iter().find(|s| s.name.starts_with("DDH47")).expect("DDH47");
+        assert_eq!(ddh.to_spot(THU_1234).radio_mode(), Some(crate::Mode::Rtty));
         assert!(all.iter().any(|s| s.freq_khz == 23.4 && s.name.starts_with("DHO38")));
         // Worldwide, not only Europe: VLF goes round the world.
         assert!(all.iter().any(|s| s.freq_khz == 60.0 && s.name.starts_with("WWVB")));
@@ -889,7 +892,8 @@ mod tests {
     fn the_parser_reproduces_the_reference_conversion() {
         // The Python tool that used to do this conversion at build time turned
         // the A-26 file into 4,629 transmissions, plus 23 hand-kept entries;
-        // the 41 VLF/LF transmitters were added to the hand-kept ones since.
+        // the 62 VLF/LF entries (one per transmitter and frequency) were added
+        // to the hand-kept ones since.
         // Pinning the totals is what catches the parser silently losing rows.
         assert_eq!(seed().len(), 85);
         assert_eq!(parse_schedule(FALLBACK_SKED).len(), 4629);

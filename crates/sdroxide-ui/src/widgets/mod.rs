@@ -9,12 +9,14 @@ pub mod spectrum_view;
 pub mod wide_spectrum;
 pub mod worldmap;
 
-/// A frequency for a label: kHz below 1 MHz, where a VLF/LF receiver lives and
-/// "0.02090 MHz" is not how anyone reads 20.9 kHz, MHz everywhere else.
+/// A frequency for a label on a view whose top edge is `view_hi_hz`: kHz when
+/// the whole view is below 1 MHz, where a VLF/LF receiver lives and "0.02090
+/// MHz" is not how anyone reads 20.9 kHz, MHz everywhere else — the rule the
+/// axis uses, so a readout never disagrees with the scale under it.
 /// `mhz_decimals` is the MHz precision; the kHz form keeps the same resolution
 /// (three decimals fewer).
-pub(crate) fn fmt_freq(hz: f64, mhz_decimals: usize) -> String {
-    if hz.abs() < 1_000_000.0 {
+pub(crate) fn fmt_freq(hz: f64, mhz_decimals: usize, view_hi_hz: f64) -> String {
+    if view_hi_hz < 1_000_000.0 {
         format!("{:.*} kHz", mhz_decimals.saturating_sub(3), hz / 1e3)
     } else {
         format!("{:.*} MHz", mhz_decimals, hz / 1e6)
@@ -381,9 +383,11 @@ mod fmt_freq_tests {
 
     #[test]
     fn below_a_megahertz_reads_in_kilohertz() {
-        assert_eq!(fmt_freq(20_900.0, 5), "20.90 kHz");
-        assert_eq!(fmt_freq(77_500.0, 5), "77.50 kHz");
-        assert_eq!(fmt_freq(14_074_000.0, 5), "14.07400 MHz");
-        assert_eq!(fmt_freq(10_489_540_000.0, 5), "10489.54000 MHz");
+        assert_eq!(fmt_freq(20_900.0, 5, 96_000.0), "20.90 kHz");
+        assert_eq!(fmt_freq(77_500.0, 5, 96_000.0), "77.50 kHz");
+        assert_eq!(fmt_freq(14_074_000.0, 5, 14_350_000.0), "14.07400 MHz");
+        assert_eq!(fmt_freq(10_489_540_000.0, 5, 10_490_000_000.0), "10489.54000 MHz");
+        // A view that crosses 1 MHz reads in MHz on both sides, as its axis does.
+        assert_eq!(fmt_freq(950_000.0, 5, 1_100_000.0), "0.95000 MHz");
     }
 }

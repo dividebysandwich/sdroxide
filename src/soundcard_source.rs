@@ -63,10 +63,20 @@ pub struct SoundCardSource {
     label: String,
     status: Option<String>,
     released: bool,
+    /// The dial this receiver was opened for, when its span reaches it.
+    start_dial: Option<f64>,
 }
 
 impl SoundCardSource {
-    pub fn open(audio_in: Option<&str>, cfg: &SoundCardConfig) -> anyhow::Result<Self> {
+    /// Open the card for a receiver whose dial is at `dial_hz`: past /2 the
+    /// span is centred as near the dial as it can go, and at /2 (or past it)
+    /// a dial inside 0…fs/2 is kept, so a restart or a reconnect comes back
+    /// on the station rather than on the centre.
+    pub fn open(
+        audio_in: Option<&str>,
+        cfg: &SoundCardConfig,
+        dial_hz: f64,
+    ) -> anyhow::Result<Self> {
         let dev_label = audio_in.unwrap_or("system default");
         if audio_in.is_none() {
             tracing::warn!(
@@ -109,15 +119,37 @@ impl SoundCardSource {
                     (None, silent(), f64::from(cfg.rate_hz), Some(msg))
                 }
             };
-        let factor = match cfg.decim {
-            4 => 4,
-            8 => 8,
-            _ => 2,
-        };
+        Ok(Self::assemble(in_stream, in_consumer, card_rate, cfg, dial_hz, dev_label, status))
+    }
+
+    /// Everything past opening the device: the factor, the span and where it
+    /// starts. Separate so it can be checked without a sound card.
+    fn assemble(
+        in_stream: Option<sdroxide_audio::AudioInput>,
+        in_consumer: rtrb::Consumer<f32>,
+        card_rate: f64,
+        cfg: &SoundCardConfig,
+        dial_hz: f64,
+        dev_label: &str,
+        status: Option<String>,
+    ) -> Self {
+        // The rate the card really opened at decides which factors are
+        // allowed, not the one asked for.
+        let factor = cfg.decim_for(card_rate.round() as u32);
+        if factor != cfg.decim {
+            tracing::warn!(
+                "sound-card receiver: /{} would leave less than a {:.0} kHz span at {:.0} Hz — \
+                 running at /{factor}",
+                cfg.decim,
+                sdroxide_types::MIN_DECIMATED_RATE_HZ / 1000.0,
+                card_rate,
+            );
+        }
         let span = card_rate / f64::from(factor);
+        let how = if factor == 2 { "fixed, covering" } else { "tunable within" };
         tracing::info!(
-            "sound-card receiver at {card_rate:.0} Hz, {} channel, /{factor} — a {:.1} kHz span \
-             tunable within 0…{:.1} kHz",
+            "sound-card receiver at {card_rate:.0} Hz, {} channel, /{factor} — a {:.1} kHz span, \
+             {how} 0…{:.1} kHz",
             cfg.channel.label().to_lowercase(),
             span / 1000.0,
             card_rate / 2000.0,
@@ -147,11 +179,16 @@ impl SoundCardSource {
             ),
             status,
             released: false,
+            start_dial: None,
         };
-        // Past /2, start at the bottom of the band, where VLF is.
+        // Past /2 the span goes as near the dial as it can; a dial outside
+        // what the card hears starts at the bottom of the band, where VLF is.
+        let reachable = (0.0..=card_rate / 2.0).contains(&dial_hz);
         let (lo, _) = src.centre_range();
-        src.retune(lo);
-        Ok(src)
+        let centre = if reachable { src.nearest_centre(dial_hz) } else { lo };
+        src.retune(centre);
+        src.start_dial = reachable.then_some(dial_hz);
+        src
     }
 
     /// Where the span is centred now.
@@ -164,6 +201,12 @@ impl SoundCardSource {
     pub fn centre_range(&self) -> (f64, f64) {
         let half_span = self.sample_rate() / 2.0;
         (half_span, self.card_rate / 2.0 - half_span)
+    }
+
+    /// The centre nearest `hz` that keeps the span inside 0…fs/2.
+    pub fn nearest_centre(&self, hz: f64) -> f64 {
+        let (lo, hi) = self.centre_range();
+        hz.clamp(lo, hi)
     }
 
     fn retune(&mut self, hz: f64) {
@@ -254,22 +297,21 @@ impl IqSource for SoundCardSource {
         self.centre_hz()
     }
     /// At /2 the centre is where the sampling put it and cannot move; past
-    /// /2 it moves anywhere in [`SoundCardSource::centre_range`]. The engine
-    /// is told the range through the published caps, so it asks for nothing
-    /// else; anything that still does is refused.
+    /// /2 it moves anywhere in [`SoundCardSource::centre_range`].
+    fn nearest_center_hz(&self, hz: f64) -> f64 {
+        self.nearest_centre(hz)
+    }
+
+    fn start_dial_hz(&self) -> Option<f64> {
+        self.start_dial
+    }
+
+    /// The engine asks only for centres from [`Self::nearest_center_hz`], so
+    /// this is exact; anything else is moved to the nearest one rather than
+    /// refused.
     fn set_center_hz(&mut self, hz: f64) -> Result<()> {
-        let (lo, hi) = self.centre_range();
-        if hz < lo - 1.0 || hz > hi + 1.0 {
-            return Err(sdroxide_radio::RadioError::Msg(format!(
-                "a sound-card receiver at /{} can be centred on {:.3}…{:.3} kHz, not {:.3} kHz",
-                self.factor,
-                lo / 1000.0,
-                hi / 1000.0,
-                hz / 1000.0
-            )));
-        }
+        let hz = self.nearest_centre(hz);
         if self.factor > 2 {
-            // Exactly what was asked: the engine labels the waterfall with it.
             self.retune(hz);
         }
         Ok(())
@@ -403,5 +445,47 @@ mod tests {
         assert_eq!(quarter_mix(1.0, 1), Complex32::new(0.0, -1.0));
         assert_eq!(quarter_mix(1.0, 2), Complex32::new(-1.0, 0.0));
         assert_eq!(quarter_mix(1.0, 3), Complex32::new(0.0, 1.0));
+    }
+
+    /// A card with no device behind it, at the rate asked for — enough to see
+    /// where it puts its span.
+    fn card(rate_hz: u32, decim: u32, dial_hz: f64) -> SoundCardSource {
+        let cfg = SoundCardConfig { rate_hz, decim, ..SoundCardConfig::default() };
+        let (_p, c) = rtrb::RingBuffer::<f32>::new(1);
+        SoundCardSource::assemble(None, c, f64::from(rate_hz), &cfg, dial_hz, "test", None)
+    }
+
+    /// Proves: past /2 the span opens as near the dial as it can and keeps the
+    /// dial; a dial outside what the card hears starts at the bottom; and a
+    /// request past either end goes to the nearest centre instead of failing.
+    #[test]
+    fn the_span_opens_on_the_dial_and_moves_to_the_nearest_centre() {
+        let mut s = card(192_000, 4, 19_800.0);
+        assert_eq!((s.center_hz(), s.start_dial_hz()), (24_000.0, Some(19_800.0)));
+        let s2 = card(192_000, 4, 50_000.0);
+        assert_eq!(s2.center_hz(), 50_000.0);
+        let s3 = card(192_000, 4, 14_074_000.0);
+        assert_eq!((s3.center_hz(), s3.start_dial_hz()), (24_000.0, None));
+        assert_eq!(s.nearest_center_hz(77_500.0), 72_000.0);
+        s.set_center_hz(90_000.0).unwrap();
+        assert_eq!(s.center_hz(), 72_000.0);
+    }
+
+    /// Proves: at /2 the centre stays at fs/4 whatever is asked, and the dial
+    /// the card was opened for is kept.
+    #[test]
+    fn at_half_rate_the_centre_is_fixed_and_the_dial_kept() {
+        let mut s = card(192_000, 2, 77_500.0);
+        assert_eq!((s.center_hz(), s.start_dial_hz()), (48_000.0, Some(77_500.0)));
+        assert_eq!(s.nearest_center_hz(10_000.0), 48_000.0);
+        s.set_center_hz(10_000.0).unwrap();
+        assert_eq!(s.center_hz(), 48_000.0);
+    }
+
+    /// Proves: a factor the rate does not allow is not used.
+    #[test]
+    fn a_slow_card_is_not_divided_below_one_channel() {
+        let s = card(48_000, 4, 20_000.0);
+        assert_eq!(s.sample_rate(), 24_000.0);
     }
 }

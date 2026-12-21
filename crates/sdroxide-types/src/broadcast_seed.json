@@ -62,7 +62,7 @@
     { "name": "HGA22 radio teleswitching (EFR)", "freq_khz": 135.43, "site": "Lakihegy", "country": "Hungary", "lat": 47.373, "lon": 19.004, "lang": "utility, FSK", "mode": "CW" },
     { "name": "DCF39 radio teleswitching (EFR)", "freq_khz": 139.0, "country": "Germany", "lang": "utility, FSK", "mode": "CW" },
     { "name": "REN Spanish Navy", "freq_khz": 145.0, "site": "Guardamar del Segura", "country": "Spain", "lat": 38.0719, "lon": -0.6646, "lang": "naval broadcast, MSK", "mode": "CW" },
-    { "name": "DDH47 weather RTTY (DWD)", "freq_khz": 147.3, "site": "Pinneberg", "country": "Germany", "lat": 53.67, "lon": 9.81, "lang": "utility, RTTY", "mode": "CW" },
+    { "name": "DDH47 weather RTTY (DWD)", "freq_khz": 147.3, "site": "Pinneberg", "country": "Germany", "lat": 53.67, "lon": 9.81, "lang": "utility, RTTY", "mode": "RTTY" },
     { "name": "Radio Algerienne Chaine 1", "freq_khz": 153, "site": "Kenadsa", "country": "Algeria", "lat": 31.5699, "lon": -2.345, "power_kw": 2000, "lang": "Arabic" },
     { "name": "Radio Romania Antena Satelor", "freq_khz": 153, "site": "Bod", "country": "Romania", "lat": 45.7547, "lon": 25.6067, "power_kw": 200, "lang": "Romanian" },
     { "name": "ALS162 time signal (TDF)", "freq_khz": 162, "site": "Allouis", "country": "France", "lat": 47.1696, "lon": 2.2046, "power_kw": 800, "lang": "time signal, no audio" },

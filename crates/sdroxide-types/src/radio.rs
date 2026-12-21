@@ -7529,6 +7529,29 @@ pub struct SoundCardConfig {
 impl SoundCardConfig {
     pub const RATES: [u32; 4] = [48_000, 96_000, 192_000, 384_000];
     pub const DECIMS: [u32; 3] = [2, 4, 8];
+
+    /// The factors a card at `rate_hz` may use: /2 always, because it is what
+    /// turns the real signal into a complex one, and more only while the span
+    /// stays at least [`crate::MIN_DECIMATED_RATE_HZ`] wide — the floor the
+    /// engine's own decimation keeps, below which the receiver's ~48 kHz
+    /// channel no longer fits.
+    pub fn decims_for(rate_hz: u32) -> Vec<u32> {
+        Self::DECIMS
+            .into_iter()
+            .filter(|&d| d == 2 || f64::from(rate_hz / d) >= crate::MIN_DECIMATED_RATE_HZ)
+            .collect()
+    }
+
+    /// The factor a card at `rate_hz` runs with: [`Self::decim`] if that rate
+    /// allows it, otherwise the largest one it does.
+    pub fn decim_for(&self, rate_hz: u32) -> u32 {
+        let allowed = Self::decims_for(rate_hz);
+        if allowed.contains(&self.decim) {
+            self.decim
+        } else {
+            allowed.into_iter().filter(|&d| d <= self.decim).max().unwrap_or(2)
+        }
+    }
 }
 
 impl Default for SoundCardConfig {
@@ -7880,7 +7903,7 @@ pub struct RadioConfig {
     pub perseus: PerseusConfig,
     /// The sound card as a direct-sampling receiver ([`Backend::SoundCard`]).
     /// Appended last for the same reason as `perseus` above
-    /// (`PROTO_VERSION` 234).
+    /// (`PROTO_VERSION` 245).
     pub soundcard: SoundCardConfig,
 }
 
@@ -8025,6 +8048,23 @@ impl RadioConfig {
 
 #[cfg(test)]
 mod tests {
+    use super::SoundCardConfig;
+
+    /// Proves: past /2 a sound card is divided down only while the span stays
+    /// at least one receiver channel (48 kHz) wide, and a factor the rate does
+    /// not allow falls back to the largest one it does.
+    #[test]
+    fn a_sound_card_is_not_divided_below_one_channel() {
+        assert_eq!(SoundCardConfig::decims_for(48_000), [2]);
+        assert_eq!(SoundCardConfig::decims_for(96_000), [2]);
+        assert_eq!(SoundCardConfig::decims_for(192_000), [2, 4]);
+        assert_eq!(SoundCardConfig::decims_for(384_000), [2, 4, 8]);
+        let cfg = |decim| SoundCardConfig { decim, ..SoundCardConfig::default() };
+        assert_eq!(cfg(4).decim_for(48_000), 2);
+        assert_eq!(cfg(8).decim_for(192_000), 4);
+        assert_eq!(cfg(8).decim_for(384_000), 8);
+    }
+
     use super::*;
 
     /// The SoapySDR block's defaults must mean "change nothing", because it

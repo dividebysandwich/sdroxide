@@ -851,6 +851,26 @@ pub trait IqSource: Send {
         true
     }
 
+    /// The centre this source takes for a request of `hz`. Default: `hz`.
+    ///
+    /// A source whose span can sit only in part of what it receives moves the
+    /// request to the nearest centre it can take — the sound-card receiver's
+    /// /4 and /8 spans inside 0…fs/2, and its /2 centre that does not move at
+    /// all — so a dial near the edge is reached by the closest span instead of
+    /// being refused. The engine asks this before every retune and judges the
+    /// answer against the published range.
+    fn nearest_center_hz(&self, hz: f64) -> f64 {
+        hz
+    }
+
+    /// The dial to start on when it is not the centre: a source opened on a
+    /// dial its span reaches but does not centre on (the sound-card
+    /// receiver's fixed /2 centre). Default: none — the dial starts on
+    /// [`Self::center_hz`].
+    fn start_dial_hz(&self) -> Option<f64> {
+        None
+    }
+
     /// Where a transceiver's I/Q lands when the radio is in CW: on the
     /// frequency its VFO displays (true), or a sidetone pitch below it (false).
     ///
@@ -1643,6 +1663,15 @@ impl IqSource for ConvertedSource {
 
     fn front_end_decimation(&self) -> bool {
         self.inner.front_end_decimation()
+    }
+
+    fn nearest_center_hz(&self, hz: f64) -> f64 {
+        let off = self.plan.step_for(hz).rx_offset_hz;
+        self.inner.nearest_center_hz(hz + off) - off
+    }
+
+    fn start_dial_hz(&self) -> Option<f64> {
+        self.inner.start_dial_hz().map(|h| self.down(h))
     }
 
     fn wide_spectrum_db(&mut self, out: &mut Vec<f32>) -> Option<(f64, f64)> {

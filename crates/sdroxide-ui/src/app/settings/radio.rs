@@ -778,49 +778,52 @@ pub(in crate::app) fn settings_soundcard_tab(
         ui.label(tr!("settings-radio-waiting-configuration-machine-radio-attached"));
         return;
     };
-    let Some(inputs) = inputs else {
-        ui.label(RichText::new(tr!("settings-radio-waiting-sound-cards-machine-radio")).weak());
-        return;
-    };
     let ci = cfg.radio_audio_in.clone();
     egui::Grid::new("soundcard-grid").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+        // Only the device list needs the station to answer; channel, rate and
+        // decimation are plain settings and can be changed before it has.
         ui.label(tr!("settings-soundcard-input"))
             .on_hover_text(tr!("settings-soundcard-input-hover"));
-        probe_only(ui, can_probe, |ui| {
-            device_combo(ui, "sc-in", inputs, &ci, |n| cfg.radio_audio_in = n)
-        });
+        match inputs {
+            Some(inputs) => probe_only(ui, can_probe, |ui| {
+                device_combo(ui, "sc-in", inputs, &ci, |n| cfg.radio_audio_in = n)
+            }),
+            None => {
+                ui.label(
+                    RichText::new(tr!("settings-radio-waiting-sound-cards-machine-radio")).weak(),
+                );
+            }
+        }
         ui.end_row();
         ui.label(tr!("settings-soundcard-channel"));
-        probe_only(ui, can_probe, |ui| {
-            enum_combo(
-                ui,
-                "sc-ch",
-                &mut cfg.soundcard.channel,
-                &SoundCardChannel::ALL,
-                SoundCardChannel::tr,
-            )
-        });
+        enum_combo(
+            ui,
+            "sc-ch",
+            &mut cfg.soundcard.channel,
+            &SoundCardChannel::ALL,
+            SoundCardChannel::tr,
+        );
         ui.end_row();
         ui.label(tr!("settings-soundcard-rate"))
             .on_hover_text(tr!("settings-soundcard-rate-hover"));
-        probe_only(ui, can_probe, |ui| {
-            enum_combo(ui, "sc-rate", &mut cfg.soundcard.rate_hz, &SoundCardConfig::RATES, |r| {
-                format!("{} kHz  (0–{} kHz)", r / 1000, r / 2000)
-            })
+        enum_combo(ui, "sc-rate", &mut cfg.soundcard.rate_hz, &SoundCardConfig::RATES, |r| {
+            format!("{} kHz  (0–{} kHz)", r / 1000, r / 2000)
         });
         ui.end_row();
+        // Only the factors this rate allows: past /2 the span must stay at
+        // least one receiver channel wide.
+        let rate = cfg.soundcard.rate_hz;
+        cfg.soundcard.decim = cfg.soundcard.decim_for(rate);
+        let decims = SoundCardConfig::decims_for(rate);
         ui.label(tr!("settings-soundcard-decim"))
             .on_hover_text(tr!("settings-soundcard-decim-hover"));
-        let rate = cfg.soundcard.rate_hz;
-        probe_only(ui, can_probe, |ui| {
-            enum_combo(ui, "sc-decim", &mut cfg.soundcard.decim, &SoundCardConfig::DECIMS, |d| {
-                let span = f64::from(rate / d) / 1000.0;
-                if d == 2 {
-                    format!("/2  ({span:.0} kHz, fixed)")
-                } else {
-                    format!("/{d}  ({span:.0} kHz, tunable)")
-                }
-            })
+        enum_combo(ui, "sc-decim", &mut cfg.soundcard.decim, &decims, |d| {
+            let span = f64::from(rate / d) / 1000.0;
+            if d == 2 {
+                format!("/2  ({span:.0} kHz, fixed)")
+            } else {
+                format!("/{d}  ({span:.0} kHz, tunable)")
+            }
         });
         ui.end_row();
     });
