@@ -4651,7 +4651,7 @@ impl SdroxideApp {
         // for this to write. Said on the chip rather than hidden: an operator
         // looking for the feature has to find out that this radio has not got
         // it, not that sdroxide has not.
-        let have_iq = self.state.sample_rate > 96_000.0;
+        let have_iq = records_iq(self.caps.as_ref(), self.state.sample_rate);
         ui.horizontal_wrapped(|ui| {
             let chip = ui
                 .add_enabled_ui(have_iq || iq, |ui| {
@@ -7896,6 +7896,15 @@ fn cessb_value_text(db: f32) -> String {
     if db < 0.05 { tr!("topbar-off") } else { format!("{db:.0} dB") }
 }
 
+/// Whether the radio has I/Q for the REC popup to write: every source but a
+/// demod-audio one, the same test the engine makes before it opens the file.
+/// The sample rate says nothing about it — a sound card, an HPSDR or a Flex
+/// hands over real I/Q at 24…96 kHz — and is only a guess while no radio has
+/// said what it is.
+fn records_iq(caps: Option<&sdroxide_types::DeviceCaps>, sample_rate: f64) -> bool {
+    caps.map_or(sample_rate > 96_000.0, |c| !c.audio_mode)
+}
+
 /// The running I/Q capture's caption: size so far, and elapsed time derived
 /// from it (there is no separate clock — `mb` is all this has to go on).
 ///
@@ -10441,6 +10450,18 @@ mod tests {
     /// `rate_hz = 131_072.0` makes `mb` land on whole seconds exactly
     /// (`mb * 2^20 bytes / (131_072 Hz * 8 bytes/frame) == mb` seconds), so
     /// each case below can just say what second it means directly.
+    /// Proves: I/Q at a low rate (a sound card at 24 kHz) can be recorded; only
+    /// a demod-audio radio cannot, whatever its rate.
+    #[test]
+    fn iq_recording_follows_the_audio_mode_not_the_rate() {
+        let iq = sdroxide_types::DeviceCaps::default();
+        let audio = sdroxide_types::DeviceCaps { audio_mode: true, ..Default::default() };
+        assert!(records_iq(Some(&iq), 24_000.0));
+        assert!(!records_iq(Some(&audio), 192_000.0));
+        assert!(records_iq(None, 2_400_000.0));
+        assert!(!records_iq(None, 48_000.0));
+    }
+
     #[test]
     fn recording_caption_minutes_and_seconds_agree() {
         const RATE: f64 = 131_072.0;
