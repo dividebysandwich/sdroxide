@@ -827,6 +827,16 @@ impl IqSource for PanadapterSource {
         self.ctrl.tx_telemetry()
     }
 
+    /// The transceiver's own power detector (an HL2 with the N2ADR board), so a
+    /// paired one gets calibrated watts as it does on its own.
+    fn power_detector_readings(&self) -> Option<(f32, f32)> {
+        self.ctrl.power_detector_readings()
+    }
+
+    fn power_detector_peak_reading(&self) -> Option<f32> {
+        self.ctrl.power_detector_peak_reading()
+    }
+
     /// The transmit frequency, for whatever the transceiver switches bands on.
     /// Not the receiver's business: it is not in the transmit path. On the
     /// rig's scale, like everything else it is handed.
