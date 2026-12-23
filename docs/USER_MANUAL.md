@@ -10849,8 +10849,9 @@ involved:
   measured points. Other radio interfaces do not show this HL2-specific
   calibration section.
 
-  Select **Start calibration** to open the wizard. First key off and record the
-  **zero-watt reference**. This captures the detector's actual no-RF baseline;
+  Select **Start calibration** to open the wizard. First set TX output to zero,
+  key the transmitter and record the **zero-watt reference** — the detector is
+  only read while keyed. This captures the detector's actual no-RF baseline;
   it is not assumed to be ADC count or voltage zero. Then transmit into a
   suitable dummy load and, at each calibration level, enter the independently
   measured RF output and record the live **Forward detector** reading. Use
