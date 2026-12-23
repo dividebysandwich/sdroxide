@@ -4617,8 +4617,11 @@ fn engine_thread(
     let mut state = RadioState::default();
     state.center_hz = source.center_hz();
     state.sample_rate = source.sample_rate();
-    state.vfo_a_hz = source.center_hz();
-    state.vfo_b_hz = source.center_hz();
+    // Normally the dial is the centre the source opened on; a source whose
+    // centre cannot follow the dial says where the dial was.
+    let start_dial = source.start_dial_hz().unwrap_or_else(|| source.center_hz());
+    state.vfo_a_hz = start_dial;
+    state.vfo_b_hz = start_dial;
     state.band = Band::containing(state.vfo_a_hz);
     state.gains = source.current_gains();
     state.tx_gains = source.current_tx_gains();
@@ -4812,7 +4815,8 @@ fn engine_thread(
     // (a radio switched off, a rig that isn't there yet) must not be the thing
     // that forgets it — see `Engine::want_decimation`.
     let want_decimation = wanted_decimation(session.as_ref().map_or(1, |s| s.decimation));
-    state.decimation = decimation_for(want_decimation, radio_fs, audio_mode);
+    state.decimation =
+        decimation_for(want_decimation, radio_fs, audio_mode || !source.front_end_decimation());
     let decim = (state.decimation > 1).then(|| Decimator::new(state.decimation));
     state.sample_rate = radio_fs / state.decimation as f64;
 
@@ -18625,12 +18629,19 @@ impl Engine {
     /// where there is no IQ) comes back from [`decimation_for`] as the nearest
     /// factor that works, so the state the operator is shown is always the one
     /// the receiver is actually running.
+    /// No front-end decimation at all: audio mode has no IQ to decimate, and a
+    /// source that decimates itself ([`IqSource::front_end_decimation`]) is
+    /// left to do it alone.
+    fn no_front_end_decimation(&self) -> bool {
+        self.audio_mode || !self.source.front_end_decimation()
+    }
+
     fn set_decimation(&mut self, factor: u32) {
         // Noted before the clamp, and whether or not anything moves: this is
         // the operator's standing choice, and it outlives the front end that
         // happens to be open when they make it.
         self.want_decimation = wanted_decimation(factor);
-        let factor = decimation_for(factor, self.radio_fs, self.audio_mode);
+        let factor = decimation_for(factor, self.radio_fs, self.no_front_end_decimation());
         if factor == self.state.decimation {
             return;
         }
@@ -18672,7 +18683,11 @@ impl Engine {
         self.center_trail.clear();
         self.stream_center_hz = self.source.center_hz();
         self.state.center_hz = self.stream_center_hz;
-        self.rebuild_receive_path(decimation_for(self.want_decimation, rate, audio_mode));
+        self.rebuild_receive_path(decimation_for(
+            self.want_decimation,
+            rate,
+            audio_mode || !self.source.front_end_decimation(),
+        ));
         // Onto AF with the AGC off: the radio's AGC is now the one heard.
         if self.settle_rig_agc() {
             self.push_control_agc();
@@ -19021,7 +19036,8 @@ impl Engine {
         // The decimation is the operator's, so it carries across the swap — but
         // re-asked of the new front end, which may not have the bandwidth to
         // spare for it (or, in audio mode, any IQ to decimate at all).
-        let decimation = decimation_for(self.want_decimation, self.radio_fs, self.audio_mode);
+        let decimation =
+            decimation_for(self.want_decimation, self.radio_fs, self.no_front_end_decimation());
         self.decim = (decimation > 1).then(|| Decimator::new(decimation));
 
         // A swap changes the front end, not the operating position. The mode,
@@ -19071,7 +19087,14 @@ impl Engine {
         // yet — an Icom over LAN whose first reply came after the connect
         // wait. Taken at its word it put both VFOs on 0, clamped them to the
         // bottom of the range and sent the radio there (#576).
-        if state.center_hz > 0.0 && (state.center_hz - self.state.active_freq_hz()).abs() > 1.0 {
+        // A front end that puts its centre somewhere other than the dial on
+        // purpose ([`IqSource::nearest_center_hz`]) is where it was asked to
+        // be when that is the centre it would choose for this dial.
+        let dial = self.state.active_freq_hz();
+        if state.center_hz > 0.0
+            && (state.center_hz - dial).abs() > 1.0
+            && (self.source.nearest_center_hz(dial) - state.center_hz).abs() > 1.0
+        {
             state.vfo_a_hz = state.center_hz;
             state.vfo_b_hz = state.center_hz;
         }
@@ -21723,8 +21746,9 @@ impl Engine {
             self.source.preselector_edges(),
         )
         .into_iter()
+        .map(|c| self.source.nearest_center_hz(c))
         .find(|&c| self.can_tune(c))
-        .unwrap_or(vfo_hz + offset)
+        .unwrap_or_else(|| self.source.nearest_center_hz(vfo_hz + offset))
     }
 
     /// Whether the front end says it can put its LO here. A front end that
@@ -21753,6 +21777,7 @@ impl Engine {
     /// that parks its LO clear of the VFO the two differ, and the operator
     /// asked for the dial, not for the LO behind it.
     fn retune_named(&mut self, center_hz: f64, dial_hz: f64) -> bool {
+        let center_hz = self.source.nearest_center_hz(center_hz);
         if !self.can_tune(center_hz) {
             self.tune_refused(format!(
                 "{:.6} MHz {} ({})",

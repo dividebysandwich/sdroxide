@@ -50,7 +50,7 @@ use self::radio::{
     settings_icomnet_tab, settings_kiwisdr_tab, settings_lime_tab, settings_perseus_tab,
     settings_pluto_tab, settings_rtlsdr_tab, settings_rtltcp_tab, settings_rx888_tab,
     settings_sdrplay_tab, settings_smartsdr_tab, settings_soapy_devices, settings_soapy_tab,
-    settings_spyserver_tab, settings_tci_tab, settings_usb_audio_tab,
+    settings_soundcard_tab, settings_spyserver_tab, settings_tci_tab, settings_usb_audio_tab,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use self::remote::settings_remote_tab;
@@ -850,6 +850,8 @@ fn iface_opts(soapy_supported: bool) -> Vec<sdroxide_types::Backend> {
     // Nothing to install and nothing to enumerate free — the radio is the two
     // device names picked here.
     opts.push(sdroxide_types::Backend::UsbAudio);
+    // The sound card itself as the receiver — same device list, no radio.
+    opts.push(sdroxide_types::Backend::SoundCard);
     // Case-folded so HackRF lands under H beside HPSDR rather than after
     // it, which a byte-order sort would do.
     opts.sort_by_key(|b| b.label().to_ascii_lowercase());
@@ -870,6 +872,7 @@ fn free_device_probe(backend: sdroxide_types::Backend) -> Option<sdroxide_types:
     Some(match backend {
         B::Cat => P::RadioAudio,
         B::UsbAudio => P::RadioAudio,
+        B::SoundCard => P::RadioAudio,
         B::RtlSdr => P::RtlSdr,
         B::Rx888 => P::Rx888,
         B::AirspyHf => P::AirspyHf,
@@ -2537,6 +2540,13 @@ impl SdroxideApp {
                         self.radio_audio_devices
                             .as_ref()
                             .map(|(i, o)| (i.as_slice(), o.as_slice())),
+                        io.radio_edit,
+                        io.apply_iface,
+                        io.can_probe,
+                    ),
+                    Backend::SoundCard => settings_soundcard_tab(
+                        ui,
+                        self.radio_audio_devices.as_ref().map(|(i, _)| i.as_slice()),
                         io.radio_edit,
                         io.apply_iface,
                         io.can_probe,

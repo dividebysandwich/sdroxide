@@ -25,6 +25,7 @@ mod sdrplay_source;
 mod server_main;
 mod session_trace;
 mod smartsdr_source;
+mod soundcard_source;
 mod spyserver_source;
 mod tci_source;
 mod usb_audio_source;
@@ -1557,6 +1558,7 @@ fn open_configured_source(
         Backend::Lime => open_lime_source(radio, cli.center_hz(), cli.rate),
         Backend::Fobos => open_fobos_source(radio, cli.center_hz()),
         Backend::Perseus => open_perseus_source(radio, cli.center_hz()),
+        Backend::SoundCard => open_soundcard_source(radio, cli.center_hz()),
         Backend::Soapy => open_soapy_source(cli, settings, radio),
         Backend::Auto => {
             #[cfg(feature = "soapy")]
@@ -2102,6 +2104,36 @@ fn open_perseus_source(
     let src = perseus_source::PerseusSource::open(&radio.perseus, center_hz)
         .context("opening Perseus SDR")?;
     let caps = perseus_caps(&src);
+    Ok((Box::new(src), caps))
+}
+
+/// Open the sound card as a direct-sampling receiver: the antenna on one
+/// channel of the line input, 0…fs/2 of real spectrum — fixed at /2, a
+/// tunable narrower span at /4 and /8.
+fn open_soundcard_source(
+    radio: &RadioConfig,
+    dial_hz: f64,
+) -> anyhow::Result<(Box<dyn IqSource>, DeviceCaps)> {
+    let src = soundcard_source::SoundCardSource::open(
+        radio.radio_audio_in.as_deref(),
+        &radio.soundcard,
+        dial_hz,
+    )
+    .context("opening sound-card receiver")?;
+    let card_top = src.centre_range().1 + src.sample_rate() / 2.0;
+    let caps = DeviceCaps {
+        driver: "soundcard".into(),
+        label: src.describe(),
+        rx_channels: 1,
+        tx_channels: 0,
+        audio_mode: false,
+        // What the card hears, 0…fs/2 — the dial goes anywhere in it. Where
+        // the span's centre goes for a dial is the source's own answer
+        // (`nearest_center_hz`): fixed at /2, as near the dial as the span
+        // allows at /4 and /8.
+        freq_ranges_rx: vec![(0.0, card_top)],
+        ..DeviceCaps::default()
+    };
     Ok((Box::new(src), caps))
 }
 

@@ -445,7 +445,7 @@ pub fn show(
         let line = Color32::from_rgba_unmultiplied(185, 205, 225, 70);
         painter.vline(p.x, rect.y_range(), Stroke::new(1.0, line));
         let hz = hz_at(&rect, lo, hi, p.x);
-        let mut boxes = vec![(format!("{:.5} MHz", tuned(hz) / 1e6), Color32::WHITE)];
+        let mut boxes = vec![(super::fmt_freq(tuned(hz), 5, hi), Color32::WHITE)];
         // With the S/N or SK line on, their values under the pointer, from the
         // strip's own means, in the lines' colours — as the panadapter does.
         // Why: HDZ 2026-11-10: "im Panorama dann auch wie unten im Spektrum
@@ -481,12 +481,12 @@ pub fn show(
     // --- bandwidth measurement (shift+drag) + fade-out --------------------
     if let (Some(start_hz), Some(p)) = (measuring, resp.interact_pointer_pos()) {
         let end_hz = hz_at(&rect, lo, hi, p.x);
-        spectrum_view::draw_bw_measure(&painter, x_of, &rect, start_hz, end_hz, 1.0);
+        spectrum_view::draw_bw_measure(&painter, x_of, &rect, start_hz, end_hz, 1.0, hi);
     } else if let Some((start_hz, end_hz, t0)) = fade {
         let elapsed = ui.input(|i| i.time) - t0;
         if elapsed < spectrum_view::BW_FADE_SECS {
             let alpha = (1.0 - elapsed / spectrum_view::BW_FADE_SECS) as f32;
-            spectrum_view::draw_bw_measure(&painter, x_of, &rect, start_hz, end_hz, alpha);
+            spectrum_view::draw_bw_measure(&painter, x_of, &rect, start_hz, end_hz, alpha, hi);
             crate::repaint::animate(ui.ctx()); // keep animating the fade to completion
         } else {
             ui.data_mut(|d| d.insert_temp(fade_id, None::<(f64, f64, f64)>));

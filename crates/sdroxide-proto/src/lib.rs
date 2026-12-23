@@ -1878,6 +1878,10 @@ use sdroxide_types::{
 /// v245: RADE V2. [`sdroxide_types::RadeStatus`] gains `mistune` (the
 /// receiver's tune-up/tune-down indicator) and `clock_offset_ppm` at its tail.
 /// It rides `DigiStatus`, so a v244 peer reads the digital status out of step.
+///
+/// v245: [`sdroxide_types::Backend`] gains `SoundCard`, the computer's sound
+/// card as a direct-sampling (real, 0…fs/2) receiver for VLF/LF, and
+/// [`sdroxide_types::RadioConfig`] gains `soundcard`, appended.
 pub const PROTO_VERSION: u16 = 245;
 const VERSION_BYTE: u8 = 0x13;
 
