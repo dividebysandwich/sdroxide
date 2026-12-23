@@ -514,12 +514,12 @@ pub(super) fn digi_dial_freqs(mode: Mode) -> &'static [(&'static str, f64)] {
             ("12m", 24_923_000.0),
             ("10m", 28_184_000.0),
         ],
-        // FreeDV calling frequencies. Dial, on whichever sideband the band is
-        // worked: 80 m and 40 m are LSB, everything above USB — the switch is
-        // sdroxide's to make, not the operator's (`Mode::sideband_follows_band`).
+        // FreeDV calling frequencies, as USB dials: RADE V2 is upper sideband on
+        // every band. FreeDV 3.0 moved 80 m and 40 m down 3 kHz from their LSB
+        // dials (3.625, 7.177) to match.
         Mode::Rade => &[
-            ("80m", 3_625_000.0),
-            ("40m", 7_177_000.0),
+            ("80m", 3_622_000.0),
+            ("40m", 7_174_000.0),
             ("20m", 14_236_000.0),
             ("15m", 21_313_000.0),
             ("10m", 28_330_000.0),
