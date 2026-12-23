@@ -10440,16 +10440,6 @@ mod tests {
         assert_eq!(gain_label(R::TUNER_GAIN_ELEMENT, 3), "RF");
     }
 
-    /// The real-world bug this exists to catch: minutes and seconds computed
-    /// from two different roundings of the same elapsed time disagreed —
-    /// live, that showed as the minute digit jumping a full minute early, at
-    /// :30 into the true minute (`round(secs/60.0)` ticks over there),
-    /// rather than at its top, while the independently-truncated seconds
-    /// field went on counting from underneath it (true 2:56 shown as 3:56).
-    ///
-    /// `rate_hz = 131_072.0` makes `mb` land on whole seconds exactly
-    /// (`mb * 2^20 bytes / (131_072 Hz * 8 bytes/frame) == mb` seconds), so
-    /// each case below can just say what second it means directly.
     /// Proves: I/Q at a low rate (a sound card at 24 kHz) can be recorded; only
     /// a demod-audio radio cannot, whatever its rate.
     #[test]
@@ -10462,6 +10452,16 @@ mod tests {
         assert!(!records_iq(None, 48_000.0));
     }
 
+    /// The real-world bug this exists to catch: minutes and seconds computed
+    /// from two different roundings of the same elapsed time disagreed —
+    /// live, that showed as the minute digit jumping a full minute early, at
+    /// :30 into the true minute (`round(secs/60.0)` ticks over there),
+    /// rather than at its top, while the independently-truncated seconds
+    /// field went on counting from underneath it (true 2:56 shown as 3:56).
+    ///
+    /// `rate_hz = 131_072.0` makes `mb` land on whole seconds exactly
+    /// (`mb * 2^20 bytes / (131_072 Hz * 8 bytes/frame) == mb` seconds), so
+    /// each case below can just say what second it means directly.
     #[test]
     fn recording_caption_minutes_and_seconds_agree() {
         const RATE: f64 = 131_072.0;

@@ -18616,6 +18616,13 @@ impl Engine {
         self.mic = mic;
     }
 
+    /// No front-end decimation at all: audio mode has no IQ to decimate, and a
+    /// source that decimates itself ([`IqSource::front_end_decimation`]) is
+    /// left to do it alone.
+    fn no_front_end_decimation(&self) -> bool {
+        self.audio_mode || !self.source.front_end_decimation()
+    }
+
     /// Set how far the raw IQ is decimated before the receiver sees it.
     ///
     /// The hardware is left streaming exactly as it was: this is not a rate the
@@ -18629,13 +18636,6 @@ impl Engine {
     /// where there is no IQ) comes back from [`decimation_for`] as the nearest
     /// factor that works, so the state the operator is shown is always the one
     /// the receiver is actually running.
-    /// No front-end decimation at all: audio mode has no IQ to decimate, and a
-    /// source that decimates itself ([`IqSource::front_end_decimation`]) is
-    /// left to do it alone.
-    fn no_front_end_decimation(&self) -> bool {
-        self.audio_mode || !self.source.front_end_decimation()
-    }
-
     fn set_decimation(&mut self, factor: u32) {
         // Noted before the clamp, and whether or not anything moves: this is
         // the operator's standing choice, and it outlives the front end that
