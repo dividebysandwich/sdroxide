@@ -1884,12 +1884,12 @@ use sdroxide_types::{
 /// [`sdroxide_types::RadioConfig`] gains `soundcard`, appended. A v245 peer
 /// cannot read the backend and reads the radio configuration out of step.
 ///
-/// v245: `TxMeters` gains `fwd_detector` / `rev_detector`, and
+/// v247: `TxMeters` gains `fwd_detector` / `rev_detector`, and
 /// `HpsdrConfig` gains `power_meter` / `logarithmic_swr`. These fields cross
 /// the client/server link; the HPSDR fields are appended after `oc_table`
-/// because postcard encodes struct fields positionally. Both peers must use
-/// this version before exchanging the new meter data and configuration.
-pub const PROTO_VERSION: u16 = 246;
+/// because postcard encodes struct fields positionally, so a v246 peer reads
+/// the meters and the radio configuration out of step.
+pub const PROTO_VERSION: u16 = 247;
 const VERSION_BYTE: u8 = 0x13;
 
 #[derive(Debug, thiserror::Error)]
