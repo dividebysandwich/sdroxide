@@ -1230,8 +1230,7 @@ pub(in crate::app) fn settings_hpsdr_tab(
                     wizard.power_entry.clear();
                     wizard.use_dbm = true;
                     wizard.full_scale_w = cfg.hpsdr.power_meter.full_scale_w;
-                    wizard.status =
-                        tr!("settings-radio-hl2-zero-reference-instructions").to_string().into();
+                    wizard.status = tr!("settings-radio-hl2-zero-reference-instructions");
                 }
             });
             if !cfg.hpsdr.power_meter.points.is_empty() {
@@ -1267,18 +1266,16 @@ pub(in crate::app) fn settings_hpsdr_tab(
                             egui::Button::new(tr!("settings-radio-hl2-record-zero-reference")),
                         )
                         .clicked()
+                        && let Some(reading) = fwd
                     {
-                        if let Some(reading) = fwd {
-                            wizard.points.push(sdroxide_types::PowerCalibrationPoint {
-                                reading,
-                                power_w: 0.0,
-                            });
-                            wizard.status = format!(
-                                "{} {reading:.0}. {}",
-                                tr!("settings-radio-hl2-zero-reference-recorded"),
-                                tr!("settings-radio-hl2-zero-reference-next-step")
-                            );
-                        }
+                        wizard
+                            .points
+                            .push(sdroxide_types::PowerCalibrationPoint { reading, power_w: 0.0 });
+                        wizard.status = format!(
+                            "{} {reading:.0}. {}",
+                            tr!("settings-radio-hl2-zero-reference-recorded"),
+                            tr!("settings-radio-hl2-zero-reference-next-step")
+                        );
                     }
                 });
             }
@@ -1353,22 +1350,16 @@ pub(in crate::app) fn settings_hpsdr_tab(
                                 value
                             };
                             let previous = wizard.points.last().copied();
-                            if wizard.points.first().map_or(true, |p| p.power_w != 0.0) {
-                                wizard.status =
-                                    tr!("settings-radio-hl2-record-zero-first").to_string().into();
+                            if wizard.points.first().is_none_or(|p| p.power_w != 0.0) {
+                                wizard.status = tr!("settings-radio-hl2-record-zero-first");
                             } else if !power_w.is_finite() || power_w <= 0.0 {
-                                wizard.status = tr!("settings-radio-hl2-positive-finite-power")
-                                    .to_string()
-                                    .into();
+                                wizard.status = tr!("settings-radio-hl2-positive-finite-power");
                             } else if previous
                                 .is_some_and(|p| reading <= p.reading || power_w < p.power_w)
                             {
-                                wizard.status = tr!("settings-radio-hl2-point-must-increase")
-                                    .to_string()
-                                    .into();
+                                wizard.status = tr!("settings-radio-hl2-point-must-increase");
                             } else if power_w > wizard.full_scale_w * 1.25 {
-                                wizard.status =
-                                    tr!("settings-radio-hl2-over-125-percent").to_string().into();
+                                wizard.status = tr!("settings-radio-hl2-over-125-percent");
                             } else {
                                 wizard.points.push(sdroxide_types::PowerCalibrationPoint {
                                     reading,
@@ -1383,14 +1374,8 @@ pub(in crate::app) fn settings_hpsdr_tab(
                                 );
                             }
                         }
-                        (Ok(_), _) => {
-                            wizard.status =
-                                tr!("settings-radio-hl2-power-finite").to_string().into()
-                        }
-                        (Err(_), _) => {
-                            wizard.status =
-                                tr!("settings-radio-hl2-enter-power-first").to_string().into()
-                        }
+                        (Ok(_), _) => wizard.status = tr!("settings-radio-hl2-power-finite"),
+                        (Err(_), _) => wizard.status = tr!("settings-radio-hl2-enter-power-first"),
                     }
                 }
             });
@@ -1428,8 +1413,7 @@ pub(in crate::app) fn settings_hpsdr_tab(
                         reopen: false,
                     });
                     wizard.active = false;
-                    wizard.status =
-                        tr!("settings-radio-hl2-calibration-written").to_string().into();
+                    wizard.status = tr!("settings-radio-hl2-calibration-written");
                 }
             });
             if !wizard.status.is_empty() {

@@ -135,8 +135,7 @@ impl PowerMeterCalibration {
             let lower = pair[0];
             let upper = pair[1];
             if reading <= upper.reading {
-                let fraction =
-                    (reading - lower.reading) as f32 / (upper.reading - lower.reading) as f32;
+                let fraction = (reading - lower.reading) / (upper.reading - lower.reading);
                 return Some(lower.power_w + fraction * (upper.power_w - lower.power_w));
             }
         }
