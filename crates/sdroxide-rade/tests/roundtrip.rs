@@ -15,7 +15,7 @@ use sdroxide_rade::{
     f32_to_i16, text, vocoder,
 };
 
-/// Callsign carried in the End-of-Over frame. Deliberately not a real one:
+/// Callsign streamed on the text channel. Deliberately not a real one:
 /// nothing here goes on the air, but a test fixture should not look like it
 /// belongs to someone.
 const TEST_CALL: &str = "AA1ZZZZZ";
@@ -42,13 +42,14 @@ fn read_wav(path: &PathBuf) -> (Vec<f32>, f64) {
 }
 
 /// Speech -> features -> modem IQ, the same path the transmitter takes, with
-/// `call` in the End-of-Over frame — so a receiver of this signal has a
+/// `call` streamed on the text channel — so a receiver of this signal has a
 /// callsign to recover, exactly as an on-air over does.
 fn modulate(rade: &mut Rade, speech: &[f32], call: &str) -> (Vec<f32>, Vec<Complex32>) {
     let mut enc = VocoderEnc::new().expect("encoder");
     let frame = enc.frame_size();
     let n_block = rade.n_features();
     let (mut feats, mut sent, mut iq, mut pcm) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut text = text::TextTx::new(call);
 
     for chunk in speech.chunks_exact(frame) {
         pcm.clear();
@@ -56,19 +57,23 @@ fn modulate(rade: &mut Rade, speech: &[f32], call: &str) -> (Vec<f32>, Vec<Compl
         enc.encode(&pcm, &mut feats).expect("encode");
         while feats.len() >= n_block {
             let block: Vec<f32> = feats.drain(..n_block).collect();
+            rade.set_tx_data_symbol(text.next_symbol());
             rade.tx(&block, &mut iq).expect("tx");
             sent.extend_from_slice(&block);
         }
     }
-    let mut bits = vec![0.0f32; rade.n_eoo_bits()];
-    text::encode(call, &mut bits);
-    rade.set_tx_eoo_bits(&bits).expect("set eoo bits");
     rade.tx_eoo(&mut iq).expect("eoo");
     (sent, iq)
 }
 
 /// Mean squared error between two feature streams at a given frame offset,
-/// over the first 20 (cepstral) dimensions of each vector.
+/// over cepstral dimensions 2..18 of each vector — the spectral shape.
+///
+/// Frame energy (c0) and tilt (c1) are left out: V2 reproduces them loosely
+/// (an aligned c0 error of ~30 against ~50 for unrelated speech, mostly in the
+/// pauses), and they would swamp the comparison. That is the modem, not this
+/// wrapper: on this sample both directions were checked byte-identical to
+/// rade_c v2.0.0's own `rade_tx_wav --v2 -f` / `rade_rx_wav --v2 -f`.
 fn feature_mse(a: &[f32], b: &[f32], lag_frames: usize, n_frames: usize) -> f64 {
     let n = vocoder::n_features();
     let (mut sum, mut count) = (0.0f64, 0usize);
@@ -78,7 +83,7 @@ fn feature_mse(a: &[f32], b: &[f32], lag_frames: usize, n_frames: usize) -> f64 
         if ai + n > a.len() || bi + n > b.len() {
             break;
         }
-        for d in 0..20 {
+        for d in 2..18 {
             let e = (a[ai + d] - b[bi + d]) as f64;
             sum += e * e;
             count += 1;
@@ -93,17 +98,16 @@ fn transmit_then_receive_recovers_the_features() {
     let (audio, rate) = read_wav(&sample("david_vk5dgr.wav"));
     assert_eq!(rate, SPEECH_RATE, "sample is expected to be 16 kHz");
 
-    let mut rade = Rade::open_v1().expect("open");
+    let mut rade = Rade::open().expect("open");
     let (sent, iq) = modulate(&mut rade, &audio, TEST_CALL);
     assert!(!sent.is_empty() && !iq.is_empty());
     drop(rade);
 
     // Receive the modem signal exactly as a real-valued SSB channel delivers
     // it: real part only, scaled the way rade_api.h specifies.
-    let mut rade = Rade::open_v1().expect("reopen");
+    let mut rade = Rade::open().expect("reopen");
     let mut received = Vec::new();
     let mut feats = Vec::new();
-    let mut eoo_bits = Vec::new();
     let mut pos = 0;
     let mut synced = false;
     while pos < iq.len() {
@@ -115,7 +119,7 @@ fn transmit_then_receive_recovers_the_features() {
             *dst = Complex32::new(src.re * TX_REAL_SCALE * RX_REAL_SCALE, 0.0);
         }
         pos += nin;
-        rade.rx(&block, &mut feats, &mut eoo_bits).expect("rx");
+        rade.rx(&block, &mut feats).expect("rx");
         synced |= rade.sync();
         received.extend_from_slice(&feats);
     }
@@ -146,7 +150,7 @@ fn transmit_then_receive_recovers_the_features() {
         "best lag {best_lag} frames, feature MSE {best_mse:.4} (unaligned baseline {baseline:.4})"
     );
     assert!(
-        best_mse < baseline / 4.0,
+        best_mse < baseline / 2.5,
         "round-trip feature MSE {best_mse:.4} at lag {best_lag} is not much better \
          than the unaligned baseline {baseline:.4}"
     );
@@ -154,7 +158,8 @@ fn transmit_then_receive_recovers_the_features() {
 
 /// The transmit side of the worker, end to end: microphone in at the engine's
 /// rate, modulated audio out at the same rate, decoded back by a fresh
-/// receiver. Covers `set_tx`, the end-of-over frame and `tx_drained`.
+/// receiver. Covers `set_tx`, the text channel, the end-of-over frame and
+/// `tx_drained`.
 #[test]
 fn worker_transmits_an_over_that_decodes_back() {
     let _g = exclusive();
@@ -171,7 +176,7 @@ fn worker_transmits_an_over_that_decodes_back() {
     let mut modem = Vec::new();
     {
         let mut worker = RadeWorker::new(AUDIO_RATE, AUDIO_RATE).expect("worker");
-        // Identify ourselves in the End-of-Over frame, as a real over would.
+        // Identify ourselves on the text channel, as a real over would.
         worker.set_callsign(TEST_CALL);
         worker.set_tx(true);
 
@@ -228,9 +233,9 @@ fn worker_transmits_an_over_that_decodes_back() {
         .expect("downsampler")
         .push(&modem, &mut down);
 
-    let mut rade = Rade::open_v1().expect("open");
+    let mut rade = Rade::open().expect("open");
     let mut feats = Vec::new();
-    let mut eoo_bits = Vec::new();
+    let mut text_rx = text::TextRx::new();
     let (mut pos, mut valid, mut eoo, mut synced) = (0usize, 0usize, 0usize, false);
     let mut heard: Option<String> = None;
     while pos < down.len() {
@@ -240,15 +245,12 @@ fn worker_transmits_an_over_that_decodes_back() {
             *dst = Complex32::new(src * RX_REAL_SCALE, 0.0);
         }
         pos += nin;
-        let out = rade.rx(&blk, &mut feats, &mut eoo_bits).expect("rx");
+        let out = rade.rx(&blk, &mut feats).expect("rx");
         valid += usize::from(out.n_features > 0);
         synced |= rade.sync();
-        if out.has_eoo {
-            eoo += 1;
-            assert_eq!(eoo_bits.len(), rade.n_eoo_bits(), "eoo bits must be handed back");
-            heard = heard.or_else(|| sdroxide_rade::text::decode(&eoo_bits));
-        } else {
-            assert!(eoo_bits.is_empty(), "eoo bits must be empty without an end-of-over");
+        eoo += usize::from(out.has_eoo);
+        if out.n_features > 0 {
+            heard = heard.or_else(|| text_rx.push(out.data_symbol));
         }
     }
     eprintln!(
@@ -276,7 +278,7 @@ fn worker_survives_chunk_sizes_unrelated_to_nin() {
     // Build a modem signal to play back, then drop the context so the worker
     // can open its own.
     let modem: Vec<f32> = {
-        let mut rade = Rade::open_v1().expect("open");
+        let mut rade = Rade::open().expect("open");
         let (_, iq) = modulate(&mut rade, &audio, TEST_CALL);
         iq.iter().map(|z| z.re * TX_REAL_SCALE).collect()
     };
@@ -285,8 +287,8 @@ fn worker_survives_chunk_sizes_unrelated_to_nin() {
     let mut worker = RadeWorker::new(MODEM_RATE, AUDIO_RATE).expect("worker");
     let mut speech = Vec::new();
 
-    // Deliberately awkward chunk sizes: neither divides `nin`, which sits near
-    // 960 but moves as timing tracking pulls the clock.
+    // Deliberately awkward chunk sizes: none divides `nin`, which sits near
+    // 320 but moves as timing tracking pulls the clock.
     // Half a second of silence on the end, because a real receiver never stops
     // delivering audio: without it the final partial block — which carries the
     // end-of-over frame — would sit in the worker's buffer forever.
@@ -318,10 +320,8 @@ fn worker_survives_chunk_sizes_unrelated_to_nin() {
         std::thread::sleep(std::time::Duration::from_millis(20));
         worker.pop_rx(&mut speech);
         // The worker's own callsign channel, which is what the engine reports
-        // to FreeDV Reporter and what the panel shows. Draining it here is the
-        // coverage that was missing: the test proved an EOO was *detected* and
-        // never that its callsign came back out, so a worker-side decode bug
-        // would have passed.
+        // to FreeDV Reporter and what the panel shows: proving the modem synced
+        // is not proving the callsign came back out of the worker.
         for t in worker.poll_text() {
             heard = heard.or(Some(t.call));
         }
@@ -349,12 +349,11 @@ fn worker_survives_chunk_sizes_unrelated_to_nin() {
     assert_eq!(
         heard.as_deref(),
         Some(TEST_CALL),
-        "the worker did not surface the callsign from the end-of-over frame, so \
+        "the worker did not surface the callsign from the text channel, so \
          FreeDV Reporter would never be told who was heard"
     );
 
-    // Roughly the input duration, allowing for acquisition and the vocoder's
-    // warm-up at the start.
+    // Roughly the input duration, allowing for acquisition at the start.
     let expected = modem_len as f64 / MODEM_RATE * AUDIO_RATE;
     assert!(
         speech.len() as f64 > expected * 0.85,

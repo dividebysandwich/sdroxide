@@ -1,18 +1,17 @@
-//! Builds the vendored RADE C library and the FARGAN/LPCNet shim, then
-//! generates raw bindings for both.
+//! Builds the vendored RADE C library (modem and vocoder) and generates raw
+//! bindings for its two public headers, `rade_api.h` and `rade_speech.h`.
 //!
-//! `vendor/rade_c` is a git submodule, used unmodified. Its CMake downloads and
-//! autotools-builds the patched Opus that carries the vocoder
-//! (`--enable-osce --enable-dred`, plus rade_c's two `opus-nnet.*.diff`
-//! patches), so the first build needs network access and
-//! autoconf/automake/libtool; later builds reuse the `OUT_DIR` tree.
+//! `vendor/rade_c` is a git submodule, used unmodified. Its CMake downloads the
+//! Opus release tarball (`opus-1.6.1.tar.gz`, from downloads.xiph.org), patches
+//! it (`PatchOpus.cmake`) and builds it with the vocoder enabled
+//! (`--enable-osce --enable-dred`). The release tarball ships `configure` and
+//! the neural model, so neither autotools nor the model download is involved;
+//! the first build needs network access, later builds reuse the `OUT_DIR` tree.
 //!
-//! Opus's `autogen.sh` also fetches its 183 MB neural model from
-//! media.xiph.org, the one host that serves it, and that host has outages (one
-//! failed the Windows release on 2026-11-30). `SDROXIDE_OPUS_MODEL` names a
-//! copy fetched beforehand — `packaging/fetch-opus-model.sh` does that, from a
-//! mirror first — and the wrapper project drops it into the Opus tree before
-//! `autogen.sh` runs, which then finds it and only checks its SHA-256.
+//! Xiph has outages (one failed the Windows release on 2026-11-30), so
+//! `SDROXIDE_OPUS_TARBALL` can name a copy fetched beforehand —
+//! `packaging/fetch-opus.sh` does that, from a mirror first. It is handed to
+//! rade_c as `OPUS_URL` with its pinned SHA-256, and nothing is downloaded.
 //!
 //! Upstream builds `librade` as a shared object. We want it static — a shared
 //! library would have to be shipped and found next to the executable on three
@@ -36,7 +35,7 @@ fn main() {
     }
     let rade_c = rade_c.canonicalize().expect("canonicalize vendor/rade_c");
 
-    let wrapper = write_wrapper_project(&out, &rade_c);
+    let wrapper = write_wrapper_project(&out);
 
     // Always Release: the neural encoder/decoder is unusably slow unoptimized,
     // including under a plain `cargo build`.
@@ -45,8 +44,9 @@ fn main() {
         .define("RADE_C_DIR", rade_c.to_string_lossy().as_ref())
         .profile("Release")
         .build_target("rade_static");
-    if let Some(model) = opus_model() {
-        config.define("SDRX_OPUS_MODEL", &model);
+    if let Some(tarball) = opus_tarball() {
+        config.define("OPUS_URL", &tarball);
+        config.define("OPUS_URL_HASH", format!("SHA256={OPUS_SHA256}"));
     }
     let dst = config.build();
 
@@ -61,75 +61,49 @@ fn main() {
         opus_lib_dir.display()
     );
 
-    let includes: Vec<PathBuf> = vec![
-        rade_c.join("src"),
-        opus_src.clone(),
-        opus_src.join("dnn"),
-        opus_src.join("celt"),
-        opus_src.join("include"),
-    ];
-
-    // The vocoder half: RADE's own API stops at feature vectors, so speech <->
-    // features goes through a small C shim over Opus's FARGAN/LPCNet.
-    let mut shim = cc::Build::new();
-    shim.file(manifest.join("src/shim.c")).define("HAVE_CONFIG_H", None).opt_level(2);
-    for inc in &includes {
-        shim.include(inc);
-    }
-    shim.compile("sdroxide_rade_shim");
-
     println!("cargo:rustc-link-search=native={}", build.display());
     println!("cargo:rustc-link-lib=static=rade_static");
     println!("cargo:rustc-link-search=native={}", opus_lib_dir.display());
     println!("cargo:rustc-link-lib=static=opus");
     println!("cargo:rustc-link-lib=dylib=m");
+    // Opus's use of MinGW's _FORTIFY_SOURCE string functions, as rade_c's own
+    // tools link it (RADE_EXE_OPUS_LIBS).
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        println!("cargo:rustc-link-lib=dylib=ssp");
+    }
 
-    let mut builder = bindgen::Builder::default()
+    // Both public headers stand alone — no Opus, none of rade's internals —
+    // and `struct rade` is opaque in them, so bindgen sees exactly the API.
+    bindgen::Builder::default()
         .header(rade_c.join("src/rade_api.h").to_string_lossy())
-        .header(manifest.join("src/shim.h").to_string_lossy())
+        .header(rade_c.join("src/rade_speech.h").to_string_lossy())
         .allowlist_function("rade_.*")
-        .allowlist_function("sdrx_voc_.*")
         .allowlist_type("RADE_COMP")
         .allowlist_var("RADE_.*")
-        // `struct rade` is fully defined in the header — it embeds the V1 and
-        // V2 transmit and receive state inline — but we only ever hold a
-        // pointer to one. Blocklisting it keeps Rust off that layout entirely;
-        // see the opaque declaration in sys.rs.
-        .blocklist_type("rade")
         .layout_tests(false)
         .derive_debug(false)
-        .clang_arg("-DHAVE_CONFIG_H");
-    for inc in &includes {
-        builder = builder.clang_arg(format!("-I{}", inc.display()));
-    }
-    builder
         .generate()
-        .expect("bindgen rade_api.h + shim.h")
+        .expect("bindgen rade_api.h + rade_speech.h")
         .write_to_file(out.join("bindings.rs"))
         .expect("write bindings.rs");
 
-    println!("cargo:rerun-if-changed=src/shim.c");
-    println!("cargo:rerun-if-changed=src/shim.h");
     println!("cargo:rerun-if-changed={}", rade_c.join("src").display());
     println!("cargo:rerun-if-changed={}", rade_c.join("cmake").display());
-    println!("cargo:rerun-if-env-changed=SDROXIDE_OPUS_MODEL");
+    println!("cargo:rerun-if-env-changed=SDROXIDE_OPUS_TARBALL");
 }
 
-/// The Opus model tarball `SDROXIDE_OPUS_MODEL` names, if it is set, as a path
-/// CMake can take: forward slashes, which MSYS make and the MinGW tools all
+/// SHA-256 of `opus-1.6.1.tar.gz`, the release rade_c v2.0.0 builds
+/// (`RADE_OPUS_SHA256` in `vendor/rade_c/cmake/BuildOpus.cmake`). Keep it, and
+/// `packaging/fetch-opus.sh`, in step when the submodule moves.
+const OPUS_SHA256: &str = "6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1";
+
+/// The Opus release tarball `SDROXIDE_OPUS_TARBALL` names, if it is set, as a
+/// path CMake can take: forward slashes, which MSYS make and the MinGW tools all
 /// read. Set but unusable is an error rather than a quiet fall back to the
 /// download, since whoever set it meant the build not to depend on Xiph.
-fn opus_model() -> Option<String> {
-    let path = PathBuf::from(std::env::var_os("SDROXIDE_OPUS_MODEL").filter(|v| !v.is_empty())?);
-    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-    // autogen.sh looks for exactly `opus_data-<sha256>.tar.gz`; under any other
-    // name the copy would sit there unused while it downloads anyway.
-    assert!(
-        name.starts_with("opus_data-") && name.ends_with(".tar.gz"),
-        "SDROXIDE_OPUS_MODEL={} is not an opus_data-<sha256>.tar.gz",
-        path.display()
-    );
-    assert!(path.is_file(), "SDROXIDE_OPUS_MODEL={} does not exist", path.display());
+fn opus_tarball() -> Option<String> {
+    let path = PathBuf::from(std::env::var_os("SDROXIDE_OPUS_TARBALL").filter(|v| !v.is_empty())?);
+    assert!(path.is_file(), "SDROXIDE_OPUS_TARBALL={} does not exist", path.display());
     Some(path.to_string_lossy().replace('\\', "/"))
 }
 
@@ -137,17 +111,12 @@ fn opus_model() -> Option<String> {
 ///
 /// It mirrors rade_c's own top-level `CMakeLists.txt` (include `BuildOpus`,
 /// then add `src`) and adds one static target built from upstream's own source
-/// list. `BuildOpus.cmake` resolves its Opus patches relative to
-/// `CMAKE_SOURCE_DIR`, which is now *this* project, so the two `.diff` files
-/// are copied in alongside. On Windows the C sources are copied into the build
-/// tree as well — see the comment in the generated file.
-fn write_wrapper_project(out: &std::path::Path, rade_c: &std::path::Path) -> PathBuf {
+/// list. `BuildOpus.cmake` finds `PatchOpus.cmake` next to itself, so nothing
+/// has to be copied in. On Windows the C sources are copied into the build tree
+/// — see the comment in the generated file.
+fn write_wrapper_project(out: &std::path::Path) -> PathBuf {
     let wrapper = out.join("wrapper");
-    std::fs::create_dir_all(wrapper.join("src")).expect("create wrapper dir");
-    for diff in ["opus-nnet.h.diff", "opus-nnet.c.diff"] {
-        std::fs::copy(rade_c.join("src").join(diff), wrapper.join("src").join(diff))
-            .unwrap_or_else(|e| panic!("copy {diff}: {e}"));
-    }
+    std::fs::create_dir_all(&wrapper).expect("create wrapper dir");
     std::fs::write(
         wrapper.join("CMakeLists.txt"),
         r#"# Generated by sdroxide-rade/build.rs — do not edit.
@@ -156,27 +125,27 @@ project(sdroxide_rade C)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
+# What rade_c's top level sets up before `add_subdirectory(src)`: the API
+# version (read off rade_api.c, which its package files carry) and the GNU
+# install directories its install rules name. We never install, but the rules
+# are still evaluated at configure time.
+file(STRINGS ${RADE_C_DIR}/src/rade_api.c RADE_VERSION_LINES REGEX "^#define VERSION(_MINOR)? ")
+string(REGEX REPLACE ".*#define VERSION +([0-9]+).*" "\\1" RADE_VERSION_MAJOR "${RADE_VERSION_LINES}")
+string(REGEX REPLACE ".*#define VERSION_MINOR +([0-9]+).*" "\\1" RADE_VERSION_MINOR "${RADE_VERSION_LINES}")
+set(RADE_VERSION "${RADE_VERSION_MAJOR}.${RADE_VERSION_MINOR}")
+include(GNUInstallDirs)
+
 # Fetches and patches the FARGAN/LPCNet-enabled Opus, and defines the imported
 # `opus` target plus its include directories for everything below.
 include(${RADE_C_DIR}/cmake/BuildOpus.cmake)
 
-# A model tarball fetched beforehand (SDROXIDE_OPUS_MODEL, see build.rs), put
-# into the Opus tree after it is unpacked and patched and before configure
-# runs autogen.sh, so autogen.sh finds it instead of fetching it from Xiph.
-if(SDRX_OPUS_MODEL AND TARGET build_opus)
-    ExternalProject_Add_Step(build_opus seed_model
-        COMMENT "Using the Opus model at ${SDRX_OPUS_MODEL}"
-        COMMAND ${CMAKE_COMMAND} -E copy ${SDRX_OPUS_MODEL} <SOURCE_DIR>
-        DEPENDEES patch
-        DEPENDERS configure)
-endif()
-
 # Upstream's own targets, unmodified. We never build its shared `rade`; we only
-# borrow the target's source list.
+# borrow the source list of the object library it is made from (`rade` itself
+# lists only `$<TARGET_OBJECTS:rade_objects>`).
 add_subdirectory(${RADE_C_DIR}/src rade_c_src)
 
-get_target_property(RADE_SOURCES rade SOURCES)
-get_target_property(RADE_SRC_DIR rade SOURCE_DIR)
+get_target_property(RADE_SOURCES rade_objects SOURCES)
+get_target_property(RADE_SRC_DIR rade_objects SOURCE_DIR)
 
 if(WIN32)
     # The windows-gnu build runs through MSYS make, whose makefile parser has
@@ -197,9 +166,13 @@ else()
 endif()
 
 add_library(rade_static STATIC ${RADE_SOURCES})
-target_include_directories(rade_static PRIVATE ${RADE_SRC_DIR})
+# Upstream gives rade_speech.c Opus's SILK headers (for OSCE) as a source-file
+# property, which is scoped to its own directory and so does not reach a
+# target defined here; give them to the whole target instead.
+target_include_directories(rade_static PRIVATE ${RADE_SRC_DIR} ${RADE_OPUS_SOURCE_DIR}/silk)
 target_compile_definitions(rade_static PRIVATE IS_BUILDING_RADE_API=1)
 target_link_libraries(rade_static opus m)
+add_dependencies(rade_static opus)
 "#,
     )
     .expect("write wrapper CMakeLists.txt");

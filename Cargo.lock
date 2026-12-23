@@ -9110,7 +9110,6 @@ version = "1.9.0"
 dependencies = [
  "anyhow",
  "bindgen 0.72.1",
- "cc",
  "clap",
  "cmake",
  "crossbeam-channel",

@@ -1,8 +1,8 @@
-//! LDPC(112,56) encoder and soft-decision sum-product decoder for the RADE V1
-//! End-of-Over text channel.
+//! LDPC(112,56) encoder and soft-decision sum-product decoder for the RADE V2
+//! text channel.
 //!
-//! Ported from `ldpc_encode.cpp` / `ldpc_decode.cpp` in
-//! <https://github.com/tmiw/freedv-backend> (BSD-2-Clause, Mooneer Salem).
+//! Ported from `ldpc_code.h` (`LDPCCode<56, 56>`) in freedv-backend v2.0.0,
+//! <https://github.com/freedv/freedv-backend> (BSD-2-Clause, Mooneer Salem).
 //!
 //! This is a deliberately *literal* port: the arithmetic is reproduced
 //! operation for operation, including the places where the reference relies on
@@ -23,16 +23,6 @@ use super::hra::{self, K, N};
 
 /// Saturation bound on every log-likelihood ratio.
 const LLR_MAX: f32 = 10_000.0;
-/// Belief-propagation iteration cap (the reference's default).
-const MAX_ITER: usize = 30;
-
-/// A received QPSK symbol, normalised to unit magnitude by the caller.
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct Sym {
-    pub re: f32,
-    pub im: f32,
-}
-
 /// What the decoder made of one codeword.
 pub(crate) struct Decoded {
     /// Hard decisions for all [`N`] bits. Only the first [`K`] are information.
@@ -82,9 +72,9 @@ struct Graph {
     var_edges: Vec<Vec<usize>>,
 }
 
-/// Built once. Unlike the reference — whose message arrays are file-scope
-/// statics and therefore not thread-safe — only this immutable structure is
-/// shared; the per-decode messages live on the stack of [`decode`].
+/// Built once and shared: only this immutable structure is common to every
+/// decode; the per-decode messages live on the stack of [`decode`] (the
+/// reference keeps them per instance, which comes to the same thing).
 static GRAPH: LazyLock<Graph> = LazyLock::new(|| {
     let mut g = Graph {
         edge_var: Vec::with_capacity(279),
@@ -104,131 +94,87 @@ static GRAPH: LazyLock<Graph> = LazyLock::new(|| {
 
 // ─────────────────────────── decoder ───────────────────────────
 
-/// `phi(x) = ln((e^x + 1) / (e^x - 1))`, the sum-product check-node kernel.
-///
-/// Computed in `f64` and narrowed, exactly as the reference does.
-///
-/// It returns NaN for large `x`: `e^x` overflows to infinity, `(inf+1)/(inf-1)`
-/// is NaN, and `ln(NaN)` is NaN. That happens on every saturated LLR — i.e. on
-/// every strong signal — and the reference swallows it via `std::max(0.0f, …)`,
-/// which returns `0.0f` because `0.0f < NaN` is false. Rust's `f32::max` ignores
-/// NaN the same way, so `phi(x).max(0.0)` reproduces it. Do not "fix" this: the
-/// NaN path is load-bearing, and removing it changes decoder behaviour.
+/// `phi(x) = ln((e^x + 1) / (e^x - 1))`, the sum-product check-node kernel,
+/// written in terms of `e^-x` so it stays finite for the saturated LLRs a
+/// strong signal produces. Computed in `f64` and narrowed, as the reference
+/// does.
 fn phi(x: f32) -> f32 {
     if x < 1e-10 {
         return LLR_MAX;
     }
-    let ex = (x as f64).exp();
-    if ex < 1e-10 {
-        return LLR_MAX;
+    let e = (-(x as f64)).exp();
+    ((1.0 + e) / (1.0 - e)).ln().min(LLR_MAX as f64) as f32
+}
+
+/// Channel LLRs for BPSK (`+a` → bit 0, `-a` → bit 1): `2·a²·s / σ²`, with each
+/// symbol's amplitude taken relative to the window's mean, so a faded symbol
+/// counts for less.
+///
+/// No signal at all (mean amplitude 0) or no usable noise estimate gives no
+/// information — all zeros — rather than the NaN dividing by them would. A
+/// NaN from a single symbol is likewise zeroed.
+fn channel_llrs(syms: &[f32; N], amps: &[f32; N], noise_var: f32) -> [f32; N] {
+    let mut out = [0.0f32; N];
+    let mut mean_amp = 0.0f32;
+    for k in 0..N {
+        mean_amp += amps[k];
     }
-    (((ex + 1.0) / (ex - 1.0)).ln()) as f32
-}
-
-/// Linear approximation of `max*(x, y) = ln(e^x + e^y)`.
-///
-/// The reference's literals are `double`, which promotes `absdiff` for both the
-/// comparisons and the polynomial before the result is narrowed back to `f32`.
-/// Reproduced here, since evaluating it wholly in `f32` gives different last
-/// bits.
-fn max_star(x: f32, y: f32) -> f32 {
-    let max_xy = if x < y { y } else { x };
-    let absdiff = (x - y).abs() as f64;
-    let log_xy: f32 = if absdiff <= 2.45 {
-        (-0.24 * absdiff + 0.596) as f32
-    } else if absdiff <= 3.5 {
-        0.048
-    } else {
-        0.0
-    };
-    max_xy + log_xy
-}
-
-/// Log-likelihood that `sym` was the constellation point `(re, im)`.
-///
-/// `var` is Es/No. The multiplication is left-associative in the reference —
-/// `((-var * a) * a) * err` — and is written that way here so the rounding
-/// matches.
-fn calc_likelihood(sym: Sym, var: f32, re: f32, im: f32, amp: f32, avg_amp: f32) -> f32 {
-    let err_r = sym.re - re;
-    let err_i = sym.im - im;
-    let a = amp / avg_amp;
-    -var * a * a * (err_r * err_r + err_i * err_i)
-}
-
-/// Channel LLRs for 56 QPSK symbols, by the simplified max-log-MAP.
-///
-/// Constellation (bit pair → point): `00 → (1,0)`, `01 → (0,1)`,
-/// `10 → (0,-1)`, `11 → (-1,0)`. Bit `2k` is the I decision, bit `2k+1` the Q.
-/// Positive LLR means the bit is more likely 0.
-fn channel_llrs(syms: &[Sym; K], amps: &[f32; K], noise_var: f32) -> [f32; N] {
-    let mean_amp = amps.iter().sum::<f32>() / K as f32;
-    let es_no = 1.0 / (2.0 * noise_var);
-
-    let mut llr = [0.0f32; N];
-    for k in 0..K {
-        let a = amps[k];
-        let like = |re, im| calc_likelihood(syms[k], es_no, re, im, a, mean_amp);
-        // Indexed by bit pair: 00, 01, 10, 11.
-        let l = [like(1.0, 0.0), like(0.0, 1.0), like(0.0, -1.0), like(-1.0, 0.0)];
-
-        let mut num = [-LLR_MAX; 2];
-        let mut den = [-LLR_MAX; 2];
-        // 00: both bits are 0.
-        den[0] = max_star(den[0], l[0]);
-        den[1] = max_star(den[1], l[0]);
-        // 01: bit 0 is 0, bit 1 is 1.
-        den[0] = max_star(den[0], l[1]);
-        num[1] = max_star(num[1], l[1]);
-        // 10: bit 0 is 1, bit 1 is 0.
-        num[0] = max_star(num[0], l[2]);
-        den[1] = max_star(den[1], l[2]);
-        // 11: both bits are 1.
-        num[0] = max_star(num[0], l[3]);
-        num[1] = max_star(num[1], l[3]);
-
-        // Negated so that positive means "more likely 0".
-        llr[2 * k] = -(num[0] - den[0]).clamp(-LLR_MAX, LLR_MAX);
-        llr[2 * k + 1] = -(num[1] - den[1]).clamp(-LLR_MAX, LLR_MAX);
+    mean_amp /= N as f32;
+    // `is_nan` as well as `<= 0`, so NaN lands here too.
+    if mean_amp.is_nan() || mean_amp <= 0.0 || noise_var.is_nan() || noise_var <= 0.0 {
+        return out;
     }
-    llr
+    for k in 0..N {
+        let rel_amp = amps[k] / mean_amp;
+        let llr = 2.0 * rel_amp * rel_amp * syms[k] / noise_var;
+        out[k] = if llr.is_nan() { 0.0 } else { llr.clamp(-LLR_MAX, LLR_MAX) };
+    }
+    out
 }
 
-/// Soft-decision decode of one codeword.
+/// Soft-decision decode of one codeword, at most `max_iter` iterations.
 ///
-/// `syms` must be normalised to unit magnitude with the original magnitudes
-/// passed separately in `amps`; `noise_var` is the per-component AWGN variance.
-pub(crate) fn decode(syms: &[Sym; K], amps: &[f32; K], noise_var: f32) -> Decoded {
+/// `syms` are the received BPSK symbols in codeword order, normalised to unit
+/// magnitude, with their magnitudes passed separately in `amps`; `noise_var` is
+/// the AWGN variance per symbol.
+pub(crate) fn decode(syms: &[f32; N], amps: &[f32; N], noise_var: f32, max_iter: usize) -> Decoded {
     let noise_var = if noise_var < 1e-10 { 1e-10 } else { noise_var };
     let llr_ch = channel_llrs(syms, amps, noise_var);
+
+    let mut out = Decoded { bits: [0u8; N], converged: false };
+    // A window with no information at all would decide every bit 0 — the
+    // all-zero codeword, which passes every parity check. Not a decode.
+    if llr_ch.iter().all(|&l| l == 0.0) {
+        return out;
+    }
 
     let g = &*GRAPH;
     let n_edges = g.edge_var.len();
     // Variable-to-check and check-to-variable messages, one per edge.
     let mut m_vc: Vec<f32> = g.edge_var.iter().map(|&j| llr_ch[j]).collect();
     let mut m_cv: Vec<f32> = vec![0.0; n_edges];
+    let mut phi_v = [0.0f32; N];
 
-    let mut out = Decoded { bits: [0u8; N], converged: false };
-
-    for _ in 0..MAX_ITER {
+    for _ in 0..max_iter {
         // Check → variable: r(i→j) = ∏sign(q) · phi(Σ phi(|q|)), both excluding
-        // the edge being written.
+        // the edge being written. phi(|q|) is cached per edge, as the
+        // reference does, so the sum and the exclusion use the same values.
         for i in 0..K {
             let ce = &g.check_edges[i];
             let mut sign = 1.0f32;
             let mut sum = 0.0f32;
-            for &e in ce {
+            for (k, &e) in ce.iter().enumerate() {
                 let v = m_vc[e];
                 sign *= if v >= 0.0 { 1.0 } else { -1.0 };
-                sum += phi(v.abs()).max(0.0);
+                phi_v[k] = phi(v.abs()).max(0.0);
+                sum += phi_v[k];
             }
-            for &e in ce {
+            for (k, &e) in ce.iter().enumerate() {
                 let v = m_vc[e];
                 // Dividing this edge out of the product: its own sign multiplied
                 // back in cancels it, since every sign is ±1.
                 let inv_sign = if v >= 0.0 { 1.0 } else { -1.0 };
-                m_cv[e] =
-                    (inv_sign * sign * phi(sum - phi(v.abs())).max(0.0)).clamp(-LLR_MAX, LLR_MAX);
+                m_cv[e] = (inv_sign * sign * phi(sum - phi_v[k]).max(0.0)).clamp(-LLR_MAX, LLR_MAX);
             }
         }
 
@@ -307,17 +253,11 @@ mod tests {
         }
     }
 
-    /// Ideal (noiseless) symbols for a codeword, without interleaving —
-    /// the interleaver is the caller's business.
-    fn modulate(c: &[u8; N]) -> [Sym; K] {
-        let mut syms = [Sym::default(); K];
-        for (k, s) in syms.iter_mut().enumerate() {
-            *s = match (c[2 * k], c[2 * k + 1]) {
-                (0, 0) => Sym { re: 1.0, im: 0.0 },
-                (0, 1) => Sym { re: 0.0, im: 1.0 },
-                (1, 0) => Sym { re: 0.0, im: -1.0 },
-                _ => Sym { re: -1.0, im: 0.0 },
-            };
+    /// Ideal (noiseless) BPSK symbols for a codeword: bit 0 → +1, bit 1 → −1.
+    fn modulate(c: &[u8; N]) -> [f32; N] {
+        let mut syms = [0.0f32; N];
+        for (s, &b) in syms.iter_mut().zip(c) {
+            *s = if b == 0 { 1.0 } else { -1.0 };
         }
         syms
     }
@@ -328,7 +268,7 @@ mod tests {
         for _ in 0..100 {
             let s = random_info(&mut rng);
             let c = encode(&s);
-            let d = decode(&modulate(&c), &[1.0; K], 1e-6);
+            let d = decode(&modulate(&c), &[1.0; N], 1e-6, 10);
             assert!(d.converged, "clean symbols must converge");
             assert_eq!(d.bits, c, "clean symbols must decode exactly");
         }
@@ -337,35 +277,26 @@ mod tests {
     #[test]
     fn a_single_bit_error_is_corrected() {
         let mut rng = Rng(4242);
-        for trial in 0..N {
+        for k in 0..N {
             let s = random_info(&mut rng);
             let c = encode(&s);
             let mut syms = modulate(&c);
-            // Rotate one symbol onto a neighbouring constellation point.
-            let k = trial % K;
-            syms[k] = Sym { re: syms[k].im, im: syms[k].re };
-            let d = decode(&syms, &[1.0; K], 0.25);
-            assert!(d.converged && d.bits == c, "symbol {k} not recovered");
+            syms[k] = -syms[k];
+            let d = decode(&syms, &[1.0; N], 0.25, 10);
+            assert!(d.converged && d.bits == c, "bit {k} not recovered");
         }
     }
 
     #[test]
-    fn phi_saturates_rather_than_leaking_nan() {
-        // The load-bearing NaN path: phi(LLR_MAX) is NaN, and `.max(0.0)` must
-        // turn it into zero exactly as the C++ `std::max(0.0f, …)` does.
-        assert!(phi(LLR_MAX).is_nan());
-        assert_eq!(phi(LLR_MAX).max(0.0), 0.0);
-        assert_eq!(phi(0.0), LLR_MAX, "phi(0) saturates");
-        assert!(phi(1.0).is_finite());
+    fn no_information_is_not_a_decode() {
+        let d = decode(&[0.0; N], &[0.0; N], 1.0, 10);
+        assert!(!d.converged, "an empty window must not decode as the all-zero codeword");
     }
 
     #[test]
-    fn max_star_matches_the_reference_breakpoints() {
-        // Below 2.45 the linear piece applies, then a constant, then nothing.
-        assert!((max_star(0.0, 0.0) - 0.596).abs() < 1e-6);
-        assert!((max_star(3.0, 0.0) - (3.0 + 0.048)).abs() < 1e-6);
-        assert_eq!(max_star(10.0, 0.0), 10.0);
-        // Symmetric in its arguments.
-        assert_eq!(max_star(1.5, -0.5), max_star(-0.5, 1.5));
+    fn phi_stays_finite_on_saturated_llrs() {
+        assert_eq!(phi(LLR_MAX), 0.0);
+        assert_eq!(phi(0.0), LLR_MAX, "phi(0) saturates");
+        assert!(phi(1.0).is_finite() && phi(1.0) > 0.0);
     }
 }

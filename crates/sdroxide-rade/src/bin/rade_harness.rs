@@ -20,12 +20,13 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use num_complex::Complex32;
 use sdroxide_dsp::{ComplexResampler, MonoResampler};
+use sdroxide_rade::text::{TextRx, TextTx};
 use sdroxide_rade::{
     MODEM_RATE, RX_REAL_SCALE, Rade, SPEECH_RATE, VocoderDec, VocoderEnc, vocoder,
 };
 
 #[derive(Parser)]
-#[command(name = "rade-harness", about = "Decode/encode RADE V1 through the Rust wrapper")]
+#[command(name = "rade-harness", about = "Decode/encode RADE V2 through the Rust wrapper")]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -68,8 +69,17 @@ enum Cmd {
         /// Amplitude of the modem signal, 0..1 full scale.
         #[arg(long, default_value_t = 0.25)]
         amplitude: f32,
+        /// Callsign to stream on the text channel.
+        #[arg(long, default_value = "")]
+        callsign: String,
     },
-    /// Modulate a speech WAV into a RADE V1 modem WAV.
+    /// Run the text-channel receiver alone over soft symbols on stdin, one
+    /// stream per line (whitespace-separated floats), printing
+    /// `line<TAB>symbol index<TAB>text` per delivered message — the same
+    /// format as a driver around freedv-backend's `rade_text_rx_symbol`, so
+    /// the two receivers can be compared on identical input.
+    TextRx,
+    /// Modulate a speech WAV into a RADE V2 modem WAV.
     Tx {
         /// Speech: 16-bit mono WAV, any sample rate (resampled to 16 kHz).
         #[arg(long)]
@@ -83,22 +93,45 @@ enum Cmd {
         /// Skip the End-of-Over frame (upstream's rade_tx_wav sends one).
         #[arg(long)]
         no_eoo: bool,
+        /// Callsign to stream on the text channel.
+        #[arg(long, default_value = "")]
+        callsign: String,
     },
 }
 
 fn main() -> Result<()> {
     match Cli::parse().cmd {
         Cmd::Rx { input, features, speech, stats } => rx(&input, features, speech, stats),
-        Cmd::Tx { input, output, features, no_eoo } => tx(&input, &output, features, no_eoo),
-        Cmd::Iq { input, output, rate, amplitude } => iq(&input, &output, rate, amplitude),
+        Cmd::Tx { input, output, features, no_eoo, callsign } => {
+            tx(&input, &output, features, no_eoo, &callsign)
+        }
+        Cmd::TextRx => text_rx(),
+        Cmd::Iq { input, output, rate, amplitude, callsign } => {
+            iq(&input, &output, rate, amplitude, &callsign)
+        }
     }
 }
 
-fn iq(input: &Path, output: &Path, rate: f64, amplitude: f32) -> Result<()> {
+fn text_rx() -> Result<()> {
+    use std::io::BufRead;
+    for (line_no, line) in std::io::stdin().lock().lines().enumerate() {
+        let mut rx = TextRx::new();
+        for (i, tok) in line?.split_whitespace().enumerate() {
+            let sym: f32 = tok.parse().with_context(|| format!("line {line_no}: {tok:?}"))?;
+            if let Some(t) = rx.push(sym) {
+                println!("{line_no}\t{}\t{t}", i);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn iq(input: &Path, output: &Path, rate: f64, amplitude: f32, callsign: &str) -> Result<()> {
     let (audio, in_rate) = read_wav(input)?;
     let speech = resample(&audio, in_rate, SPEECH_RATE);
 
-    let mut rade = Rade::open_v1()?;
+    let mut rade = Rade::open()?;
+    let mut text = TextTx::new(callsign);
     let mut enc = VocoderEnc::new()?;
     let frame = enc.frame_size();
     let n_block = rade.n_features();
@@ -110,6 +143,7 @@ fn iq(input: &Path, output: &Path, rate: f64, amplitude: f32) -> Result<()> {
         enc.encode(&pcm, &mut feats)?;
         while feats.len() >= n_block {
             let block: Vec<f32> = feats.drain(..n_block).collect();
+            rade.set_tx_data_symbol(text.next_symbol());
             rade.tx(&block, &mut iq)?;
         }
     }
@@ -148,18 +182,22 @@ fn rx(
     let modem = resample(&audio, rate, MODEM_RATE);
     eprintln!("modem: {} samples @ {MODEM_RATE} Hz", modem.len());
 
-    let mut rade = Rade::open_v1()?;
+    let mut rade = Rade::open()?;
+    let mut text = TextRx::new();
+    let mut was_sync = false;
     let mut dec = VocoderDec::new()?;
     let n_feat = vocoder::n_features();
 
     let mut features_out = features_path.map(File::create).transpose()?.map(BufWriter::new);
     let mut stats_out = stats_path.map(File::create).transpose()?.map(BufWriter::new);
     if let Some(f) = stats_out.as_mut() {
-        writeln!(f, "call,pos,nin,n_features,has_eoo,sync,snr_db,freq_offset_hz")?;
+        writeln!(
+            f,
+            "call,pos,nin,n_features,has_eoo,sync,snr_db,freq_offset_hz,mistune,data_symbol"
+        )?;
     }
 
     let mut feats = Vec::new();
-    let mut eoo_bits = Vec::new();
     let mut pcm = Vec::new();
     let mut pos = 0usize;
     let mut call = 0usize;
@@ -177,15 +215,20 @@ fn rx(
         }
         pos += if take < nin { modem.len() - pos } else { nin };
 
-        let out = rade.rx(&block, &mut feats, &mut eoo_bits)?;
+        let out = rade.rx(&block, &mut feats)?;
         if out.has_eoo {
             eoo_count += 1;
-            match sdroxide_rade::text::decode(&eoo_bits) {
-                Some(c) => eprintln!("end-of-over at call {call}: callsign {c}"),
-                None => eprintln!("end-of-over at call {call}: no callsign"),
-            }
+            eprintln!("end-of-over at call {call}");
         }
+        let sync = rade.sync();
+        if was_sync && !sync {
+            text.reset();
+        }
+        was_sync = sync;
         if out.n_features > 0 {
+            if let Some(c) = text.push(out.data_symbol) {
+                eprintln!("text at call {call} ({:.1} s): {c:?}", pos as f64 / MODEM_RATE);
+            }
             valid += 1;
             snr_sum += rade.snr_3k_db() as f64;
             if let Some(f) = features_out.as_mut() {
@@ -200,12 +243,14 @@ fn rx(
         if let Some(f) = stats_out.as_mut() {
             writeln!(
                 f,
-                "{call},{pos},{nin},{},{},{},{:.2},{:.2}",
+                "{call},{pos},{nin},{},{},{},{:.2},{:.2},{},{:.3}",
                 out.n_features,
                 out.has_eoo as u8,
                 rade.sync() as u8,
                 rade.snr_3k_db(),
                 rade.freq_offset_hz(),
+                rade.mistune(),
+                out.data_symbol,
             )?;
         }
         call += 1;
@@ -214,7 +259,8 @@ fn rx(
     let mean_snr = if valid > 0 { snr_sum / valid as f64 } else { 0.0 };
     eprintln!(
         "calls: {call}  valid: {valid}  eoo: {eoo_count}  mean SNR: {mean_snr:.1} dB  \
-         speech: {} samples ({:.1} s)",
+         clock: {:.1} ppm  speech: {} samples ({:.1} s)",
+        rade.clock_offset_ppm(),
         pcm.len(),
         pcm.len() as f64 / SPEECH_RATE
     );
@@ -228,12 +274,19 @@ fn rx(
     Ok(())
 }
 
-fn tx(input: &Path, output: &Path, features_path: Option<PathBuf>, no_eoo: bool) -> Result<()> {
+fn tx(
+    input: &Path,
+    output: &Path,
+    features_path: Option<PathBuf>,
+    no_eoo: bool,
+    callsign: &str,
+) -> Result<()> {
     let (audio, rate) = read_wav(input)?;
     eprintln!("input: {} samples @ {rate} Hz ({:.1} s)", audio.len(), audio.len() as f64 / rate);
 
     let speech = resample(&audio, rate, SPEECH_RATE);
-    let mut rade = Rade::open_v1()?;
+    let mut rade = Rade::open()?;
+    let mut text = TextTx::new(callsign);
     let mut enc = VocoderEnc::new()?;
     let frame = enc.frame_size();
     let n_block = rade.n_features();
@@ -243,16 +296,17 @@ fn tx(input: &Path, output: &Path, features_path: Option<PathBuf>, no_eoo: bool)
     let mut iq = Vec::new();
     let mut pcm = Vec::with_capacity(frame);
 
-    let emit = |block: &[f32],
-                rade: &mut Rade,
-                iq: &mut Vec<Complex32>,
-                out: &mut Option<BufWriter<File>>|
+    let mut emit = |block: &[f32],
+                    rade: &mut Rade,
+                    iq: &mut Vec<Complex32>,
+                    out: &mut Option<BufWriter<File>>|
      -> Result<()> {
         if let Some(f) = out.as_mut() {
             for v in block {
                 f.write_all(&v.to_le_bytes())?;
             }
         }
+        rade.set_tx_data_symbol(text.next_symbol());
         rade.tx(block, iq)?;
         Ok(())
     };

@@ -1,6 +1,7 @@
-//! Safe Rust wrapper around FreeDV **RADE V1** (Radio Autoencoder) — a neural
+//! Safe Rust wrapper around FreeDV **RADE V2** (Radio Autoencoder) — a neural
 //! speech codec plus OFDM waveform that carries intelligible voice at SNRs
-//! where SSB is not usable.
+//! where SSB is not usable. V2 is what FreeDV GUI 3.0 sends; it does not
+//! interoperate with RADE V1, which this crate no longer speaks.
 //!
 //! The C library is vendored at `vendor/rade_c` (upstream
 //! <https://github.com/freedv/rade_c>) and built by `build.rs`.
@@ -8,9 +9,9 @@
 //! Three layers live here:
 //!
 //! * [`Rade`] — the modem: FARGAN feature vectors <-> 8 kHz complex modem IQ.
-//! * [`VocoderEnc`] / [`VocoderDec`] — 16 kHz speech <-> those feature vectors,
-//!   via Opus's FARGAN/LPCNet. RADE's own API deliberately stops short of
-//!   speech, so this half is needed for anything end-to-end.
+//! * [`VocoderEnc`] / [`VocoderDec`] — 16 kHz speech <-> those feature vectors
+//!   (LPCNet analysis, FARGAN synthesis), through rade_c's `rade_speech.h`.
+//! * [`text`] — the callsign the modem streams alongside the speech.
 //! * [`RadeWorker`] — both of the above driven on a dedicated thread with ring
 //!   buffers at the edges, which is how the engine uses them.
 //!
@@ -90,7 +91,7 @@ pub enum RadeError {
 static INIT: Once = Once::new();
 static OPEN: AtomicBool = AtomicBool::new(false);
 
-/// One RADE V1 context: one transmitter and one receiver.
+/// One RADE V2 context: one transmitter and one receiver.
 ///
 /// `Send` but deliberately **not** `Sync` — one instance belongs to one
 /// thread, which for the engine is [`RadeWorker`]'s thread.
@@ -100,12 +101,10 @@ pub struct Rade {
     n_tx_out: usize,
     n_tx_eoo_out: usize,
     nin_max: usize,
-    n_eoo_bits: usize,
 }
 
 // Safety: `struct rade` holds no thread-affine state and the library keeps no
-// globals (rade_initialize/rade_finalize are no-ops in this version), so the
-// handle can move between threads. It is not Sync: every entry point takes
+// per-context globals, so the handle can move between threads. It is not Sync: every entry point takes
 // `&mut self` conceptually, and the C code is not internally synchronised.
 unsafe impl Send for Rade {}
 
@@ -116,15 +115,19 @@ pub struct RxOut {
     pub n_features: usize,
     /// An End-of-Over frame was detected: the far end stopped transmitting.
     pub has_eoo: bool,
+    /// The text channel's soft BPSK symbol for this frame (positive = bit 0),
+    /// meaningful only when `n_features > 0`. Feed it to [`text::TextRx`].
+    pub data_symbol: f32,
 }
 
 impl Rade {
-    /// Open the single RADE V1 context, using the weights compiled into the
-    /// library.
+    /// Open the single RADE V2 context, using the weights compiled into the
+    /// library, with the flags FreeDV GUI 3.0 opens it with (C encoder and
+    /// decoder, quiet; the transmit band-pass filter stays on).
     ///
     /// Returns [`RadeError::AlreadyOpen`] if one is already live; drop that one
     /// first.
-    pub fn open_v1() -> Result<Self, RadeError> {
+    pub fn open() -> Result<Self, RadeError> {
         if OPEN.swap(true, Ordering::AcqRel) {
             return Err(RadeError::AlreadyOpen);
         }
@@ -135,33 +138,36 @@ impl Rade {
         // `c_char` is signed on x86 and unsigned on ARM, so it is spelled out
         // rather than written as `0i8`.
         let mut model = [0 as std::os::raw::c_char; 1];
-        let r = unsafe { sys::rade_open(model.as_mut_ptr(), sys::RADE_VERBOSE_0 as i32) };
+        let flags = sys::RADE_MODE_V2
+            | sys::RADE_USE_C_ENCODER
+            | sys::RADE_USE_C_DECODER
+            | sys::RADE_VERBOSE_0;
+        let r = unsafe { sys::rade_open(model.as_mut_ptr(), flags as i32) };
         if r.is_null() {
             OPEN.store(false, Ordering::Release);
             return Err(RadeError::OpenFailed);
         }
 
         // Safety: `r` is non-null and freshly opened.
-        let (n_features, n_tx_out, n_tx_eoo_out, nin_max, n_eoo_bits) = unsafe {
+        let (n_features, n_tx_out, n_tx_eoo_out, nin_max) = unsafe {
             (
                 sys::rade_n_features_in_out(r) as usize,
                 sys::rade_n_tx_out(r) as usize,
                 sys::rade_n_tx_eoo_out(r) as usize,
                 sys::rade_nin_max(r) as usize,
-                sys::rade_n_eoo_bits(r) as usize,
             )
         };
-        Ok(Rade { r, n_features, n_tx_out, n_tx_eoo_out, nin_max, n_eoo_bits })
+        Ok(Rade { r, n_features, n_tx_out, n_tx_eoo_out, nin_max })
     }
 
     /// Floats per feature block — the unit both [`Rade::tx`] and [`Rade::rx`]
-    /// work in. For V1 this is 432: twelve 36-float vocoder frames per 120 ms
+    /// work in: a whole number of 36-float, 10 ms vocoder frames per 40 ms
     /// modem frame.
     pub fn n_features(&self) -> usize {
         self.n_features
     }
 
-    /// IQ samples one [`Rade::tx`] call produces (960 for V1 = 120 ms).
+    /// IQ samples one [`Rade::tx`] call produces (320 = 40 ms).
     pub fn n_tx_out(&self) -> usize {
         self.n_tx_out
     }
@@ -174,11 +180,6 @@ impl Rade {
     /// Upper bound on [`Rade::nin`], for sizing input buffers once.
     pub fn nin_max(&self) -> usize {
         self.nin_max
-    }
-
-    /// Soft-decision bits carried by an End-of-Over frame.
-    pub fn n_eoo_bits(&self) -> usize {
-        self.n_eoo_bits
     }
 
     /// IQ samples the next [`Rade::rx`] call wants.
@@ -195,71 +196,45 @@ impl Rade {
     /// `features` is cleared and refilled with whatever this call produced;
     /// an empty result is normal and means the modem is still acquiring or
     /// mid-frame.
-    ///
-    /// `eoo` is likewise cleared, and refilled with [`Rade::n_eoo_bits`]
-    /// soft-decision floats (interleaved I/Q) **only** when the returned
-    /// [`RxOut::has_eoo`] is set — `rade_api.h` guarantees nothing about the
-    /// buffer's contents otherwise, so it is left empty rather than holding
-    /// something that looks like data. Pass it to [`crate::text::decode`] to
-    /// recover the far end's callsign.
-    pub fn rx(
-        &mut self,
-        rx_in: &[Complex32],
-        features: &mut Vec<f32>,
-        eoo: &mut Vec<f32>,
-    ) -> Result<RxOut, RadeError> {
+    pub fn rx(&mut self, rx_in: &[Complex32], features: &mut Vec<f32>) -> Result<RxOut, RadeError> {
         let nin = self.nin();
         if rx_in.len() != nin {
             return Err(RadeError::BadLength { want: nin, got: rx_in.len() });
         }
         features.clear();
         features.resize(self.n_features, 0.0);
-        eoo.clear();
-        eoo.resize(self.n_eoo_bits, 0.0);
         let mut has_eoo: i32 = 0;
 
-        // Safety: `rx_in` holds exactly `nin` samples, `features` and `eoo` are
-        // sized from the library's own getters, and `RADE_COMP` is
-        // layout-compatible with `Complex32` (asserted below).
+        // Safety: `rx_in` holds exactly `nin` samples, `features` is sized from
+        // the library's own getter, V2 takes NULL for the (V1-only) EOO bits,
+        // and `RADE_COMP` is layout-compatible with `Complex32` (asserted
+        // below).
         let n = unsafe {
             sys::rade_rx(
                 self.r,
                 features.as_mut_ptr(),
                 &mut has_eoo,
-                eoo.as_mut_ptr(),
+                std::ptr::null_mut(),
                 rx_in.as_ptr() as *mut sys::RADE_COMP,
             )
         };
         if n < 0 {
             features.clear();
-            eoo.clear();
             return Err(RadeError::Rx(n));
         }
         features.truncate(n as usize);
-        if has_eoo == 0 {
-            eoo.clear();
-        }
-        Ok(RxOut { n_features: n as usize, has_eoo: has_eoo != 0 })
+        // Safety: `self.r` is valid; the symbol is only defined after a call
+        // that produced features, and is reported as zero otherwise.
+        let data_symbol = if n > 0 { unsafe { sys::rade_rx_get_data_symbol(self.r) } } else { 0.0 };
+        Ok(RxOut { n_features: n as usize, has_eoo: has_eoo != 0, data_symbol })
     }
 
-    /// Set the soft-decision bits the next [`Rade::tx_eoo`] will carry.
-    ///
-    /// `bits` must be [`Rade::n_eoo_bits`] long; build it with
-    /// [`crate::text::encode`]. The library `memcpy`s the array, so the buffer
-    /// need not outlive the call.
-    ///
-    /// Without this the End-of-Over frame's data symbols are all zero (the
-    /// library's own initial value), which carries no callsign *and* denies the
-    /// far end the known sequence it estimates its noise variance from. Set it
-    /// on every over, even for an empty callsign.
-    pub fn set_tx_eoo_bits(&mut self, bits: &[f32]) -> Result<(), RadeError> {
-        if bits.len() != self.n_eoo_bits {
-            return Err(RadeError::BadLength { want: self.n_eoo_bits, got: bits.len() });
-        }
-        // Safety: the C side copies exactly `n_eoo_bits` floats out of `bits`
-        // and retains no pointer to it.
-        unsafe { sys::rade_tx_set_eoo_bits(self.r, bits.as_ptr() as *mut f32) };
-        Ok(())
+    /// Set the text channel's BPSK symbol (`+1.0` / `-1.0`) the next
+    /// [`Rade::tx`] carries. Call before every `tx`, with
+    /// [`text::TextTx::next_symbol`].
+    pub fn set_tx_data_symbol(&mut self, symbol: f32) {
+        // Safety: `self.r` is valid for the lifetime of `self`.
+        unsafe { sys::rade_tx_set_data_symbol(self.r, symbol) };
     }
 
     /// Modulate one feature block into [`Rade::n_tx_out`] IQ samples, appended
@@ -314,6 +289,23 @@ impl Rade {
         // Safety: as above.
         unsafe { sys::rade_snrdB_3k_est(self.r) }
     }
+
+    /// Tuning indicator. V2 corrects only ±31.25 Hz of offset; a signal up to
+    /// about ±94 Hz off is detected but will not sync. `+1` while it is too
+    /// high in audio frequency, `-1` too low, `0` otherwise (no signal, in
+    /// sync, or not enough evidence yet).
+    pub fn mistune(&self) -> i8 {
+        // Safety: as above.
+        unsafe { sys::rade_mistune(self.r) }.signum() as i8
+    }
+
+    /// Combined Tx/Rx sample-clock offset in ppm, positive when our clock is
+    /// fast. Settles ~30 s after acquisition and is held after sync is lost;
+    /// beyond ±125 ppm the hardware at one end is out of spec.
+    pub fn clock_offset_ppm(&self) -> f32 {
+        // Safety: as above.
+        unsafe { sys::rade_clock_offset_ppm(self.r) }
+    }
 }
 
 impl Drop for Rade {
@@ -321,7 +313,7 @@ impl Drop for Rade {
         // Safety: `self.r` came from `rade_open` and is closed exactly once.
         unsafe { sys::rade_close(self.r) };
         // `rade_finalize()` is deliberately not called: it is process-global
-        // teardown, and a later `open_v1()` would have no way to undo it.
+        // teardown, and a later `open()` would have no way to undo it.
         OPEN.store(false, Ordering::Release);
     }
 }
@@ -344,52 +336,50 @@ mod tests {
     }
 
     #[test]
-    fn geometry_matches_rade_v1() {
+    fn geometry_matches_rade_v2() {
         let _g = exclusive();
-        let r = Rade::open_v1().expect("open");
-        // Values the library prints at open: V1 n_features_in=432 Nmf=960
-        // Neoo=1152 n_eoo_bits=180.
-        assert_eq!(r.n_features(), 432);
-        assert_eq!(r.n_tx_out(), 960);
-        assert_eq!(r.n_tx_eoo_out(), 1152);
-        assert_eq!(r.n_eoo_bits(), 180);
+        let r = Rade::open().expect("open");
+        // What the library prints at open: V2 Nmf=320 (40 ms), Neoo=960, and
+        // four 10 ms vocoder frames per modem frame.
+        assert_eq!(r.n_features(), 4 * vocoder::n_features());
+        assert_eq!(r.n_tx_out(), 320);
+        assert_eq!(r.n_tx_eoo_out(), 960);
         assert!(r.nin() > 0 && r.nin() <= r.nin_max());
     }
 
     #[test]
     fn second_open_is_refused_then_allowed_after_drop() {
         let _g = exclusive();
-        let first = Rade::open_v1().expect("open");
-        assert!(matches!(Rade::open_v1(), Err(RadeError::AlreadyOpen)));
+        let first = Rade::open().expect("open");
+        assert!(matches!(Rade::open(), Err(RadeError::AlreadyOpen)));
         drop(first);
-        let _second = Rade::open_v1().expect("reopen after drop");
+        let _second = Rade::open().expect("reopen after drop");
     }
 
     #[test]
     fn wrong_input_length_is_an_error_not_a_crash() {
         let _g = exclusive();
-        let mut r = Rade::open_v1().expect("open");
+        let mut r = Rade::open().expect("open");
         let mut feats = Vec::new();
-        let mut eoo = Vec::new();
         let short = vec![Complex32::default(); r.nin() - 1];
-        assert!(matches!(r.rx(&short, &mut feats, &mut eoo), Err(RadeError::BadLength { .. })));
+        assert!(matches!(r.rx(&short, &mut feats), Err(RadeError::BadLength { .. })));
         let long = vec![Complex32::default(); r.nin() + 1];
-        assert!(matches!(r.rx(&long, &mut feats, &mut eoo), Err(RadeError::BadLength { .. })));
+        assert!(matches!(r.rx(&long, &mut feats), Err(RadeError::BadLength { .. })));
         assert!(matches!(r.tx(&[0.0; 8], &mut Vec::new()), Err(RadeError::BadLength { .. })));
     }
 
     #[test]
     fn silence_decodes_without_sync() {
         let _g = exclusive();
-        let mut r = Rade::open_v1().expect("open");
+        let mut r = Rade::open().expect("open");
         let mut feats = Vec::new();
-        let mut eoo = Vec::new();
-        for _ in 0..50 {
+        for _ in 0..150 {
             let block = vec![Complex32::default(); r.nin()];
-            let out = r.rx(&block, &mut feats, &mut eoo).expect("rx");
+            let out = r.rx(&block, &mut feats).expect("rx");
             assert_eq!(out.n_features, 0);
-            assert!(eoo.is_empty(), "no end-of-over, so no bits");
+            assert!(!out.has_eoo);
         }
         assert!(!r.sync());
+        assert_eq!(r.mistune(), 0);
     }
 }
