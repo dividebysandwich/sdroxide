@@ -2056,7 +2056,15 @@ mod tests {
         // AJ3G's ELAD in OFF: the amp reads 5 W of drive and nothing else; the
         // DUO reports SWR but not watts.
         let off = AmpReadings { drive_w: 5.0, ptt: false, ..Default::default() };
-        let duo = TxMeters { fwd_w: None, swr: Some(3.0), alc: 0.0, po: None, rfl_w: None };
+        let duo = TxMeters {
+            fwd_w: None,
+            swr: Some(3.0),
+            alc: 0.0,
+            po: None,
+            rfl_w: None,
+            fwd_detector: None,
+            rev_detector: None,
+        };
         let (r, fill) = from_rig(off, Some(&duo), false);
         assert_eq!((r.fwd_w, r.swr), (5.0, 3.0));
         // |Γ| = 0.5 at 3:1, so a quarter of the power comes back.
@@ -2102,7 +2110,15 @@ mod tests {
         // AJ3G, 18 Oct, into an open: the DUO folded back and flagged FP and
         // RP, while DRV read almost 10 W against 2.94 W on the LP-100A.
         let off = AmpReadings { drive_w: 9.8, ptt: false, ..Default::default() };
-        let flagged = TxMeters { fwd_w: None, swr: None, alc: 0.0, po: None, rfl_w: None };
+        let flagged = TxMeters {
+            fwd_w: None,
+            swr: None,
+            alc: 0.0,
+            po: None,
+            rfl_w: None,
+            fwd_detector: None,
+            rev_detector: None,
+        };
         let (r, fill) = from_rig(off, Some(&flagged), true);
         assert_eq!((r.fwd_w, r.rfl_w), (0.0, 0.0));
         assert_eq!(fill, RigFill { fwd: Some("flagged"), rfl: Some("flagged"), swr: false });
