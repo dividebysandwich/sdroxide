@@ -249,18 +249,19 @@ pub fn show(
     style: SmeterStyle,
     trace: TraceOpts,
     snr: Option<&SnrReading>,
+    calibrated_power_full_scale_w: Option<f32>,
 ) -> Response {
     // Fill whatever the (zero-padding) box hands us.
     let size = ui.available_size();
     match style {
-        SmeterStyle::Needle => show_needle(ui, meters, size),
-        SmeterStyle::Bar => show_bar(ui, meters, size, false),
-        SmeterStyle::Leds => show_bar(ui, meters, size, true),
-        SmeterStyle::Trace => show_trace(ui, meters, size, trace),
+        SmeterStyle::Needle => show_needle(ui, meters, size, calibrated_power_full_scale_w),
+        SmeterStyle::Bar => show_bar(ui, meters, size, false, calibrated_power_full_scale_w),
+        SmeterStyle::Leds => show_bar(ui, meters, size, true, calibrated_power_full_scale_w),
+        SmeterStyle::Trace => show_trace(ui, meters, size, trace, calibrated_power_full_scale_w),
         // On transmit every face turns into the transmit meter; S/N has
         // nothing to say there, so the bar face's transmit rows stand in.
         SmeterStyle::Snr if meters.is_some_and(|m| m.tx.is_some()) => {
-            show_bar(ui, meters, size, false)
+            show_bar(ui, meters, size, false, calibrated_power_full_scale_w)
         }
         SmeterStyle::Snr => show_snr(ui, size, snr),
     }
@@ -687,6 +688,7 @@ enum ScaleKind {
     Swr,
     Alc,
     Po,
+    Power,
     Snr,
 }
 
@@ -782,6 +784,37 @@ fn alc_scale() -> Scale {
         grid_at(0.95, "95", true),
     ];
     Scale { kind: ScaleKind::Alc, ticks, grid, stops: alc_stops() }
+}
+
+/// Forward power in watts, graduated against the active detector calibration's
+/// selected full-scale value. This is distinct from the rig's own PO percentage:
+/// these are measured watts, not an uncalibrated needle position.
+fn power_scale(full_scale_w: f32) -> Scale {
+    let ticks = (0..=10)
+        .map(|i| {
+            let f = i as f32 / 10.0;
+            let major = i % 2 == 0;
+            Tick { f, major, label: major.then(|| format!("{:.0}", full_scale_w * f)), hot: false }
+        })
+        .collect();
+    let grid = vec![
+        grid_at(0.25, &format!("{:.0}", full_scale_w * 0.25), false),
+        grid_at(0.5, &format!("{:.0}", full_scale_w * 0.5), false),
+        grid_at(0.75, &format!("{:.0}", full_scale_w * 0.75), false),
+    ];
+    // The calibrated meter runs through its normal cool colours up to full
+    // scale, then changes to red at the limit. Readings beyond the last
+    // calibration point are pegged at 100% by power_w_at(), so both the live
+    // bar and the scrolling trace show a full-scale red indication.
+    let m = meter();
+    let stops = vec![
+        (0.00, m.ramp_lo),
+        (0.35, m.ramp_mid),
+        (0.90, m.ramp_hi),
+        (0.9999, m.ramp_hi),
+        (1.00, RED()),
+    ];
+    Scale { kind: ScaleKind::Power, ticks, grid, stops }
 }
 
 /// 0…100 % of the rig's own power-output meter.
@@ -919,8 +952,26 @@ struct Reading {
     right_alert: bool,
 }
 
-fn reading(meters: Option<&Meters>) -> Reading {
+fn reading(meters: Option<&Meters>, calibrated_power_full_scale_w: Option<f32>) -> Reading {
     if let Some(tx) = meters.and_then(|m| m.tx.as_ref()) {
+        if let (Some(full), Some(w)) = (
+            calibrated_power_full_scale_w.filter(|v| v.is_finite() && *v > 0.0),
+            tx.fwd_w.filter(|v| v.is_finite() && *v >= 0.0),
+        ) {
+            let right = tx.swr.map_or_else(
+                || format!("ALC {:.0}%", tx.alc.clamp(0.0, 1.0) * 100.0),
+                |swr| format!("SWR {swr:.1}"),
+            );
+            return Reading {
+                scale: power_scale(full),
+                frac: (w / full).clamp(0.0, 1.0),
+                chip: format!("{w:.1} W"),
+                accent: RED(),
+                right,
+                right_strong: true,
+                right_alert: false,
+            };
+        }
         let power = match tx.fwd_w {
             Some(w) => format!("{w:.1} W"),
             None => format!("ALC {:.0}%", tx.alc.clamp(0.0, 1.0) * 100.0),
@@ -1485,13 +1536,19 @@ type RowPainter = fn(&Painter, Rect, &Scale, f32, Option<f32>);
 /// [`led_header`]: the S reading and the dBm under it at the top right,
 /// larger and bold, in place of the chip and the quiet dBm. And it has no
 /// glass behind it (see [`face_with`]).
-fn show_bar(ui: &mut Ui, meters: Option<&Meters>, size: Vec2, leds: bool) -> Response {
+fn show_bar(
+    ui: &mut Ui,
+    meters: Option<&Meters>,
+    size: Vec2,
+    leds: bool,
+    calibrated_power_full_scale_w: Option<f32>,
+) -> Response {
     let (row_fn, span): (RowPainter, f32) = if leds { (led_row, 0.7) } else { (bar_row, 1.0) };
     let tx = meters.and_then(|m| m.tx);
     let (rect, resp) = face_with(ui, size, tx.is_some(), leds);
     let p = ui.painter_at(rect);
     let k = (rect.height() / 72.0).clamp(0.55, 2.0);
-    let r = reading(meters);
+    let r = reading(meters, calibrated_power_full_scale_w);
     let peak = peak_hold(ui, resp.id, r.frac);
 
     let inset = (rect.width() - 12.0 * k) * (1.0 - span) * 0.5;
@@ -1533,10 +1590,14 @@ fn show_bar(ui: &mut Ui, meters: Option<&Meters>, size: Vec2, leds: bool) -> Res
         // hold belongs to the SWR reading (`r.frac` is the needle's own value,
         // and `peak` was computed from it); the PO bar is read live and a
         // held peak on it would just be the loudest syllable of the over.
-        let lower = match (tx.po, tx.swr) {
-            (Some(po), _) => Some(("PO", po_scale(), po.clamp(0.0, 1.0), None)),
-            (None, Some(_)) => Some(("SWR", swr_scale(), r.frac, peak)),
-            (None, None) => None,
+        let lower = if r.scale.kind == ScaleKind::Power {
+            Some(("PWR", r.scale, r.frac, None))
+        } else {
+            match (tx.po, tx.swr) {
+                (Some(po), _) => Some(("PO", po_scale(), po.clamp(0.0, 1.0), None)),
+                (None, Some(_)) => Some(("SWR", swr_scale(), r.frac, peak)),
+                (None, None) => None,
+            }
         };
         let (drive_rect, lower_rect) = match lower {
             Some(_) => (row(20.0, 33.0), Some(row(36.0, 49.0))),
@@ -1632,12 +1693,17 @@ fn draw_needle(p: &Painter, pivot: Pos2, a: f32, r_tip: f32, k: f32) {
     blade(3.2 * k, Vec2::ZERO, false, &ink);
 }
 
-fn show_needle(ui: &mut Ui, meters: Option<&Meters>, size: Vec2) -> Response {
+fn show_needle(
+    ui: &mut Ui,
+    meters: Option<&Meters>,
+    size: Vec2,
+    calibrated_power_full_scale_w: Option<f32>,
+) -> Response {
     let tx = meters.is_some_and(|m| m.tx.is_some());
     let (rect, resp) = face(ui, size, tx);
     let p = ui.painter_at(rect);
     let k = (rect.height() / 72.0).clamp(0.55, 2.0);
-    let r = reading(meters);
+    let r = reading(meters, calibrated_power_full_scale_w);
     let peak = peak_hold(ui, resp.id, r.frac);
     // The rail's lit length follows the needle rather than the raw reading, so
     // the two never disagree mid-swing.
@@ -1760,12 +1826,18 @@ fn trace_history(ui: &Ui, id: Id, frac: f32, kind: ScaleKind, hz: f64) -> Vec<f3
     })
 }
 
-fn show_trace(ui: &mut Ui, meters: Option<&Meters>, size: Vec2, opts: TraceOpts) -> Response {
+fn show_trace(
+    ui: &mut Ui,
+    meters: Option<&Meters>,
+    size: Vec2,
+    opts: TraceOpts,
+    calibrated_power_full_scale_w: Option<f32>,
+) -> Response {
     let tx = meters.is_some_and(|m| m.tx.is_some());
     let (rect, resp) = face(ui, size, tx);
     let p = ui.painter_at(rect);
     let k = (rect.height() / 72.0).clamp(0.55, 2.0);
-    let mut r = reading(meters);
+    let mut r = reading(meters, calibrated_power_full_scale_w);
     let raw = trace_history(ui, resp.id, r.frac, r.scale.kind, opts.hz);
     // Spread to the operator's S range on receive: the plot's height is the
     // range, levels outside it ride the bottom or top edge. Colours stay

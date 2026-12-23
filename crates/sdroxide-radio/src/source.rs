@@ -585,6 +585,17 @@ pub trait IqSource: Send {
     fn tx_telemetry(&mut self) -> Option<sdroxide_types::TxTelemetry> {
         None
     }
+    /// Latest raw forward/reverse power-detector readings, where available.
+    /// Values remain in the detector's native units (ADC counts, volts, etc.);
+    /// they are calibration inputs, not wattage measurements.
+    fn power_detector_readings(&self) -> Option<(f32, f32)> {
+        None
+    }
+    /// Highest forward detector reading captured since the previous meter
+    /// interval, where the backend can provide interval peak capture.
+    fn power_detector_peak_reading(&self) -> Option<f32> {
+        None
+    }
     /// The radio's own temperature in degrees Celsius, where it measures one.
     ///
     /// Polled on the meter tick in receive as well as transmit, because the
@@ -1908,6 +1919,14 @@ impl IqSource for ConvertedSource {
 
     fn tx_telemetry(&mut self) -> Option<sdroxide_types::TxTelemetry> {
         self.inner.tx_telemetry()
+    }
+
+    fn power_detector_readings(&self) -> Option<(f32, f32)> {
+        self.inner.power_detector_readings()
+    }
+
+    fn power_detector_peak_reading(&self) -> Option<f32> {
+        self.inner.power_detector_peak_reading()
     }
 
     fn pa_temp_c(&mut self) -> Option<f32> {

@@ -2513,14 +2513,21 @@ impl SdroxideApp {
                             io.can_probe,
                         );
                     }
-                    Backend::Hpsdr => settings_hpsdr_tab(
-                        ui,
-                        &self.hpsdr_devices,
-                        io.radio_edit,
-                        io.hpsdr_discover,
-                        io.can_probe,
-                        cmds,
-                    ),
+                    Backend::Hpsdr => {
+                        let detector_readings = self.meters.as_ref().and_then(|meters| {
+                            let tx = meters.tx.as_ref()?;
+                            Some((tx.fwd_detector?, tx.rev_detector?))
+                        });
+                        settings_hpsdr_tab(
+                            ui,
+                            &self.hpsdr_devices,
+                            io.radio_edit,
+                            io.hpsdr_discover,
+                            io.can_probe,
+                            detector_readings,
+                            cmds,
+                        )
+                    }
                     Backend::Cat => settings_cat_tab(
                         ui,
                         &self.serial_ports,

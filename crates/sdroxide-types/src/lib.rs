@@ -214,7 +214,10 @@ pub use limerfe::{
     resolve as rfe_resolve, rx_port_check, tx_port_check,
 };
 pub use memory::{BandStackEntry, MemoryChannel, MemoryFolder, MemorySort, RttyMemory};
-pub use meters::{Meters, OVERLOAD_FRACTION, PsMeter, TxMeters, TxTelemetry};
+pub use meters::{
+    Meters, OVERLOAD_FRACTION, POWER_METER_FULL_SCALES_W, PowerCalibrationPoint,
+    PowerMeterCalibration, PsMeter, TxMeters, TxTelemetry,
+};
 pub use mode::{
     AgcMode, CustomFilterPreset, Mode, NrEngine, NrLevel, NrStrength, SlotTiming,
     filter_presets_with,

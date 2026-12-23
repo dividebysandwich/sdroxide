@@ -1448,6 +1448,10 @@ settings-radio-filter-board = Filter board
 settings-radio-accessory-board-hermes-lite-2 = Accessory board on the Hermes-Lite 2's J16 header (or the open-collector outputs of any other openHPSDR board — Protocol 2 included). "N2ADR" picks one relay per band; "Alex / Hermes band code" puts the band number on outputs 1-4, which is what an ANAN's Alex board, a Zeus SDR, a HiQSDR and Quisk expect. "Custom" opens a table below where you state the seven outputs yourself, band by band, on receive and on transmit — for an antenna switch, an amplifier's band decoder or anything else neither preset fits; either preset can be poured into it as a starting point. Leave this at "None" unless something really is fitted: those seven pins are general-purpose open-collector outputs, and operators also wire them to amplifier PTT, antenna relays and transverter switching. Driving them from band data would start operating whatever is connected. Applies on Apply / reconnect.
 settings-radio-io-board-rx-input = IO board RX input
 settings-radio-where-n2adr-hl2ioboard-takes-receive = Where an N2ADR HL2IOBoard takes its receive signal from. The board itself is found automatically and needs no setting; this one exists only for operators who have wired its own SMA jacks. Leave it at "Radio's own input" otherwise — selecting the IO board's J9 with nothing connected to it leaves the receiver deaf. Applies on Apply / reconnect. Whenever the IO board is detected, all three inputs appear on the ANT control, even with "Radio's own input" selected, and are remembered per band.
+# Current raw detector values, shown while the transmitter is keyed. These are
+# ADC readings used to build the power calibration curve, not watts.
+settings-radio-live-power-detector-readings = Live detector ADC readings
+settings-radio-key-transmitter-to-obtain-readings = Key the transmitter to obtain readings
 settings-radio-power-amplifier = Power amplifier
 settings-radio-use-hermes-lite-2-s = Use the Hermes-Lite 2's onboard PA
 settings-radio-default-what-you-want-unless = On by default, and what you want unless an external amplifier is driven from the board's low-power RF1 output. With it off the radio still keys — the T/R relay throws and any accessory board follows — but the antenna jack makes no power at all, and the relay is deliberately held in receive. Ignored on boards other than a Hermes-Lite.
@@ -7066,3 +7070,45 @@ topbar-apf-rig-audio-hover = CW peak filter — not on this radio: what you hear
 topbar-apf-on = on
 
 topbar-apf-remembered = Remembered for { $mode } — each mode keeps its own.
+
+# Hermes-Lite 2 transmit power calibration. Other languages fall back to en-US.
+settings-radio-hl2-transmit-power-calibration = Transmit power calibration
+settings-radio-hl2-calibration-intro = The calibration is made from forward detector readings and measured RF output power.
+settings-radio-hl2-use-logarithmic-detectors = Use logarithmic detectors for SWR
+settings-radio-hl2-log-swr-help = Enable when using an external bridge with logarithmic forward and reverse power detectors, such as AD8307-based detectors. Leave disabled when using a conventional linear detector bridge.
+settings-radio-hl2-log-swr-apply-note = This setting takes effect when you select Apply / reconnect; the radio must reconnect to use the new SWR calculation.
+settings-radio-hl2-not-calibrated = Not calibrated
+settings-radio-hl2-calibration-stored = Calibration stored
+settings-radio-hl2-start-calibration = Start calibration
+settings-radio-hl2-zero-reference-instructions = Set TX output to zero watts, key the transmitter, let the FWD detector settle, then record the zero-watt reference.
+settings-radio-hl2-forward-detector = FWD detector
+settings-radio-hl2-power-watts = Power (W)
+settings-radio-hl2-wizard-procedure = Use the CW key and keep the transmitter keyed while taking readings. First record the detector baseline with zero RF output; then increase TX Power for each measured point.
+settings-radio-hl2-zero-watt-reference = Zero-watt reference
+settings-radio-hl2-detector-unavailable-key-tx = Unavailable — key TX to obtain a reading
+settings-radio-hl2-record-zero-reference = Record zero reference
+settings-radio-hl2-zero-reference-recorded = Zero-watt reference recorded at detector reading
+settings-radio-hl2-zero-reference-next-step = Set the lowest useful TX Power, measure RF output with TinySA, and record the first power point.
+settings-radio-hl2-measured-power-unit = Measured power unit
+settings-radio-hl2-dbm-50-ohm = dBm (50 Ω)
+settings-radio-hl2-watts = Watts
+settings-radio-hl2-full-scale = Full scale
+settings-radio-hl2-tinysa-power-dbm = TinySA power (dBm, 50 Ω)
+settings-radio-hl2-measured-power-watts = Measured power (W)
+settings-radio-hl2-dbm-placeholder = -10.0
+settings-radio-hl2-watts-placeholder = 0.1
+settings-radio-hl2-record = Record
+settings-radio-hl2-record-zero-first = Record the zero-watt detector reference before recording measured power.
+settings-radio-hl2-positive-finite-power = Enter a positive, finite measured power.
+settings-radio-hl2-point-must-increase = This point must have a higher FWD reading and no lower power than the previous point.
+settings-radio-hl2-over-125-percent = Measured power exceeds 125% of the selected full-scale range.
+settings-radio-hl2-recorded-point = Recorded point
+settings-radio-hl2-next-point = Advance the TX Power slider, measure again, and record the next point.
+settings-radio-hl2-power-finite = The measured power must be a finite number.
+settings-radio-hl2-enter-power-first = Enter the measured power before recording.
+settings-radio-hl2-cancel = Cancel
+settings-radio-hl2-write-table = Write Table
+settings-radio-hl2-calibration-written = Calibration table written and applied.
+
+settings-radio-hl2-calibration-points = calibration points
+settings-radio-hl2-full-scale-lower = full scale

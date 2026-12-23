@@ -1127,6 +1127,7 @@ impl SdroxideApp {
                                 shown,
                                 smeter::TraceOpts::of(&self.ui_settings),
                                 snr.as_ref(),
+                                self.smeter_power_full_scale_w(),
                             )
                             .on_hover_text(hover);
                             if resp.clicked() {
@@ -1962,6 +1963,19 @@ impl SdroxideApp {
         format!("{hz:.6} MHz", hz = hz / 1e6)
     }
 
+    /// The selected full scale for the calibrated HPSDR forward-power meter.
+    /// Empty or invalid calibration deliberately leaves the backend's native
+    /// TX meter unchanged.
+    fn smeter_power_full_scale_w(&self) -> Option<f32> {
+        let cfg = self.radio_cfg.as_ref()?;
+        if cfg.backend != sdroxide_types::Backend::Hpsdr {
+            return None;
+        }
+        let calibration = &cfg.hpsdr.power_meter;
+        (calibration.is_configured() && calibration.validate().is_ok())
+            .then_some(calibration.full_scale_w)
+    }
+
     /// The S/N face's reading: the S/N guide's cells over the receive
     /// passband (dial + RIT + filter edges, the cursor on the panadapter):
     /// the mean over its width, the maximum at its middle. `None` while the guide has no
@@ -2046,6 +2060,7 @@ impl SdroxideApp {
                 shown,
                 smeter::TraceOpts::of(&self.ui_settings),
                 snr.as_ref(),
+                self.smeter_power_full_scale_w(),
             )
             .on_hover_text(smeter_hover(hover, shown));
             if resp.clicked() {
@@ -5887,24 +5902,13 @@ impl SdroxideApp {
         }
     }
 
-    /// Read the radio's settings if nothing has yet, where the connected radio
-    /// could be an FDM-DUO: [`Self::duo_presets_apply`] needs them, and they
-    /// are otherwise read only when Settings or the DIV box first asks. Without
-    /// this the power buttons, and the AMP panel's "never borrow DRV" rule,
-    /// were missing after a restart until Settings was opened (AJ3G, 18 Oct
-    /// 2026). Once read it is never `None` again; on a
-    /// remote client it is the replayed copy.
-    pub(in crate::app) fn load_radio_cfg_for_duo(&mut self) {
-        if self.radio_cfg.is_some() {
-            return;
-        }
-        let maybe_duo = self.caps.as_ref().is_some_and(|c| {
-            c.tx_channels > 0
-                && (c.driver == "elad"
-                    || (c.driver == "cat"
-                        && c.label == format!("{} (CAT)", sdroxide_types::CatFamily::Elad.label())))
-        });
-        if maybe_duo {
+    /// Read the radio's settings on first use. The main TX meter needs the
+    /// HPSDR detector calibration even when no settings window has been opened;
+    /// the FDM-DUO power presets and AMP panel need the same persisted config.
+    /// Once read it is never `None` again; on a remote client it is the replayed
+    /// copy.
+    pub(in crate::app) fn load_radio_cfg(&mut self) {
+        if self.radio_cfg.is_none() {
             self.radio_cfg = self.ctrl.radio_config();
         }
     }
