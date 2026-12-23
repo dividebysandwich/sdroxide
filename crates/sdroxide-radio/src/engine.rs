@@ -21776,9 +21776,17 @@ impl Engine {
     /// [`Self::retune`], naming `dial_hz` if the tune is refused: on a front end
     /// that parks its LO clear of the VFO the two differ, and the operator
     /// asked for the dial, not for the LO behind it.
+    ///
+    /// A front end that moves the request to the nearest centre it can take
+    /// ([`IqSource::nearest_center_hz`] — the sound-card receiver) always
+    /// lands inside its range, so the range check alone would accept a dial it
+    /// cannot hear at all: 14 MHz on a 192 kHz card. The dial has to fall inside
+    /// the span around the centre it was given as well.
     fn retune_named(&mut self, center_hz: f64, dial_hz: f64) -> bool {
         let center_hz = self.source.nearest_center_hz(center_hz);
-        if !self.can_tune(center_hz) {
+        let half_span = self.source.sample_rate() / 2.0;
+        let dial_in_span = half_span <= 0.0 || (dial_hz - center_hz).abs() <= half_span;
+        if !self.can_tune(center_hz) || !dial_in_span {
             self.tune_refused(format!(
                 "{:.6} MHz {} ({})",
                 dial_hz / 1e6,

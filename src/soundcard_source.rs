@@ -13,7 +13,9 @@
 //!
 //! At /2 there is nothing to tune: the centre is fixed at fs/4, published as
 //! the only place the "LO" can go, so the engine moves the dial inside the
-//! span with its own DDC and refuses a dial outside it.
+//! span with its own DDC, and refuses a dial outside it because that dial does
+//! not fall inside the span around the centre it was given (the centre itself,
+//! moved to the nearest one the card can take, always passes the range check).
 //!
 //! At /4 and /8 the fs/2 stream is shifted by an NCO so the wanted centre sits
 //! at 0 Hz and halved once or twice more. The span is then a half or a quarter
