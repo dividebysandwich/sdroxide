@@ -819,10 +819,11 @@ pub(in crate::app) fn settings_soundcard_tab(
             .on_hover_text(tr!("settings-soundcard-decim-hover"));
         enum_combo(ui, "sc-decim", &mut cfg.soundcard.decim, &decims, |d| {
             let span = f64::from(rate / d) / 1000.0;
+            let span = format!("{span:.0}");
             if d == 2 {
-                format!("/2  ({span:.0} kHz, fixed)")
+                tr!("settings-soundcard-decim-fixed", span = span)
             } else {
-                format!("/{d}  ({span:.0} kHz, tunable)")
+                tr!("settings-soundcard-decim-tunable", decim = d, span = span)
             }
         });
         ui.end_row();
