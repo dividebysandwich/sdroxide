@@ -1257,9 +1257,11 @@ brew install pkg-config cmake autoconf automake libtool opus
   device layer and the MIDI control input both link it. macOS and Windows use
   their own system audio APIs.
 - **CMake**, a **C compiler**, **libclang** (for `bindgen`) and **autoconf /
-  automake / libtool** are for RADE, whose build fetches and compiles a
-  FARGAN-enabled Opus from source. That fetch means the *first* build needs
-  network access; later builds reuse it. It is also the slow part of a clean
+  automake / libtool** are for RADE, whose build fetches the Opus 1.6.1 release
+  tarball from downloads.xiph.org and compiles it with the FARGAN vocoder
+  enabled (`SDROXIDE_OPUS_TARBALL` names a copy fetched beforehand, see
+  `packaging/fetch-opus.sh`). That fetch means the *first* build needs network
+  access; later builds reuse it. It is also the slow part of a clean
   build: RADE's model weights are ~110 MB of generated C.
 - **libopus** is strictly optional, but installing it avoids a CMake 4 problem —
   see below.
@@ -1300,7 +1302,7 @@ Two unrelated Opus builds happen during a full build, which makes this error
 easy to misattribute:
 
 - **RADE's Opus** — the patched, FARGAN-enabled one that `vendor/rade_c` fetches
-  and builds with **autotools**. Every CMake file involved — the vendored ones
+  and builds with its **autotools** `configure`. Every CMake file involved — the vendored ones
   and the wrapper project `crates/sdroxide-rade/build.rs` generates — requires
   3.16 and configures cleanly under CMake 4.
 - **The server's Opus** — audio compression for browser and native remote

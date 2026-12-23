@@ -10,7 +10,7 @@
 # in place before the checkout that brings this script (see release.yml).
 #
 # curl is for rustup, wget for the Opus model download that RADE's autogen.sh
-# does, zstd for the cache archives, and build-essential also brings binutils
+# did up to 1.8.x (rebuilds of those tags still need it), zstd for the cache archives, and build-essential also brings binutils
 # (strip), dpkg-dev (dpkg-shlibdeps, which cargo-deb runs to compute the .deb's
 # Depends) and the C++ compiler the vendored DRM receiver needs. Nothing about
 # DRM is a *system* dependency: Dream, faad2 and the FFT are all built from

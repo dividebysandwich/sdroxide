@@ -88,12 +88,19 @@ else
     || die "--no-web, but crates/sdroxide-web/dist holds no web client"
 fi
 
-# RADE's Opus build needs a neural model that Opus's autogen.sh would fetch from
-# media.xiph.org, whose outages would fail the rebuild; fetch-opus-model.sh
-# tries this repository's mirror first. The file is byte-for-byte Xiph's
-# (checked by SHA-256), so where it came from cannot change the binary. An
-# absolute path: build.rs reads it from the crate's directory.
-if [[ -z "${SDROXIDE_OPUS_MODEL-}" ]]; then
+# RADE builds its vocoder from the Opus release tarball, which rade_c would
+# fetch from downloads.xiph.org, whose outages would fail the rebuild;
+# fetch-opus.sh tries this repository's mirror first. The file is byte-for-byte
+# Xiph's (checked by SHA-256), so where it came from cannot change the binary.
+# An absolute path: build.rs reads it from the crate's directory.
+if [[ -f packaging/fetch-opus.sh ]]; then
+  if [[ -z "${SDROXIDE_OPUS_TARBALL-}" ]]; then
+    SDROXIDE_OPUS_TARBALL=$(packaging/fetch-opus.sh "$PWD/target/opus")
+    export SDROXIDE_OPUS_TARBALL
+  fi
+elif [[ -z "${SDROXIDE_OPUS_MODEL-}" ]]; then
+  # A tag from before RADEV2 (1.8.x and earlier): its rade_c fetches Opus's
+  # neural model instead.
   SDROXIDE_OPUS_MODEL=$(packaging/fetch-opus-model.sh "$PWD/target/opus-model")
   export SDROXIDE_OPUS_MODEL
 fi

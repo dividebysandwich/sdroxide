@@ -348,12 +348,12 @@ jobs:
           name: web-dist
           path: crates/sdroxide-web/dist
 
-      # Opus's autogen.sh would fetch its neural model from media.xiph.org,
-      # the only host that serves it, on every build that misses the cache —
-      # and that host has outages. This fetches it from the repository's
-      # `opus-model` release first; sdroxide-rade's build.rs passes it on.
-      - name: Fetch the Opus model
-        run: packaging/fetch-opus-model.sh "$RUNNER_TEMP/opus-model"
+      # RADE builds its vocoder from the Opus release tarball, which rade_c
+      # fetches from downloads.xiph.org, and that host has outages. This fetches
+      # it from the repository's `opus-model` release first; sdroxide-rade's
+      # build.rs passes it on.
+      - name: Fetch the Opus source
+        run: packaging/fetch-opus.sh "$RUNNER_TEMP/opus"
 
       - name: Build
         run: |
