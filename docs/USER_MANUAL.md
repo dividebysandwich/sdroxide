@@ -9377,6 +9377,19 @@ radio. Everything below the selector changes to match the choice:
   a walkie, a USB dongle rig. Its audio comes in on one sound card, transmit
   audio goes out on another, and the radio keys itself on VOX. See
   [6.2.21](#6221-usb-audio-radio-sound-card-only).
+- **Sound card receiver (direct sampling, VLF/LF)** — no radio at all: an
+  antenna (usually through a preamp) on the **line input** of a sound card,
+  sampled straight off the wire from 0 Hz to half the card's rate. Pick the
+  card, the **Channel** (left or right) and the **Sample rate** (48–384 kHz);
+  a 192 kHz card covers 0–96 kHz, which takes in the VLF time and navy
+  transmitters (DCF77 on 77.5 kHz, the 20–25 kHz MSK stations) and the bottom
+  of LF. **Decimation** /2 shows the whole 0…half-rate span at a fixed centre —
+  tune by clicking or typing a frequency inside it; /4 and /8 (offered from
+  192 kHz up) show a half or a quarter of it at finer resolution, and the span
+  follows the dial. A dial the card cannot hear (anything above half its
+  rate) is refused with a notice rather than shown over silence. Receive only.
+  The VLF/LF broadcast and time-signal transmitters appear as **BC** spots, and
+  the frequency axis reads in kHz whenever the view starts below 1 MHz.
 
 There is no auto-detect: you pick the interface, and an interface that cannot be
 opened falls back to a silent source rather than guessing at another one.
