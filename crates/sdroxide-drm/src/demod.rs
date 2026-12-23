@@ -15,7 +15,7 @@
 //! [`take_drm`]: sdroxide_dsp::Demodulator::take_drm
 
 use num_complex::Complex32;
-use sdroxide_dsp::{ComplexResampler, Demodulator};
+use sdroxide_dsp::{ComplexFir, ComplexResampler, Demodulator, bandpass_taps};
 use sdroxide_types::{DrmChannel, DrmCodec, DrmStatus};
 use tracing::{debug, warn};
 
@@ -51,6 +51,10 @@ const LEVEL_ALPHA: f32 = 1.0 / (0.5 * SIGNAL_RATE as f32);
 const MAX_BACKLOG_FRAMES: usize = (0.6 * AUDIO_RATE) as usize;
 const TARGET_BACKLOG_FRAMES: usize = (0.3 * AUDIO_RATE) as usize;
 
+/// Taps of the S-meter's band-pass: the length `AmDemod` filters its channel
+/// with, since DRM sits on the dial in a channel as wide as AM's.
+const METER_TAPS: usize = 331;
+
 pub struct DrmDemod {
     /// `None` when the decoder could not start — the mode then behaves as a
     /// silent receiver rather than taking the radio down.
@@ -69,6 +73,10 @@ pub struct DrmDemod {
 
     /// Mean square of the resampled input, for the level normalisation.
     level: f32,
+    /// The operator's filter, for the S-meter alone — see [`Self::set_filter`].
+    meter_fir: ComplexFir,
+    /// The channel through [`Self::meter_fir`], reused block to block.
+    filtered: Vec<Complex32>,
     /// Post-filter signal power for the S-meter.
     power: f32,
     /// Fractional part of the input-to-audio sample accounting.
@@ -103,6 +111,8 @@ impl DrmDemod {
             audio_buf: Vec::new(),
             side: Vec::new(),
             level: 0.0,
+            meter_fir: ComplexFir::new(bandpass_taps(METER_TAPS, -5000.0, 5000.0, channel_rate)),
+            filtered: Vec::new(),
             power: 0.0,
             frame_debt: 0.0,
             status: DrmStatus::default(),
@@ -173,11 +183,12 @@ impl Demodulator for DrmDemod {
             return;
         }
 
-        let mut p = 0.0f32;
-        for z in iq {
-            p += z.re * z.re + z.im * z.im;
-        }
-        self.power = p / iq.len() as f32;
+        // The meter reads the filter, the decoder the whole channel: see
+        // `set_filter`.
+        self.filtered.clear();
+        self.meter_fir.process(iq, &mut self.filtered);
+        let p: f32 = self.filtered.iter().map(|z| z.norm_sqr()).sum();
+        self.power = p / self.filtered.len().max(1) as f32;
 
         self.feed(iq);
 
@@ -230,11 +241,23 @@ impl Demodulator for DrmDemod {
         }
     }
 
-    /// Nothing to do: the DRM channel's width is fixed by the transmission's
-    /// spectrum occupancy, which the decoder reads out of the FAC rather than
-    /// being told. The operator's filter edges still set what the panadapter
-    /// draws and what the S-meter measures.
-    fn set_filter(&mut self, _lo_hz: f32, _hi_hz: f32) {}
+    /// The S-meter's passband, and only that. The decoder still gets the whole
+    /// channel: a DRM signal's width is fixed by its spectrum occupancy, which
+    /// the decoder reads out of the FAC rather than being told, and a filter
+    /// set narrower than the transmission must not cut carriers off it.
+    ///
+    /// The meter used to measure the channel unfiltered, as wide as the channel
+    /// rate. On an RSPdx at 11.79 MHz that read the same noise 6 dB above AM
+    /// through the same 10 kHz filter; with a carrier in the passband the two
+    /// agreed, so only a quiet frequency gave it away.
+    fn set_filter(&mut self, lo_hz: f32, hi_hz: f32) {
+        self.meter_fir.set_taps(bandpass_taps(
+            METER_TAPS,
+            lo_hz as f64,
+            hi_hz as f64,
+            self.channel_rate,
+        ));
+    }
 
     fn audio_rate(&self) -> f64 {
         AUDIO_RATE
@@ -300,5 +323,44 @@ impl Demodulator for DrmDemod {
             return None;
         }
         Some(self.status.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::f32::consts::TAU;
+
+    /// The S-meter reads the operator's filter, not the channel. A tone inside
+    /// a ±5 kHz filter and an equal one at +15 kHz, outside it but well inside
+    /// the channel: the meter must see the first alone. Measured on an RSPdx at
+    /// 11.79 MHz before the fix, DRM read the same noise 6 dB above AM through
+    /// the same 10 kHz filter, the width of the whole channel rather than the
+    /// filter's.
+    #[test]
+    fn the_meter_measures_inside_the_filter_only() {
+        let rate = 48_000.0;
+        let mut d = DrmDemod::new(rate);
+        d.set_filter(-5000.0, 5000.0);
+        let amp = 0.1f32;
+        let tone = |f: f32, n: usize| Complex32::from_polar(amp, TAU * f * n as f32 / rate as f32);
+        let mut out = Vec::new();
+        let mut n = 0;
+        // A second of signal, so the filter's history is full long before the end.
+        for _ in 0..48 {
+            let block: Vec<Complex32> = (0..1000)
+                .map(|_| {
+                    n += 1;
+                    tone(1000.0, n) + tone(15_000.0, n)
+                })
+                .collect();
+            d.process(&block, &mut out);
+        }
+        let want = 10.0 * (amp * amp).log10();
+        let got = d.power_dbfs();
+        assert!(
+            (got - want).abs() < 0.5,
+            "meter read {got:.2} dBFS, the in-band tone is {want:.2}"
+        );
     }
 }
