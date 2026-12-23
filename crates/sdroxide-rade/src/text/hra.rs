@@ -1,5 +1,6 @@
 //! The `HRA_56_56` parity-check matrix for the LDPC(112,56) code used by the
-//! RADE V1 End-of-Over text channel.
+//! RADE text channel (V1's End-of-Over frame then, V2's streamed one now: the
+//! code did not change).
 //!
 //! `H = [H_a | H_b]` is 56×112.
 //!

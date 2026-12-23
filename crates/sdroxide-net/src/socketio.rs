@@ -251,8 +251,8 @@ mod tests {
         );
         assert_eq!(emit("hide_self", None), r#"42["hide_self"]"#);
         assert_eq!(
-            emit("rx_report", Some(&json!({ "callsign": "K1ABC", "mode": "RADEV1", "snr": -3 }))),
-            r#"42["rx_report",{"callsign":"K1ABC","mode":"RADEV1","snr":-3}]"#
+            emit("rx_report", Some(&json!({ "callsign": "K1ABC", "mode": "RADEV2", "snr": -3 }))),
+            r#"42["rx_report",{"callsign":"K1ABC","mode":"RADEV2","snr":-3}]"#
         );
     }
 
@@ -267,12 +267,12 @@ mod tests {
 
     #[test]
     fn emitted_frames_round_trip_through_parse() {
-        let out = emit("tx_report", Some(&json!({ "mode": "RADEV1", "transmitting": false })));
+        let out = emit("tx_report", Some(&json!({ "mode": "RADEV2", "transmitting": false })));
         assert_eq!(
             parse(&out),
             Frame::Event {
                 name: "tx_report".into(),
-                args: json!({ "mode": "RADEV1", "transmitting": false }),
+                args: json!({ "mode": "RADEV2", "transmitting": false }),
             }
         );
     }

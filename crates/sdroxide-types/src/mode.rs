@@ -40,10 +40,10 @@ pub enum Mode {
     /// RF Paint (Spectrum Painting) — USB underneath; paints text/images
     /// directly onto the receiver's waterfall. Transmit-only (no decode).
     RfPaint,
-    /// FreeDV RADE V1 (Radio Autoencoder) digital voice — a neural codec over
-    /// an OFDM waveform occupying ~1000–1900 Hz of audio. A sideband
-    /// underneath, and which one follows the band the way phone does: see
-    /// [`Mode::sideband_follows_band`].
+    /// FreeDV RADE V2 (Radio Autoencoder) digital voice — a neural codec over
+    /// an OFDM waveform occupying ~1060–1880 Hz of audio, upper sideband on
+    /// every band (FreeDV 3.0 standardised it so; RADE V1, which kept phone
+    /// practice's LSB on the low bands, is gone).
     Rade,
     /// Hellschreiber — USB underneath, a facsimile mode that paints a 7×14 dot
     /// matrix per character straight onto the channel. No sync, no framing, no
@@ -1020,7 +1020,7 @@ impl Mode {
         matches!(self, Mode::RfPaint)
     }
 
-    /// True for FreeDV RADE V1 digital voice. Unlike the other digital modes it
+    /// True for FreeDV RADE V2 digital voice. Unlike the other digital modes it
     /// carries speech rather than text or images, so it both replaces the
     /// receive audio and consumes the microphone on transmit.
     pub fn is_rade(self) -> bool {
@@ -1310,7 +1310,7 @@ impl Mode {
             // dial and swings ±4 kHz, so the passband straddles it. 25 kHz is
             // the profile's recommended occupied bandwidth.
             Mode::Rifp => (-12_500.0, 12_500.0),
-            // RADE V1's OFDM carriers sit between roughly 1060 and 1880 Hz;
+            // RADE V2's 14 OFDM carriers sit between 1062.5 and 1875 Hz;
             // the wider passband leaves room for the acquisition search to
             // track a signal that is off frequency.
             Mode::Rade => (300.0, 2700.0),
@@ -1346,17 +1346,20 @@ impl Mode {
     /// True for the modes whose sideband is a property of the *band* rather
     /// than of the mode, so it cannot be answered without a dial.
     ///
-    /// Both are phone emissions and keep phone practice rather than the other
-    /// digital modes' fixed USB: analog SSTV, and FreeDV RADE, which carries
-    /// speech and is worked on the phone segments alongside it. On 160, 80 and
-    /// 40 m both ride the lower sideband — a picture or an over sent on USB
-    /// there arrives at everybody else's receiver inverted, and an inverted
-    /// RADE signal does not decode at all — and USB on every band above.
+    /// Analog SSTV alone: a phone emission that keeps phone practice rather
+    /// than the digital modes' fixed USB. On 160, 80 and 40 m it rides the
+    /// lower sideband — a picture sent on USB there arrives at everybody else's
+    /// receiver inverted — and USB on every band above.
+    ///
+    /// FreeDV RADE was the other until RADE V2: FreeDV 3.0 standardised it on
+    /// USB everywhere (freedv-gui #1397), so it is now a fixed-USB digital mode
+    /// like the rest. An inverted RADE signal does not decode at all, so this
+    /// has to agree with FreeDV GUI or nobody hears anybody.
     ///
     /// `Mode::Sstv` by name rather than [`Self::is_sstv`]: sideband is a
     /// question about a sideband emission, and [`Mode::SstvFm`] is not one.
     pub fn sideband_follows_band(self) -> bool {
-        matches!(self, Mode::Sstv | Mode::Rade)
+        matches!(self, Mode::Sstv)
     }
 
     /// True for modes that place the displayed carrier below the passband at
@@ -1372,7 +1375,7 @@ impl Mode {
     }
 
     /// [`Self::default_filter`] at a dial frequency: the same passband, mirrored
-    /// onto the lower sideband where the mode rides one there (SSTV and RADE on
+    /// onto the lower sideband where the mode rides one there (SSTV on
     /// 160/80/40 m). Sideband is carried entirely in the sign of the edges, so
     /// this is what actually puts the demodulator on the right side.
     pub fn default_filter_at(self, dial_hz: f64) -> (f32, f32) {
@@ -2786,11 +2789,12 @@ mod tests {
         assert!(!Mode::Fsk441.has_qso_sequencer(), "…but has no QSO to sequence");
     }
 
-    /// SSTV and RADE follow phone practice: the low bands are LSB, everything
-    /// above is USB, and no other mode's sideband moves with the dial.
+    /// SSTV follows phone practice: the low bands are LSB, everything above is
+    /// USB, and no other mode's sideband moves with the dial.
     #[test]
     fn the_phone_modes_take_the_low_bands_lower_sideband() {
-        for mode in [Mode::Sstv, Mode::Rade] {
+        {
+            let mode = Mode::Sstv;
             for dial in [1_890_000.0, 3_730_000.0, 3_845_000.0, 7_165_000.0, 7_177_000.0] {
                 assert!(mode.is_lower_sideband_at(dial), "{mode:?} at {dial} should be LSB");
                 let (lo, hi) = mode.default_filter_at(dial);
@@ -2799,7 +2803,7 @@ mod tests {
                     "{mode:?} at {dial}: passband {lo}..{hi} is not below the dial"
                 );
                 // Mirrored, not redesigned: the same occupied bandwidth either
-                // way — a picture's, or the autoencoder's carrier set.
+                // way.
                 let (ulo, uhi) = mode.default_filter();
                 assert_eq!((hi - lo), (uhi - ulo));
             }
@@ -2812,7 +2816,7 @@ mod tests {
         }
     }
 
-    /// The band-aware answer differs from the mode-only one for those two alone
+    /// The band-aware answer differs from the mode-only one for SSTV alone
     /// — 40 m does not turn FT8 or PSK31 upside down. [`Mode::SstvFm`] is not in
     /// it either: an FM carrier has no sideband to be on the wrong side of.
     #[test]
@@ -2824,8 +2828,18 @@ mod tests {
                 assert_eq!(differs, want, "{mode:?} at {dial}");
             }
         }
-        assert!(Mode::Sstv.sideband_follows_band() && Mode::Rade.sideband_follows_band());
+        assert!(Mode::Sstv.sideband_follows_band());
         assert!(!Mode::SstvFm.sideband_follows_band());
+    }
+
+    /// RADE V2 is USB on every band, as FreeDV 3.0 sends it: on 40 m too.
+    #[test]
+    fn rade_is_upper_sideband_on_every_band() {
+        assert!(!Mode::Rade.sideband_follows_band());
+        for dial in [1_890_000.0, 3_625_000.0, 7_174_000.0, 14_236_000.0, 28_330_000.0] {
+            assert!(!Mode::Rade.is_lower_sideband_at(dial), "RADE at {dial} should be USB");
+            assert_eq!(Mode::Rade.default_filter_at(dial), Mode::Rade.default_filter());
+        }
     }
 }
 

@@ -20,7 +20,7 @@ impl SdroxideApp {
         let status = self.digi_status.clone();
         let rade = status.as_ref().and_then(|s| s.rade).unwrap_or_default();
         let transmitting = status.as_ref().map(|s| s.transmitting).unwrap_or(false);
-        // The last callsign decoded from a remote End-of-Over frame. The
+        // The last callsign decoded from a remote station's text channel. The
         // controller has always carried it in `dx_call` (and reported it to
         // FreeDV Reporter from the same place) — this is where it reaches the
         // operator. It is `None` while transmitting: our own over is not a
@@ -32,7 +32,7 @@ impl SdroxideApp {
                 RichText::new(tr!("rade-rade")).size(11.0).strong().color(crate::theme::CYAN()),
             );
             ui.label(
-                RichText::new(tr!("rade-freedv-v1-digital-voice"))
+                RichText::new(tr!("rade-freedv-digital-voice"))
                     .size(10.5)
                     .color(crate::theme::CYAN_DIM()),
             );
@@ -108,9 +108,22 @@ impl SdroxideApp {
             } else {
                 ui.label(RichText::new(tr!("rade-snr")).size(12.0).color(dim));
             }
-            // Who we last heard, from the End-of-Over frame that closed their
-            // over — the only time a RADE station names itself. Held for a
-            // minute past the signal, then dropped by the controller.
+            // Off frequency by more than the modem pulls in: it can tell which
+            // way, and says so, but will not sync until the dial moves.
+            if !rade.sync && !transmitting && rade.mistune != 0 {
+                ui.add_space(12.0);
+                let text = if rade.mistune > 0 {
+                    tr!("rade-mistune-high")
+                } else {
+                    tr!("rade-mistune-low")
+                };
+                ui.label(RichText::new(text).size(12.0).strong().color(crate::theme::YELLOW()))
+                    .on_hover_text(tr!("rade-mistune-tip"));
+            }
+            // Who we last heard, from the text channel the station streams
+            // through its over — the only way a RADE station names itself.
+            // Held for a minute past the signal, then dropped by the
+            // controller.
             if let Some(call) = &dx_call {
                 ui.add_space(12.0);
                 ui.label(
@@ -119,7 +132,19 @@ impl SdroxideApp {
                         .strong()
                         .color(crate::theme::GREEN()),
                 )
-                .on_hover_text(tr!("rade-callsign-station-put-end-over"));
+                .on_hover_text(tr!("rade-callsign-station-streams"));
+            }
+            // The two stations' combined clock error: held after the over, and
+            // worth a warning past ±125 ppm.
+            if rade.clock_offset_ppm != 0.0 && !transmitting {
+                ui.add_space(12.0);
+                let ppm = rade.clock_offset_ppm;
+                ui.label(
+                    RichText::new(tr!("rade-clock-ppm", ppm = format!("{ppm:+.0}")))
+                        .size(11.0)
+                        .color(if ppm.abs() > 125.0 { crate::theme::YELLOW() } else { dim }),
+                )
+                .on_hover_text(tr!("rade-clock-tip"));
             }
         });
         ui.add_space(8.0);
@@ -162,7 +187,7 @@ impl SdroxideApp {
         ui.add_space(12.0);
 
         ui.label(
-            RichText::new(tr!("rade-rade-v1-occupies-roughly-1060"))
+            RichText::new(tr!("rade-occupies-roughly-1060"))
                 .size(10.5)
                 .color(crate::theme::gray(125)),
         );

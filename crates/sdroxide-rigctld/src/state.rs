@@ -333,9 +333,9 @@ pub fn apf_width_for(level: f64) -> f32 {
 /// that matters. RIFP is the exception — its CPFSK profile keys the carrier —
 /// so it reports `PKTFM`.
 ///
-/// From the mode alone, so it cannot see the two whose sideband follows the
-/// band (`Mode::sideband_follows_band`): SSTV and RADE on 160/80/40 m really
-/// are on the lower sideband and are still reported here as `PKTUSB`. What the
+/// From the mode alone, so it cannot see the one whose sideband follows the
+/// band (`Mode::sideband_follows_band`): SSTV on 160/80/40 m really is on the
+/// lower sideband and is still reported here as `PKTUSB`. What the
 /// radio does is unaffected — the sideband is decided in the engine and at the
 /// rig's own control layer — and the no-op rule in `set_mode` compares against
 /// whatever this says, so a client echoing the mode back still changes nothing.

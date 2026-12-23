@@ -16,7 +16,7 @@ impl SdroxideApp {
     /// image-paint area side by side, each with a scrolling preview waterfall and
     /// a transmit button. Transmit rides the ordinary image-transmit command
     /// (`DigiImageTx`); the `RfPaintController` turns the bitmap into tones.
-    /// FreeDV RADE V1 digital voice.
+    /// FreeDV RADE V2 digital voice.
     ///
     /// There is no text or image to show and no tone offset to tune: the whole
     /// operating surface is "am I locked to the far end, how good is the link,

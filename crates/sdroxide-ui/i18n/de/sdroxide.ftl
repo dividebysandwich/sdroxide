@@ -704,7 +704,6 @@ settings-net-tls-wss = TLS (wss://)
 settings-net-not-yet-implemented-freedv-gui = Noch nicht umgesetzt — die FreeDV-GUI nutzt ebenfalls einfaches ws://.
 settings-net-reporting = Meldung
 settings-net-report-stations-i-decode = Stationen melden, die ich dekodiere
-settings-net-sends-rx-report-each-callsign = Sendet einen rx_report für jedes Rufzeichen, das aus einem RADE-End-of-Over-Rahmen gewonnen wurde.
 settings-net-show-other-reporter-stations-spots = Andere Melderstationen als Spots anzeigen
 settings-net-adds-them-panadapter-overlay-world = Fügt sie der Überlagerung im Panorama, der Weltkarte und dem Fenster SPOTS unter dem Filter FREEDV hinzu.
 settings-net-set-your-callsign-grid-general-2 = ⚠ Stellen Sie Ihr Rufzeichen und Ihren Locator im Reiter Allgemein ein. Ohne beides ist die Verbindung nur zum Ansehen: Sie sehen andere Stationen, erscheinen selbst aber nicht.
@@ -4956,21 +4955,16 @@ hfdl-dbfs = — dBFS
 ## rade (src/app/panels/rade.rs)
 
 rade-rade = RADE
-rade-freedv-v1-digital-voice = FreeDV V1 digitale Sprache
+rade-freedv-digital-voice = FreeDV RADEV2 digitale Sprache
 rade-tx = ● TX
 rade-mute-analog = ANALOG STUMM
 rade-mute-demodulated-audio-so-only = Das demodulierte Audio stummschalten, sodass nur dekodierte Sprache zu hören ist. Sonst wird das rohe Signal durchgereicht, wann immer das Modem nichts zu spielen hat — dieses Rauschen ist, wie man eine Aussendung findet, bevor sie synchronisiert; daher beim Abstimmen ausgeschaltet lassen.
 rade-sync = SYNC
 rade-how-far-received-signal-sits = Wie weit das empfangene Signal von dort liegt, wo das Modem es erwartet. Große Werte dekodieren trotzdem — die Akquisitionsschleife folgt ihnen —, aber die Skala so nachzustellen, dass dies nahe null kommt, gibt die beste Reserve.
 rade-snr = SNR —
-rade-callsign-station-put-end-over =
-    Das Rufzeichen, das die Station in ihren End-of-Over-Rahmen gelegt hat — die einzige Stelle in einer RADE-Aussendung, an der eines gesendet wird. Es ist außerdem das, was an FreeDV Reporter gemeldet wird, daher erscheint eine Station, die Sie hören, auf qso.freedv.org als von Ihnen gehört.
-
-    Eine Minute lang gehalten, nachdem das Signal weg ist, und verworfen, wenn Sie eine eigene Aussendung beginnen: Es nennt die Station auf der Frequenz, nicht jede Station, die der Empfänger je gehört hat.
 rade-stop-talking = SPRECHEN STOPPEN
 rade-talk-ptt = SPRECHEN (PTT)
-rade-open-close-rade-over-modem = Eine RADE-Aussendung öffnen oder schließen. Das Modem braucht etwa 120 ms Sprache, bevor der erste Rahmen hinausgeht, und sendet beim Aufhören einen End-of-Over-Rahmen, daher läuft das Senden ein wenig über den Knopf hinaus.
-rade-rade-v1-occupies-roughly-1060 = RADE V1 belegt etwa 1060–1880 Hz des Durchlassbereichs — oberes Seitenband, oder unteres auf 160, 80 und 40 m, wo RADE die Sprechübung behält und sdroxide für Sie umschaltet. Das Signal in das schattierte Band auf dem Wasserfall legen; das Modem findet es von dort aus.
+rade-open-close-rade-over-modem = Eine RADE-Aussendung öffnen oder schließen. Das Modem braucht etwa 40 ms Sprache, bevor der erste Rahmen hinausgeht, und sendet beim Aufhören einen End-of-Over-Rahmen, daher läuft das Senden ein wenig über den Knopf hinaus.
 
 ## frame (src/app/frame.rs)
 

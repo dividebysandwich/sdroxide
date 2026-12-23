@@ -625,7 +625,7 @@ pub struct CwStatus {
     pub sent_text: String,
 }
 
-/// Live state of the RADE V1 modem.
+/// Live state of the RADE V2 modem.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct RadeStatus {
     /// The receiver is locked to a signal.
@@ -642,6 +642,16 @@ pub struct RadeStatus {
     /// Samples dropped between the engine and the decode thread. Should stay
     /// at zero; anything else means the machine can't keep up.
     pub dropped: u64,
+    /// Tuning indicator. V2 corrects only ±31 Hz of offset; a signal further
+    /// off (up to ~±94 Hz) is detected but never syncs, and this says which
+    /// way: `+1` it is too high in audio frequency, `-1` too low, `0` no
+    /// indication (no signal, in sync, or not enough evidence yet).
+    #[serde(default)]
+    pub mistune: i8,
+    /// Combined sample-clock offset of both stations in ppm, held after the
+    /// over ends. Beyond ±125 ppm one end's sound card or radio is out of spec.
+    #[serde(default)]
+    pub clock_offset_ppm: f32,
 }
 
 /// The speed a packet station is running.

@@ -1448,7 +1448,7 @@ impl SdroxideApp {
             // The painting band edges (300..3300 Hz).
             vec![300.0, 3300.0]
         } else if mode == Mode::Rade {
-            // The RADE V1 OFDM carriers, so the operator can see whether the
+            // The RADE V2 OFDM carriers, so the operator can see whether the
             // signal is sitting inside the modem's window.
             vec![side * 1062.0, side * 1876.0]
         } else {

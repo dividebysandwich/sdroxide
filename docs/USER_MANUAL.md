@@ -123,7 +123,7 @@ or connects to a remote sdroxide server.
   map; click to tune and pre-fill a log entry.
 - **FreeDV Reporter** — report your station to
   [qso.freedv.org](https://qso.freedv.org/) and see who else is on FreeDV,
-  including callsign exchange in the RADE End-of-Over frame.
+  including the callsign exchange RADE streams through every over.
 - **Callsign lookup and QSL upload** — QRZ/HamQTH name/QTH/grid auto-fill, and
   one-click (or automatic) upload to eQSL, QRZ Logbook, HamQTH, Club Log and
   World Radio League,
@@ -10153,10 +10153,12 @@ only.
   `Sound card (MCW)`; it overrides **Mode control** for those, because the
   sideband a digital mode needs is not a matter of taste.
 
-  SSTV and **RADE** are the two modes whose sideband follows the band — both are
-  phone emissions and keep phone practice, LSB on 160, 80 and 40 m and USB on
-  60 m, 30 m and above — so there `DIGI` means the rig's DATA position on *that*
-  sideband (LSB-D / DATA-LSB on the low bands, USB-D above them). **SSTV-FM** is
+  SSTV is the one mode whose sideband follows the band — a phone emission that
+  keeps phone practice, LSB on 160, 80 and 40 m and USB on 60 m, 30 m and
+  above — so there `DIGI` means the rig's DATA position on *that* sideband
+  (LSB-D / DATA-LSB on the low bands, USB-D above them). **RADE** used to be
+  the other; since RADE V2 (FreeDV 3.0) it is USB on every band, like the other
+  digital modes. **SSTV-FM** is
   not part of this: it modulates an FM carrier, so the rig is put in FM (with the
   data input selected where the family has one) whatever this is set to.
 - **CW keying** — where CW you send comes from, `Rig keyer (CAT)` or
@@ -14892,7 +14894,8 @@ tab itself is:
   default. **TLS (wss://)** is greyed out: it is not implemented yet, and FreeDV
   GUI uses plain `ws://` too.
 - **Reporting → Report stations I decode** sends a reception report for each
-  callsign recovered from a received End-of-Over frame. **Show other reporter
+  callsign recovered from a received RADE station's text channel, and keeps
+  saying it is heard while it stays in sync. **Show other reporter
   stations as spots** adds them to the panadapter, world map and SPOTS window
   under the **FREEDV** filter.
 - The status lines underneath show exactly how you are being reported
@@ -17549,11 +17552,16 @@ hidden only when none of them is. The settings on the FreeDV tab are likewise
 the station's, so applying them from any radio's window changes the one session
 rather than opening a second under the same callsign.
 
-**Callsign exchange.** RADE carries a callsign in the frame at the end of each
-over. SDRoxide transmits the callsign from your digital-mode configuration there,
-so other FreeDV stations can identify you, and decodes the far end's, showing it
-as the DX call and reporting it. This uses the same over-the-air format as
-FreeDV GUI, so the two interoperate.
+**Callsign exchange.** RADE V2 streams a callsign alongside the speech, one bit
+per 40 ms modem frame, repeating every 4.5 s for as long as the station
+transmits (a compound call such as `VE3/KG6AOV/MM` takes two or more cycles —
+up to 32 characters). SDRoxide transmits the callsign from your digital-mode
+configuration there, so other FreeDV stations can identify you, and decodes the
+far end's a few seconds into its over, showing it as the DX call and reporting
+it. While the signal stays in sync the station is reported as heard every few
+seconds, by name once it has identified itself. This is the same over-the-air
+format as FreeDV GUI 3.0 (freedv-backend v2.0.0), so the two interoperate. Your
+`freq_change` reports also carry the sideband, always USB.
 
 **Checking it works without going on air:** `sdroxide --freedv-reporter-probe 20`
 connects read-only for twenty seconds and prints the stations and events it saw.
@@ -18433,7 +18441,7 @@ Set **Digimode mode** to `DIGI`. On an Icom, also check **Radio model**: USB and
 USB-D are the same mode byte over CI-V and what separates them is a second
 command, whose sub-command number differs by model — an `Other` Icom is not sent
 it at all, because the wrong number writes somewhere else entirely. With both
-set, the rig goes to USB-D (LSB-D where SSTV or RADE rides the lower sideband)
+set, the rig goes to USB-D (LSB-D where SSTV rides the lower sideband)
 and takes
 the over from its data input. A rig with no DATA position wants `USB` here
 instead, plus its SSB modulation source set to the USB input at the radio —
@@ -19568,7 +19576,7 @@ using. Bind them under **Speech** on the Controls tab:
 | SSTV-FM | The same picture on an FM carrier, the way slow-scan is sent on VHF and UHF. |
 | RIFP | Radio Image Framing Protocol (draft-dulaunoy-rifp-00): packetised images over continuous-phase FSK. Centred on the dial, ~25 kHz wide — 70 cm, 2 m/6 m all-modes, or 10 m FM. |
 | RFPAINT | RF Paint — transmit-only spectrum painting of text and images onto the waterfall. |
-| RADE | FreeDV RADE V1 — digital voice: a neural codec (Radio Autoencoder) over an OFDM waveform about 900 Hz wide, decoded speech in place of what the receiver hears. On a sideband, and which one follows the band the way phone does — LSB on 160, 80 and 40 m, USB on 60 m, 30 m and above. |
+| RADE | FreeDV RADE V2 — digital voice: a neural codec (Radio Autoencoder) over an OFDM waveform about 900 Hz wide, decoded speech in place of what the receiver hears. Upper sideband on every band, as FreeDV 3.0 sends it; it does not interoperate with RADE V1 (FreeDV 2.x). The modem pulls in ±31 Hz of mistuning; further off, the panel shows which way to tune. The FreeDV calling frequencies below 10 MHz moved down 3 kHz with the switch to USB (40 m: 7.174 MHz). |
 | PACKET / PACKET-HF | AX.25 packet radio: 1200 baud Bell 202 or 9600 baud G3RUH on VHF/UHF FM, 300 baud AFSK on HF sideband. Carries Winlink sessions and offers the modem as a KISS TNC. See [11](#11-winlink-radio-email). |
 | MERCURY | **Experimental.** Rhizomatica's HF ARQ data modem (codec2 OFDM with an MFSK floor), 500 or 2300 Hz wide. Carries Winlink sessions and keyboard chat, and serves Pat, BPQ or VarAC on a TCP host port. See [3.27](#327-mercury-and-data2g). |
 | DATA2G | **Experimental.** An OFDM HF ARQ data modem with LDPC/polar codes and a learned speed shifter, 500, 1200 or 2300 Hz wide; beta, protocol 15. Driven like MERCURY. See [3.27](#327-mercury-and-data2g). |

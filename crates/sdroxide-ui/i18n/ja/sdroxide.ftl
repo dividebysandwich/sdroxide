@@ -677,7 +677,6 @@ settings-net-tls-wss = TLS（wss://）
 settings-net-not-yet-implemented-freedv-gui = 未実装です。FreeDV GUI も同様に平文の ws:// を使います。
 settings-net-reporting = 報告
 settings-net-report-stations-i-decode = デコードした局を報告
-settings-net-sends-rx-report-each-callsign = RADE の End-of-Over フレームから復元された各コールサインについて、rx_report を送信します。
 settings-net-show-other-reporter-stations-spots = 他のレポーター局をスポットとして表示
 settings-net-adds-them-panadapter-overlay-world = それらを FREEDV フィルターの下で、パナダプターのオーバーレイ、世界地図、スポットウィンドウに追加します。
 settings-net-set-your-callsign-grid-general-2 = ⚠ コールサインとグリッドを全般タブで設定してください。両方がなければ接続は閲覧のみになります。他の局は見えますが、あなた自身は表示されません。
@@ -4519,21 +4518,16 @@ hfdl-dbfs = — dBFS
 ## RADE（src/app/panels/rade.rs）
 
 rade-rade = RADE
-rade-freedv-v1-digital-voice = FreeDV V1 デジタル音声
+rade-freedv-digital-voice = FreeDV RADEV2 デジタル音声
 rade-tx = ● TX
 rade-mute-analog = アナログをミュート
 rade-mute-demodulated-audio-so-only = 復調された音声をミュートし、デコードされた音声だけが聞こえるようにします。モデムが再生するものがないときは、そうでなければ生の信号が通されます。そのヒスは、同期する前に交信を見つける手段なので、同調中はこれをオフにしておいてください。
 rade-sync = 同期
 rade-how-far-received-signal-sits = 受信信号が、モデムが予期している位置からどれだけずれているかです。値が大きくても、捕捉ループが追跡するためデコードはされますが、これをゼロに近づけるようにダイヤルを微調整すると、マージンが最も良くなります。
 rade-snr = SNR —
-rade-callsign-station-put-end-over =
-    局がその End-of-Over フレームに入れたコールサインです。RADE の交信の中で、これが送られる唯一の点です。また、FreeDV Reporter にも報告されるため、聞いている局は、あなたが聞いたものとして qso.freedv.org に表示されます。
-
-    信号がなくなった後も 1 分間保持され、自分の交信を始めると消えます。これは受信機がこれまでに聞いたすべての局ではなく、周波数上の局の名前です。
 rade-stop-talking = 話すのを停止
 rade-talk-ptt = 話す (PTT)
-rade-open-close-rade-over-modem = RADE の交信を開始または終了します。モデムは、最初のフレームが出る前に約 120 ms の音声を必要とし、話し終えると終了フレームを送るため、送信はボタンより少し長く続きます。
-rade-rade-v1-occupies-roughly-1060 = RADE V1 はパスバンドのおよそ 1060〜1880 Hz を占有します。上側波帯、または RADE が音声の練習に使い、sdroxide が切り替える 160、80、40 m では下側波帯です。ウォーターフォールの陰影が付いたバンド内に信号を置いてください。そこからはモデムが見つけます。
+rade-open-close-rade-over-modem = RADE の交信を開始または終了します。モデムは、最初のフレームが出る前に約 40 ms の音声を必要とし、話し終えると終了フレームを送るため、送信はボタンより少し長く続きます。
 
 ## フレーム（src/app/frame.rs）
 

@@ -157,8 +157,8 @@ pub struct FreeDvReporterConfig {
     pub rx_only: bool,
     /// Free-text status shown beside our callsign on the site.
     pub message: String,
-    /// Send an `rx_report` for every callsign decoded from a RADE End-of-Over
-    /// frame.
+    /// Send an `rx_report` for every callsign decoded from a RADE station's
+    /// text channel.
     pub report_rx: bool,
     /// Surface other reporter stations as spots on the panadapter and map.
     pub show_spots: bool,

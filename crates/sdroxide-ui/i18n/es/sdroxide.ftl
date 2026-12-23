@@ -673,7 +673,6 @@ settings-net-tls-wss = TLS (wss://)
 settings-net-not-yet-implemented-freedv-gui = Aún no implementado — FreeDV GUI también usa ws:// sin cifrar.
 settings-net-reporting = Informes
 settings-net-report-stations-i-decode = Informar de las estaciones que decodifico
-settings-net-sends-rx-report-each-callsign = Envía un rx_report por cada indicativo recuperado de una trama de fin de turno de RADE.
 settings-net-show-other-reporter-stations-spots = Mostrar otras estaciones de Reporter como spots
 settings-net-adds-them-panadapter-overlay-world = Las añade a la superposición del panadaptador, al mapamundi y a la ventana SPOTS bajo el filtro FREEDV.
 settings-net-set-your-callsign-grid-general-2 = ⚠ Fija tu indicativo y locátor en la pestaña General. Sin ambos, la conexión es de solo lectura: verás a otras estaciones, pero tú no aparecerás.
@@ -4528,21 +4527,16 @@ hfdl-dbfs = — dBFS
 ## rade (src/app/panels/rade.rs)
 
 rade-rade = RADE
-rade-freedv-v1-digital-voice = Voz digital FreeDV V1
+rade-freedv-digital-voice = Voz digital FreeDV RADEV2
 rade-tx = ● TX
 rade-mute-analog = SILENCIAR ANALÓGICO
 rade-mute-demodulated-audio-so-only = Silencia el audio demodulado, de modo que solo se oye la voz decodificada. La señal en bruto se deja pasar en caso contrario siempre que el módem no tiene nada que reproducir — ese siseo es como encuentras un turno antes de que se sincronice, así que déjalo desactivado mientras sintonizas.
 rade-sync = SINC
 rade-how-far-received-signal-sits = A qué distancia está la señal recibida de donde la espera el módem. Los valores grandes aún decodifican — el lazo de adquisición los sigue — pero mover el dial para acercar esto a cero da el mejor margen.
 rade-snr = SNR —
-rade-callsign-station-put-end-over =
-    El indicativo que la estación puso en su trama de fin de turno — el único punto de un turno RADE en que se envía uno. Es también lo que se informa a FreeDV Reporter, de modo que una estación que oyes aparece en qso.freedv.org como oída por ti.
-
-    Se mantiene un minuto después de que se va la señal, y se descarta cuando empiezas un turno propio: nombra a la estación que está en la frecuencia, no a todas las que ha oído alguna vez el receptor.
 rade-stop-talking = DEJAR DE HABLAR
 rade-talk-ptt = HABLAR (PTT)
-rade-open-close-rade-over-modem = Abre o cierra un turno RADE. El módem necesita ~120 ms de voz antes de que salga la primera trama, y envía una trama de fin de turno cuando paras, así que la transmisión se prolonga un poco más allá del botón.
-rade-rade-v1-occupies-roughly-1060 = RADE V1 ocupa aproximadamente 1060–1880 Hz de la banda pasante — banda lateral superior, o inferior en 160, 80 y 40 m, donde RADE mantiene la práctica de fonía y sdroxide cambia por ti. Pon la señal dentro de la banda sombreada de la cascada; el módem la encuentra desde ahí.
+rade-open-close-rade-over-modem = Abre o cierra un turno RADE. El módem necesita ~40 ms de voz antes de que salga la primera trama, y envía una trama de fin de turno cuando paras, así que la transmisión se prolonga un poco más allá del botón.
 
 ## frame (src/app/frame.rs)
 

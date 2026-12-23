@@ -42,9 +42,16 @@ use sdroxide_types::{FreeDvReporterConfig, Spot, SpotKind};
 use crate::event::{EventTx, FeedTx, NetEvent};
 use crate::socketio::{self, Frame};
 
-/// The mode string FreeDV Reporter uses for RADE V1. It is the only waveform
-/// sdroxide speaks, so it is a constant rather than derived from the radio.
-const MODE_STRING: &str = "RADEV1";
+/// The mode string FreeDV Reporter uses for RADE V2 (what FreeDV GUI 3.0 sends).
+/// It is the only waveform sdroxide speaks, so it is a constant rather than
+/// derived from the radio.
+const MODE_STRING: &str = "RADEV2";
+
+/// The sideband we report with every `freq_change`. RADE V2 is USB on every
+/// band, and while we are visible the receiver is in RADE, so this is what we
+/// are actually on. (FreeDV GUI 3.0 sends its rig's; servers from before the
+/// field ignore it.)
+const SIDEBAND: &str = "USB";
 
 /// The reporter protocol revision this client implements.
 const PROTOCOL_VERSION: i64 = 2;
@@ -814,7 +821,7 @@ impl Reporter {
 
     fn emit_freq(&mut self) {
         if self.fully_connected {
-            self.report(socketio::emit("freq_change", Some(&json!({ "freq": self.freq }))));
+            self.report(freq_change_frame(self.freq));
         }
     }
 
@@ -935,6 +942,12 @@ fn software_version() -> String {
 /// ("hearing something"); a callsign is a decoded station, upper-cased for the
 /// site. Shared by [`Reporter::emit_rx_report`] and
 /// [`Reporter::emit_rx_presence`] so the two cannot drift in shape.
+/// The `freq_change` frame: the dial, and the sideband FreeDV GUI 3.0 sends
+/// alongside it.
+fn freq_change_frame(freq: u64) -> String {
+    socketio::emit("freq_change", Some(&json!({ "freq": freq, "sideband": SIDEBAND })))
+}
+
 fn rx_report_frame(call: &str, snr: i32) -> String {
     socketio::emit(
         "rx_report",
@@ -1087,7 +1100,7 @@ mod tests {
         assert_eq!(spots[0].kind, SpotKind::FreeDv);
         assert_eq!(spots[0].grid.as_deref(), Some("JN88dd"));
         assert_eq!(spots[0].when_utc, 100);
-        assert_eq!(spots[0].mode, "RADEV1");
+        assert_eq!(spots[0].mode, "RADEV2");
     }
 
     #[test]
@@ -1135,10 +1148,10 @@ mod tests {
         r.on_event("freq_change", &json!({ "sid": "s1", "freq": 14_236_000u64 }));
         assert!(r.on_event(
             "tx_report",
-            &json!({ "sid": "s1", "mode": "RADEV1", "transmitting": true, "last_tx": Value::Null }),
+            &json!({ "sid": "s1", "mode": "RADEV2", "transmitting": true, "last_tx": Value::Null }),
         ));
         let spots = r.spots(0, None);
-        assert_eq!(spots[0].mode, "RADEV1");
+        assert_eq!(spots[0].mode, "RADEV2");
         assert!(spots[0].comment.contains("TX"));
     }
 
@@ -1157,7 +1170,7 @@ mod tests {
                 "receiver_grid_square": "JN88dd",
                 "callsign": "K1ABC",
                 "snr": -3,
-                "mode": "RADEV1",
+                "mode": "RADEV2",
             }),
         ));
         let spots = r.spots(0, None);
@@ -1223,7 +1236,7 @@ mod tests {
             &json!([
                 ["new_connection", connect_ev("s1", "K1ABC", "FN42")],
                 ["freq_change", { "sid": "s1", "freq": 14_236_000u64 }],
-                ["tx_report", { "sid": "s1", "mode": "RADEV1", "transmitting": true }],
+                ["tx_report", { "sid": "s1", "mode": "RADEV2", "transmitting": true }],
             ]),
             0,
         );
@@ -1283,10 +1296,19 @@ mod tests {
         );
         let named = rx_report_frame("k1abc", -7);
         assert!(
-            named.contains("\"callsign\":\"K1ABC\"") && named.contains("\"mode\":\"RADEV1\""),
+            named.contains("\"callsign\":\"K1ABC\"") && named.contains("\"mode\":\"RADEV2\""),
             "named frame was {named}"
         );
         assert_ne!(presence, named);
+    }
+
+    #[test]
+    fn a_frequency_change_says_upper_sideband() {
+        let f = freq_change_frame(14_236_000);
+        assert!(
+            f.contains("\"freq\":14236000") && f.contains("\"sideband\":\"USB\""),
+            "freq_change frame was {f}"
+        );
     }
 
     #[test]

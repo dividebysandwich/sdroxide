@@ -1874,7 +1874,11 @@ use sdroxide_types::{
 /// v244: RSID. `SkimmerKind` gains `Rsid` at its end, `SkimmerSettings` gains
 /// `rsid` and `DigiConfig` gains `rsid_tx` at their tails. A v243 peer cannot
 /// read an RSID spot, and reads the settings and the state out of step.
-pub const PROTO_VERSION: u16 = 244;
+///
+/// v245: RADE V2. [`sdroxide_types::RadeStatus`] gains `mistune` (the
+/// receiver's tune-up/tune-down indicator) and `clock_offset_ppm` at its tail.
+/// It rides `DigiStatus`, so a v244 peer reads the digital status out of step.
+pub const PROTO_VERSION: u16 = 245;
 const VERSION_BYTE: u8 = 0x13;
 
 #[derive(Debug, thiserror::Error)]

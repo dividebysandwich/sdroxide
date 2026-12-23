@@ -7956,18 +7956,23 @@ impl Engine {
                     self.psk_report_heard(&call, &grid, audio_hz, snr_db, slot_utc, dial);
                 }
                 DigiAction::RadeCallsign { call, snr_db, freq_hz } => {
-                    // A RADE station identified itself in its End-of-Over
-                    // frame: report hearing it. The reporter pairs the report
+                    // A RADE station identified itself on its text channel:
+                    // report hearing it. The reporter pairs the report
                     // with the frequency we already told it we are on, so
                     // `freq_hz` is only of interest to the log line.
                     debug!(%call, snr_db, freq_hz, "RADE callsign decoded");
                     self.spots.reporter_rx_report(call, snr_db.round().clamp(-128.0, 127.0) as i32);
                 }
-                DigiAction::RadePresence { snr_db } => {
-                    // In sync with an unidentified station: say we are hearing
-                    // *something*, so the far end can see it is being heard
-                    // before either of us knows the other's callsign.
-                    self.spots.reporter_rx_presence(snr_db.round().clamp(-128.0, 127.0) as i32);
+                DigiAction::RadePresence { snr_db, call } => {
+                    // In sync: keep saying we hear the station — by name once
+                    // it has identified itself this over, as FreeDV GUI does,
+                    // or as *something* before, so the far end can see it is
+                    // being heard before either of us knows the other's call.
+                    let snr = snr_db.round().clamp(-128.0, 127.0) as i32;
+                    match call {
+                        Some(call) => self.spots.reporter_rx_report(call, snr),
+                        None => self.spots.reporter_rx_presence(snr),
+                    }
                 }
                 DigiAction::KeyTx => {
                     // An active external ATU owns the transmitter.
@@ -8542,10 +8547,9 @@ impl Engine {
     /// The mode to command the radio in front of us. The operator's mode, with
     /// one exception.
     ///
-    /// Analog SSTV and RADE are phone emissions and follow phone practice
-    /// rather than the digital modes' fixed USB, so on 160/80/40 m the rig has
-    /// to be put in LSB. There is no lower-sideband spelling of `Mode::Sstv` or
-    /// `Mode::Rade` to send — every family's mode map is a table with no dial in
+    /// Analog SSTV is a phone emission and follows phone practice rather than
+    /// the digital modes' fixed USB, so on 160/80/40 m the rig has to be put in
+    /// LSB. There is no lower-sideband spelling of `Mode::Sstv` to send — every family's mode map is a table with no dial in
     /// it — so the translation happens here, at the one place that knows both
     /// the mode and where we are tuned. A rig then echoing LSB back is answered
     /// by the same translation in [`Self::apply_control_update`], so nothing
@@ -22181,13 +22185,19 @@ mod rig_mode_class_tests {
     }
 
     /// Analog SSTV reaches a radio that works its own sideband out still called
-    /// SSTV (issue #313), and RADE the same (issue #317), so what is expected
-    /// back has to come from the dial: on 40 m the rig will report LSB, and
-    /// reading the mode alone would call that a class change for ever and
-    /// re-command the mode on every report.
+    /// SSTV (issue #313), so what is expected back has to come from the dial:
+    /// on 40 m the rig will report LSB, and reading the mode alone would call
+    /// that a class change for ever and re-command the mode on every report.
+    /// RADE V2 is USB everywhere, so it expects USB on 40 m as well.
     #[test]
     fn the_phone_modes_expected_class_follows_the_band() {
-        for mode in [Mode::Sstv, Mode::Rade] {
+        assert_eq!(
+            expected_rig_class(Mode::Rade, false, 7_174_000.0),
+            rig_mode_class(Mode::Usb),
+            "RADE on 40 m"
+        );
+        {
+            let mode = Mode::Sstv;
             assert_eq!(
                 expected_rig_class(mode, false, 14_230_000.0),
                 rig_mode_class(Mode::Usb),

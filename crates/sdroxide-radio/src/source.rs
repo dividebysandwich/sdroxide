@@ -1073,7 +1073,7 @@ pub trait IqSource: Send {
     /// `digi_mode`, the operator's choice between the plain sideband and the
     /// rig's DATA position, and that choice has to survive on both sidebands —
     /// a translation to plain LSB spends it (issue #313). Such a radio answers
-    /// true and is sent [`Mode::Sstv`] or [`Mode::Rade`] itself, dial and all.
+    /// true and is sent [`Mode::Sstv`] itself, dial and all.
     fn resolves_band_sideband(&self) -> bool {
         false
     }

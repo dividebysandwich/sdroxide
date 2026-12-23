@@ -729,7 +729,7 @@ settings-net-tls-wss = TLS (wss://)
 settings-net-not-yet-implemented-freedv-gui = Not yet implemented — FreeDV GUI uses plain ws:// too.
 settings-net-reporting = Reporting
 settings-net-report-stations-i-decode = Report stations I decode
-settings-net-sends-rx-report-each-callsign = Sends an rx_report for each callsign recovered from a RADE End-of-Over frame.
+settings-net-sends-rx-report-each-rade-callsign = Sends an rx_report for each callsign recovered from a RADE station's text channel, and keeps saying it is heard while the signal stays in sync.
 settings-net-show-other-reporter-stations-spots = Show other reporter stations as spots
 settings-net-adds-them-panadapter-overlay-world = Adds them to the panadapter overlay, world map and SPOTS window under the FREEDV filter.
 settings-net-set-your-callsign-grid-general-2 = ⚠ Set your callsign and grid on the General tab. Without both, the connection is view-only: you will see other stations but will not appear yourself.
@@ -5103,21 +5103,26 @@ hfdl-dbfs = — dBFS
 ## rade (src/app/panels/rade.rs)
 
 rade-rade = RADE
-rade-freedv-v1-digital-voice = FreeDV V1 digital voice
+rade-freedv-digital-voice = FreeDV RADEV2 digital voice
 rade-tx = ● TX
 rade-mute-analog = MUTE ANALOG
 rade-mute-demodulated-audio-so-only = Mute the demodulated audio, so only decoded speech is heard. The raw signal is otherwise passed through whenever the modem has nothing to play — that hiss is how you find an over before it syncs, so leave this off while tuning.
 rade-sync = SYNC
 rade-how-far-received-signal-sits = How far the received signal sits from where the modem expects it. Large values still decode — the acquisition loop tracks them — but nudging the dial to bring this near zero gives the best margin.
 rade-snr = SNR —
-rade-callsign-station-put-end-over =
-    The callsign the station put in its End-of-Over frame — the only point in a RADE over at which one is sent. It is also what is reported to FreeDV Reporter, so a station you hear appears on qso.freedv.org as heard by you.
+rade-callsign-station-streams =
+    The callsign the station streams alongside its speech — the only way a RADE station names itself. It repeats every 4.5 s (longer for a compound call, up to 32 characters), so it appears a few seconds into an over, sooner on a strong signal. It is also what is reported to FreeDV Reporter, so a station you hear appears on qso.freedv.org as heard by you.
 
     Held for a minute after the signal goes, and dropped when you start an over of your own: it names the station on frequency, not every station the receiver has ever heard.
 rade-stop-talking = STOP TALKING
 rade-talk-ptt = TALK (PTT)
-rade-open-close-rade-over-modem = Open or close a RADE over. The modem needs ~120 ms of speech before the first frame goes out, and sends an end-of-over frame when you stop, so transmit runs on a little past the button.
-rade-rade-v1-occupies-roughly-1060 = RADE V1 occupies roughly 1060–1880 Hz of the passband — upper sideband, or lower on 160, 80 and 40 m, where RADE keeps phone practice and sdroxide switches for you. Put the signal inside the shaded band on the waterfall; the modem finds it from there.
+rade-open-close-rade-over-modem = Open or close a RADE over. The modem needs ~40 ms of speech before the first frame goes out, and sends an end-of-over frame when you stop, so transmit runs on a little past the button. Your callsign goes out with every frame of the over.
+rade-occupies-roughly-1060 = RADE V2 occupies roughly 1060–1880 Hz of the passband, upper sideband on every band — FreeDV 3.0's standard; it does not interoperate with RADE V1 (FreeDV 2.x). Put the signal inside the shaded band on the waterfall: the modem pulls in ±30 Hz, and the tuning arrows say which way to go when it is further off.
+rade-mistune-high = TOO HIGH — TUNE UP >>>
+rade-mistune-low = <<< TOO LOW — TUNE DOWN
+rade-mistune-tip = A RADE signal is there but too far off frequency to sync: the modem corrects only ±31 Hz. Move the dial the way the arrows point until it locks.
+rade-clock-ppm = clock { $ppm } ppm
+rade-clock-tip = Combined sample-clock offset of the two stations' sound cards or radios, estimated over the over (it takes ~30 s to settle). RADE V2 copes with ±250 ppm; beyond ±125 ppm one end's hardware is out of spec and costs some margin.
 
 ## frame (src/app/frame.rs)
 

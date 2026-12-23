@@ -114,20 +114,23 @@ pub enum DigiAction {
     /// `audio_hz` is the tone offset, not a frequency: the engine knows the
     /// dial and adds it, as it does for a slotted mode's decodes.
     Heard { call: String, grid: String, audio_hz: f32, snr_db: i16, slot_utc: i64 },
-    /// RADE: a remote station's callsign, recovered from its End-of-Over frame,
-    /// with the SNR at the end of the over and the dial it was heard on.
+    /// RADE: a remote station's callsign, recovered from the text channel it
+    /// streams through its over, with the SNR when it decoded and the dial it
+    /// was heard on. Once per callsign per period of sync.
     ///
     /// An event rather than a field on [`sdroxide_types::RadeStatus`]: status is
     /// emitted by diff, so decoding the *same* station twice running — the
     /// common case in a QSO — would stop re-reporting it.
     RadeCallsign { call: String, snr_db: f32, freq_hz: f64 },
-    /// RADE: a signal is in sync but has not identified itself yet, so the
-    /// engine should tell the reporting networks we are hearing *something*.
+    /// RADE: a signal is in sync, so the engine should keep telling the
+    /// reporting networks we are hearing it — as `call` when that has decoded
+    /// since sync was gained (FreeDV GUI's `syncedCallsign_`), or as an
+    /// unidentified *something* before it has.
     ///
     /// An event rather than a status field because it is a report to send, not
     /// a value to display, and it must be paced (see the controller) rather
     /// than emitted on every poll.
-    RadePresence { snr_db: f32 },
+    RadePresence { snr_db: f32, call: Option<String> },
     /// CW for the *rig's* keyer to send, rather than sidetone for the engine to
     /// transmit. A transceiver in CW mode keys its own transmitter and ignores
     /// what arrives at its sound card, so on a CAT rig this is the only route

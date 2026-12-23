@@ -110,7 +110,7 @@ pub(in crate::app) fn settings_freedv_tab(
 
         net_heading(ui, &tr!("settings-net-reporting"));
         crate::chrome::checkbox(ui, &mut c.report_rx, tr!("settings-net-report-stations-i-decode"))
-            .on_hover_text(tr!("settings-net-sends-rx-report-each-callsign"));
+            .on_hover_text(tr!("settings-net-sends-rx-report-each-rade-callsign"));
         crate::chrome::checkbox(
             ui,
             &mut c.show_spots,

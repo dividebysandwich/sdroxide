@@ -675,7 +675,6 @@ settings-net-tls-wss = TLS (wss://)
 settings-net-not-yet-implemented-freedv-gui = Pas encore implémenté — l'interface graphique FreeDV utilise aussi le ws:// en clair.
 settings-net-reporting = Rapports
 settings-net-report-stations-i-decode = Transmettre les stations que je décode
-settings-net-sends-rx-report-each-callsign = Envoie un rx_report pour chaque indicatif récupéré d'une trame de fin d'émission RADE.
 settings-net-show-other-reporter-stations-spots = Afficher les autres stations de reporter comme spots
 settings-net-adds-them-panadapter-overlay-world = Les ajoute à la superposition du panoramique, à la carte du monde et à la fenêtre SPOTS sous le filtre FREEDV.
 settings-net-set-your-callsign-grid-general-2 = ⚠ Réglez votre indicatif et votre carré dans l'onglet Général. Sans les deux, la connexion est en lecture seule : vous voyez les autres stations mais n'apparaissez pas vous-même.
@@ -4546,21 +4545,16 @@ hfdl-dbfs = — dBFS
 ## rade (src/app/panels/rade.rs)
 
 rade-rade = RADE
-rade-freedv-v1-digital-voice = Voix numérique FreeDV V1
+rade-freedv-digital-voice = Voix numérique FreeDV RADEV2
 rade-tx = ● TX
 rade-mute-analog = COUPER L'ANALOGIQUE
 rade-mute-demodulated-audio-so-only = Couper l'audio démodulé, pour n'entendre que la parole décodée. Sinon le signal brut passe chaque fois que le modem n'a rien à jouer — ce souffle est ce qui permet de repérer un trafic avant sa synchronisation, donc laissez ceci désactivé pendant l'accord.
 rade-sync = SYNCHRO
 rade-how-far-received-signal-sits = De combien le signal reçu se trouve loin de l'endroit où le modem l'attend. Les grandes valeurs se décodent encore — la boucle d'acquisition les suit — mais rapprocher le cadran pour ramener ceci près de zéro donne la meilleure marge.
 rade-snr = RSB —
-rade-callsign-station-put-end-over =
-    L'indicatif que la station a mis dans sa trame de fin de trafic — le seul point d'un trafic RADE où il est envoyé. C'est aussi ce qui est signalé à FreeDV Reporter, si bien qu'une station que vous entendez apparaît sur qso.freedv.org comme entendue par vous.
-
-    Conservé une minute après la disparition du signal, et abandonné lorsque vous commencez un trafic à vous : il nomme la station sur la fréquence, non toutes les stations que le récepteur a jamais entendues.
 rade-stop-talking = ARRÊTER DE PARLER
 rade-talk-ptt = PARLER (PTT)
-rade-open-close-rade-over-modem = Ouvrir ou fermer un trafic RADE. Le modem a besoin d'environ 120 ms de parole avant que la première trame ne parte, et envoie une trame de fin de trafic lorsque vous arrêtez, si bien que l'émission se prolonge un peu après le bouton.
-rade-rade-v1-occupies-roughly-1060 = RADE V1 occupe environ 1060–1880 Hz de la bande passante — bande latérale supérieure, ou inférieure sur 160, 80 et 40 m, où RADE garde la pratique de la phonie et où sdroxide bascule pour vous. Placez le signal dans la bande ombrée de la cascade ; le modem le trouve à partir de là.
+rade-open-close-rade-over-modem = Ouvrir ou fermer un trafic RADE. Le modem a besoin d'environ 40 ms de parole avant que la première trame ne parte, et envoie une trame de fin de trafic lorsque vous arrêtez, si bien que l'émission se prolonge un peu après le bouton.
 
 ## frame (src/app/frame.rs)
 

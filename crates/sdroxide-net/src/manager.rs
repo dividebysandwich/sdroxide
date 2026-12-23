@@ -279,7 +279,7 @@ impl SpotManager {
         }
     }
 
-    /// Report a station we decoded (from a RADE End-of-Over callsign).
+    /// Report a station we decoded (from a RADE text-channel callsign).
     pub fn reporter_rx_report(&self, call: String, snr: i32) {
         if !self.cfg.freedv_reporter.report_rx {
             return;
@@ -290,7 +290,7 @@ impl SpotManager {
     }
 
     /// Report that we are receiving *something* we have not identified yet —
-    /// a RADE signal in sync with no End-of-Over callsign decoded. This is what
+    /// a RADE signal in sync with no callsign decoded yet. This is what
     /// makes a transmitting station see that it is being heard before either
     /// end knows the other's callsign.
     pub fn reporter_rx_presence(&self, snr: i32) {

@@ -18,8 +18,9 @@ const SSTV_20M: f64 = 14_230_000.0;
 const SSTV_40M: f64 = 7_171_000.0;
 /// The Region 1 80 m SSTV calling frequency.
 const SSTV_80M: f64 = 3_730_000.0;
-/// The FreeDV calling frequency on 40 m — LSB, like the phone band it sits in.
-const RADE_40M: f64 = 7_177_000.0;
+/// The FreeDV calling frequency on 40 m: 7.174 MHz USB since FreeDV 3.0 moved
+/// the presets below 10 MHz down 3 kHz to keep the same spectrum on USB.
+const RADE_40M: f64 = 7_174_000.0;
 /// The FreeDV calling frequency on 20 m.
 const RADE_20M: f64 = 14_236_000.0;
 /// A 60 m channel: a low band, and worked upper sideband all the same.
@@ -133,26 +134,13 @@ fn tuning_across_the_boundary_flips_the_sideband() {
     assert!(lo >= 0.0 && hi > 0.0, "tuning up to 20 m should have gone USB, got {lo}..{hi} Hz");
 }
 
-/// RADE is digital voice worked in the phone segments, so it keeps phone
-/// practice too: an over sent on the wrong sideband arrives inverted and
-/// decodes for nobody (issue #317).
+/// RADE V2 is USB on every band, the low ones included: FreeDV 3.0 put it
+/// there, and an over on the other sideband arrives inverted and decodes for
+/// nobody. (RADE V1 kept phone practice's LSB below 10 MHz, issue #317.)
 #[test]
-fn rade_on_the_low_bands_is_lower_sideband() {
-    for dial in [1_890_000.0, 3_625_000.0, RADE_40M] {
-        let (lo, hi) = filter_after(&[tune(dial), rade()]);
-        assert!(
-            lo < 0.0 && hi <= 0.0,
-            "RADE at {:.3} MHz should be LSB, got {lo}..{hi} Hz",
-            dial / 1e6
-        );
-    }
-}
-
-/// 60 m is a low band and is worked upper sideband anyway; 30 m and everything
-/// above is USB by the same convention.
-#[test]
-fn rade_above_40m_and_on_60m_is_upper_sideband() {
-    for dial in [CH_60M, 10_130_000.0, RADE_20M, 144_200_000.0] {
+fn rade_is_upper_sideband_on_every_band() {
+    for dial in [1_997_000.0, 3_622_000.0, CH_60M, RADE_40M, 10_130_000.0, RADE_20M, 144_200_000.0]
+    {
         let (lo, hi) = filter_after(&[tune(dial), rade()]);
         assert!(
             lo >= 0.0 && hi > 0.0,
@@ -162,15 +150,12 @@ fn rade_above_40m_and_on_60m_is_upper_sideband() {
     }
 }
 
-/// The same boundary crossing SSTV is held to, in the mode that carries speech:
-/// entered on 20 m and the band changed underneath it.
+/// The boundary crossing that flips SSTV leaves RADE where it is: entered on
+/// 20 m and the band changed underneath it, it stays USB.
 #[test]
-fn rade_flips_when_the_dial_crosses_the_boundary() {
+fn rade_stays_usb_when_the_dial_crosses_the_boundary() {
     let (lo, hi) = filter_after(&[tune(RADE_20M), rade(), tune(RADE_40M)]);
-    assert!(lo < 0.0 && hi <= 0.0, "tuning down to 40 m should have gone LSB, got {lo}..{hi} Hz");
-
-    let (lo, hi) = filter_after(&[tune(RADE_40M), rade(), tune(RADE_20M)]);
-    assert!(lo >= 0.0 && hi > 0.0, "tuning up to 20 m should have gone USB, got {lo}..{hi} Hz");
+    assert!(lo >= 0.0 && hi > 0.0, "RADE tuned down to 40 m should stay USB, got {lo}..{hi} Hz");
 }
 
 #[test]
@@ -277,12 +262,14 @@ fn modes_commanded_for(mode: Mode, resolves: bool, dial: f64) -> Vec<Mode> {
 /// the only place that can work that out for it.
 #[test]
 fn a_rig_that_cannot_work_the_sideband_out_is_sent_lsb() {
-    for (mode, low, high) in [(Mode::Sstv, SSTV_40M, SSTV_20M), (Mode::Rade, RADE_40M, RADE_20M)] {
-        let seen = modes_commanded_for(mode, false, low);
-        assert!(seen.contains(&Mode::Lsb), "40 m {mode:?} should reach the rig as LSB: {seen:?}");
-        let seen = modes_commanded_for(mode, false, high);
-        assert!(seen.contains(&mode), "20 m {mode:?} should reach the rig as {mode:?}: {seen:?}");
-    }
+    let (mode, low, high) = (Mode::Sstv, SSTV_40M, SSTV_20M);
+    let seen = modes_commanded_for(mode, false, low);
+    assert!(seen.contains(&Mode::Lsb), "40 m {mode:?} should reach the rig as LSB: {seen:?}");
+    let seen = modes_commanded_for(mode, false, high);
+    assert!(seen.contains(&mode), "20 m {mode:?} should reach the rig as {mode:?}: {seen:?}");
+    // RADE has no lower sideband to be translated to any more.
+    let seen = modes_commanded_for(Mode::Rade, false, RADE_40M);
+    assert!(!seen.contains(&Mode::Lsb), "40 m RADE must not reach the rig as LSB: {seen:?}");
 }
 
 /// A CAT rig gets the mode by name on *both* sidebands (issue #313). Translating

@@ -460,19 +460,27 @@ fits a normal SSB channel:
 
 ## RADE digital voice
 
-Selecting **RADE** switches the receiver to **FreeDV RADE V1** (Radio
+Selecting **RADE** switches the receiver to **FreeDV RADE V2** (Radio
 Autoencoder) — a neural speech codec carried on an OFDM waveform, which stays
 intelligible at signal-to-noise ratios where SSB is just noise. It fits inside a
-normal USB channel, occupying roughly 1060–1880 Hz of audio.
+normal USB channel, occupying roughly 1060–1880 Hz of audio, and is upper
+sideband on every band. This is what FreeDV GUI 3.0 sends; it does not
+interoperate with RADE V1 (FreeDV 2.x).
 
 - **Receive** replaces the demodulated audio with the decoded speech as soon as
   the modem locks. Out of sync you still hear the raw signal, so you can tune by
   ear; the panel shows a sync lamp, the SNR estimate and the frequency offset,
-  and the waterfall is marked with the band the waveform occupies.
+  a **tune up / tune down** arrow when a signal is too far off (beyond ±31 Hz)
+  to lock, and the two stations' combined clock offset; the waterfall is
+  marked with the band the waveform occupies.
+- **Callsigns** go out with every frame of an over and repeat every 4.5 s, so
+  the far end's appears a few seconds into its over, and is what gets reported
+  to FreeDV Reporter.
 - **Transmit** with the panel's **TALK** button or the ordinary PTT. The modem 
-  needs ~120 ms of speech before the first frame goes out and appends an 
+  needs ~40 ms of speech before the first frame goes out and appends an
   end-of-over frame when you stop, so transmit runs on slightly past the button.
-- Band buttons tune to the FreeDV calling frequencies (e.g. 20 m = 14.236 MHz).
+- The FreeDV calling frequencies are USB dials, e.g. 20 m = 14.236 MHz and,
+  since FreeDV 3.0 moved the ones below 10 MHz down 3 kHz, 40 m = 7.174 MHz.
 - Decoding is neural-network inference and runs on its own thread; it is far
   faster than real time on a modern CPU, but the panel warns if the machine
   falls behind.
@@ -482,7 +490,7 @@ bench testing without a radio:
 
 ```sh
 cargo run -p sdroxide-rade --bin rade-harness -- \
-    tx --input vendor/rade_c/wav/david_vk5dgr.wav --output modem8k.wav
+    tx --input vendor/rade_c/wav/david_vk5dgr.wav --output modem8k.wav --callsign N0CALL
 cargo run -p sdroxide-rade --bin rade-harness -- \
     rx --input modem8k.wav --speech decoded16k.wav --stats rx.csv
 ```
