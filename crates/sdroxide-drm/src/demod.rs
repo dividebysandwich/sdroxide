@@ -187,8 +187,13 @@ impl Demodulator for DrmDemod {
         // `set_filter`.
         self.filtered.clear();
         self.meter_fir.process(iq, &mut self.filtered);
-        let p: f32 = self.filtered.iter().map(|z| z.norm_sqr()).sum();
-        self.power = p / self.filtered.len().max(1) as f32;
+        // Until the filter has a full history it returns nothing — the first
+        // block after every rebuild, i.e. every mode switch. Keep the last
+        // reading then, as AM's meter does, rather than reporting no power.
+        if !self.filtered.is_empty() {
+            let p: f32 = self.filtered.iter().map(|z| z.norm_sqr()).sum();
+            self.power = p / self.filtered.len() as f32;
+        }
 
         self.feed(iq);
 
