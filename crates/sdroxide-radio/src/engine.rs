@@ -27,9 +27,9 @@ use sdroxide_drm::DrmDemod;
 use sdroxide_dsp::rsid::{RsidId, RsidTx};
 use sdroxide_dsp::{
     AdcMeter, Agc, AutoNotch, Binaural, Cessb, CwPeakFilter, DcBlock, Ddc, Decimator, DeepFilterNr,
-    Demodulator, Duc, HumFilter, Modulator, MonoResampler, Nco, NeuralNr, NoiseBlanker, Nr2,
-    SkFilter, SpecBleachNr, SpectralNr, SpectrumAnalyzer, StereoResampler, SubToneGen, ToneBurst,
-    VoiceChain, channel_target_at, hd_radio_is_am, make_demod, make_modulator,
+    Demodulator, Duc, ExactDdc, HumFilter, Modulator, MonoResampler, Nco, NeuralNr, NoiseBlanker,
+    Nr2, SkFilter, SpecBleachNr, SpectralNr, SpectrumAnalyzer, StereoResampler, SubToneGen,
+    ToneBurst, VoiceChain, channel_target_at, hd_radio_is_am, make_demod, make_modulator,
 };
 use sdroxide_hfdl::HfdlController;
 use sdroxide_hfdl::controller::LaneChannel;
@@ -3720,6 +3720,8 @@ struct Engine {
     n1mm: Option<sdroxide_wsjtx::N1mmUdp>,
     /// The decoded-CW UDP output, if switched on — see [`Engine::sync_cw_text`].
     cw_text: Option<sdroxide_wsjtx::CwTextUdp>,
+    /// 96 kHz of I/Q for MAP65, if switched on — see [`Engine::sync_map65`].
+    map65: Option<Map65Lane>,
     wsjtx_cfg: sdroxide_types::WsjtxConfig,
     /// When the last WSJT-X heartbeat went out (clients time a station out
     /// without one).
@@ -4096,6 +4098,52 @@ const SKIM_TARGET_HZ: f64 = 192_000.0;
 /// 2.4 Msps hands over a stream the window is exactly as wide as, the
 /// downconverter decimates by one, and nothing is trimmed.
 const ADSB_USABLE_FRACTION: f64 = 0.75;
+
+/// The I/Q output for MAP65: the sender and the down-conversion feeding it.
+struct Map65Lane {
+    udp: sdroxide_wsjtx::Map65Udp,
+    /// The chain, with the device rate it was built for.
+    ddc: Option<(f64, ExactDdc)>,
+    /// Where the window sits; `None` while nothing is being sent.
+    center_hz: Option<f64>,
+    /// The operator has been told the window cannot be reached.
+    out_of_reach: bool,
+    buf: Vec<Complex32>,
+}
+
+/// Where MAP65's 96 kHz window should sit, always on a whole kHz. `fixed_khz`
+/// is the centre the operator asked for, 0 for "around the dial"; `None` when
+/// the front end does not cover the one asked for.
+///
+/// Around the dial, the window stays put until the dial nears its edge: MAP65
+/// collects a minute of band at a time, and a window that moved with every turn
+/// of the knob would smear each signal across the ones before it.
+fn map65_center_for(
+    fixed_khz: u32,
+    dial_hz: f64,
+    dev_center: f64,
+    dev_rate: f64,
+    current: Option<f64>,
+) -> Option<f64> {
+    /// How far from the middle of the window the dial may stray.
+    const HOLD_HZ: f64 = 40_000.0;
+    // How far the window can move off the device centre and stay covered. A
+    // stream no wider than the window has no room at all, bar the half kHz that
+    // rounding the centre costs.
+    let slack = (dev_rate / 2.0 - sdroxide_wsjtx::map65::RATE_HZ / 2.0).max(0.0);
+    let covered = |c: f64| (c - dev_center).abs() <= slack + 500.0;
+    if fixed_khz != 0 {
+        return Some(fixed_khz as f64 * 1000.0).filter(|&c| covered(c));
+    }
+    if let Some(c) = current
+        && covered(c)
+        && (dial_hz - c).abs() <= HOLD_HZ
+    {
+        return Some(c);
+    }
+    let c = dial_hz.clamp(dev_center - slack, dev_center + slack);
+    Some((c / 1000.0).round() * 1000.0)
+}
 
 /// Where the skim window belongs, in absolute Hz.
 ///
@@ -5235,6 +5283,7 @@ fn engine_thread(
         wsjtx: None,
         n1mm: None,
         cw_text: None,
+        map65: None,
         wsjtx_cfg: sdroxide_types::WsjtxConfig::default(),
         wsjtx_beat: Instant::now(),
         rigctld: None,
@@ -6811,6 +6860,8 @@ impl Engine {
                 srv.on_rx_iq(&self.tci_iq_ilv, ddc.out_rate() as u32);
             }
         }
+        // ...and MAP65, which has its rate written into it.
+        self.feed_map65(iq);
     }
 
     /// What the zoom lane should be, if the display has anything to gain from
@@ -7727,6 +7778,94 @@ impl Engine {
         }
     }
 
+    /// Start, retarget or stop the I/Q output for MAP65 to match its config.
+    /// Level and centre are read from the config block by block, so changing
+    /// them does not come through here.
+    fn sync_map65(&mut self) {
+        let cfg = &self.wsjtx_cfg.map65;
+        let want = cfg.enabled;
+        if want && self.map65.as_ref().is_some_and(|m| m.udp.addr() == cfg.addr()) {
+            return;
+        }
+        let had = self.map65.take().is_some();
+        if !want {
+            if had {
+                info!("MAP65 I/Q output stopped");
+            }
+            return;
+        }
+        match sdroxide_wsjtx::Map65Udp::start(cfg) {
+            Ok(udp) => {
+                self.map65 = Some(Map65Lane {
+                    udp,
+                    ddc: None,
+                    center_hz: None,
+                    out_of_reach: false,
+                    buf: Vec::new(),
+                });
+                if self.audio_mode {
+                    self.net_notice("MAP65: this radio delivers audio, not I/Q — nothing to send");
+                }
+            }
+            Err(e) => {
+                warn!("MAP65 I/Q output: {e}");
+                self.net_notice(&format!("MAP65 UDP: {e}"));
+            }
+        }
+    }
+
+    fn net_notice(&self, text: &str) {
+        let _ = self.event_tx.send(RadioEvent::NetStatus(Some(text.to_string())));
+    }
+
+    /// Send MAP65 its slice of this block.
+    ///
+    /// The window is placed here, on every block, rather than from each of the
+    /// things that can move it (the dial, a pan, a new sample rate, another
+    /// front end): it is a few comparisons, and nothing can be forgotten.
+    fn feed_map65(&mut self, iq: &[Complex32]) {
+        let Some(lane) = self.map65.as_mut() else { return };
+        let cfg = &self.wsjtx_cfg.map65;
+        let (dev_center, dev_rate) = (self.state.center_hz, self.state.sample_rate);
+        let center = map65_center_for(
+            cfg.center_khz,
+            self.state.rx_freq_hz(),
+            dev_center,
+            dev_rate,
+            lane.center_hz,
+        );
+        let Some(center) = center else {
+            // Silence, not an empty window: MAP65 would decode the emptiness.
+            lane.ddc = None;
+            lane.center_hz = None;
+            lane.udp.restart();
+            if !std::mem::replace(&mut lane.out_of_reach, true) {
+                let mhz = cfg.center_khz as f64 / 1000.0;
+                self.net_notice(&format!(
+                    "MAP65: {mhz:.3} MHz ±48 kHz is outside what the receiver covers — \
+                     I/Q output paused"
+                ));
+            }
+            return;
+        };
+        lane.out_of_reach = false;
+        if lane.center_hz != Some(center) {
+            debug!(center, "MAP65 window placed");
+            lane.center_hz = Some(center);
+            lane.udp.restart();
+        }
+        if lane.ddc.as_ref().is_none_or(|(rate, _)| *rate != dev_rate) {
+            lane.ddc = Some((dev_rate, ExactDdc::new(dev_rate, sdroxide_wsjtx::map65::RATE_HZ)));
+            lane.udp.restart();
+        }
+        let Some((_, ddc)) = lane.ddc.as_mut() else { return };
+        ddc.set_offset_hz(center - dev_center);
+        lane.buf.clear();
+        ddc.process(iq, &mut lane.buf);
+        let scale = 32_768.0 * 10f32.powf(cfg.gain_db / 20.0);
+        lane.udp.send(lane.buf.iter().map(|z| (z.re, z.im)), center / 1e6, scale);
+    }
+
     /// Start, retarget or stop the WSJT-X UDP broadcast to match its config.
     fn sync_wsjtx(&mut self) {
         // The N1MM broadcast rides the same configuration and the same call
@@ -7734,6 +7873,7 @@ impl Engine {
         // them that could be forgotten. The decoded-CW output likewise.
         self.sync_n1mm();
         self.sync_cw_text();
+        self.sync_map65();
         let want = self.wsjtx_cfg.enabled;
         let same = self
             .wsjtx
@@ -23053,7 +23193,7 @@ fn pool_window_to_frame(
 
 #[cfg(test)]
 mod skim_window_tests {
-    use super::{SKIM_TARGET_HZ, skim_center_for};
+    use super::{SKIM_TARGET_HZ, map65_center_for, skim_center_for};
 
     /// An RX-888 handed the whole half-spectrum: 32.4 MHz of it, centred on
     /// 16.2 MHz because that is the only place a window that wide can sit.
@@ -23181,6 +23321,31 @@ mod skim_window_tests {
         let cur = 14_050_000.0;
         let view = Some((88_000_000.0, 88_200_000.0));
         assert_eq!(skim_center_for(view, 88_100_000.0, WIDE_CENTER, WIDE, WIN, Some(cur)), cur);
+    }
+
+    /// MAP65 is told its centre in whole kHz, holds it while the dial moves
+    /// about inside, and is sent nothing that is not covered.
+    #[test]
+    fn the_map65_window_sits_on_whole_kilohertz_and_holds_still() {
+        const DEV: f64 = 144_300_000.0;
+        const FS: f64 = 768_000.0;
+        let auto = |dial, cur| map65_center_for(0, dial, DEV, FS, cur);
+        assert_eq!(auto(144_125_400.0, None), Some(144_125_000.0));
+        assert_eq!(auto(144_160_000.0, Some(144_125_000.0)), Some(144_125_000.0), "held");
+        assert_eq!(auto(144_170_000.0, Some(144_125_000.0)), Some(144_170_000.0), "moved");
+        // Tuned to the end of the span, the window stops where the I/Q does.
+        assert_eq!(auto(143_920_000.0, None), Some(DEV - (FS - 96_000.0) / 2.0));
+
+        let fixed = |khz, center, fs| map65_center_for(khz, 144_300_000.0, center, fs, None);
+        assert_eq!(fixed(144_125, DEV, FS), Some(144_125_000.0), "wherever the dial is");
+        assert_eq!(fixed(432_065, DEV, FS), None);
+        // A stream no wider than the window can only be sent where it is.
+        assert_eq!(fixed(144_125, 144_125_300.0, 96_000.0), Some(144_125_000.0));
+        assert_eq!(fixed(144_125, 144_130_000.0, 96_000.0), None);
+        assert_eq!(
+            map65_center_for(0, 14_400_000.0, 14_409_700.0, 48_000.0, None),
+            Some(14_410_000.0)
+        );
     }
 }
 

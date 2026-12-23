@@ -35,6 +35,10 @@ pub struct WsjtxConfig {
     /// Appended, as the wire requires.
     #[serde(default)]
     pub cw_text: CwTextConfig,
+    /// 96 kHz of I/Q for MAP65 and QMAP (issue #1065). Output only and over
+    /// UDP like the rest of this page. Appended, as the wire requires.
+    #[serde(default)]
+    pub map65: Map65Config,
 }
 
 impl Default for WsjtxConfig {
@@ -46,6 +50,7 @@ impl Default for WsjtxConfig {
             id: "WSJT-X".into(),
             n1mm: N1mmConfig::default(),
             cw_text: CwTextConfig::default(),
+            map65: Map65Config::default(),
         }
     }
 }
@@ -134,6 +139,47 @@ impl Default for CwTextConfig {
 impl CwTextConfig {
     /// The destination as the sender spells it — trimmed, and 127.0.0.1 for a
     /// blank host — so the engine rebuilds the socket only on a real change.
+    pub fn addr(&self) -> String {
+        let host = self.host.trim();
+        format!("{}:{}", if host.is_empty() { "127.0.0.1" } else { host }, self.port)
+    }
+}
+
+/// I/Q for MAP65 and QMAP, the wideband JT65/Q65 decoders used for EME, in the
+/// Linrad "timf2" network format both read (issue #1065).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Map65Config {
+    /// Off by default, for the reason [`WsjtxConfig::enabled`] gives.
+    pub enabled: bool,
+    /// Where to send. `127.0.0.1` reaches a decoder on this machine.
+    pub host: String,
+    /// 50004: MAP65's and QMAP's own default, and the port Linrad sends timf2
+    /// on (its base port 50000 plus 4).
+    pub port: u16,
+    /// Centre of the 96 kHz window, in kHz; 0 follows the dial. Whole kHz
+    /// because MAP65 rounds the centre it is told to one, and would report
+    /// every signal off by the remainder.
+    pub center_khz: u32,
+    /// Level trim, dB. At 0 a full-scale signal is 32768, the 16-bit scale
+    /// MAP65 thinks in; its manual asks for about 30 dB of receiver noise.
+    pub gain_db: f32,
+}
+
+impl Default for Map65Config {
+    fn default() -> Self {
+        Map65Config {
+            enabled: false,
+            host: "127.0.0.1".into(),
+            port: 50_004,
+            center_khz: 0,
+            gain_db: 0.0,
+        }
+    }
+}
+
+impl Map65Config {
+    /// The destination as the sender spells it — see [`CwTextConfig::addr`].
     pub fn addr(&self) -> String {
         let host = self.host.trim();
         format!("{}:{}", if host.is_empty() { "127.0.0.1" } else { host }, self.port)

@@ -1093,6 +1093,13 @@ sdroxide's dial follows. That path is control only: no audio,
 no IQ, and it does not key the transmitter. If 590Ctrl is already listening on
 50001, leave sdroxide's own server off or move it to another port.
 
+## I/Q for MAP65 and QMAP
+
+For EME, sdroxide can feed a 96 kHz slice of the band straight to **MAP65** or
+**QMAP** over UDP in the Linrad (*timf2*) format, with no virtual sound card.
+Switch it on under **I/Q for MAP65 and QMAP** on the WSJT-X UDP page of the
+settings; the default port, 50004, is theirs.
+
 ## Built-in Hamlib rigctld server
 
 Most amateur software reaches a radio through **Hamlib**, over the network

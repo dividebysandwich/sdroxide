@@ -1889,7 +1889,12 @@ use sdroxide_types::{
 /// the client/server link; the HPSDR fields are appended after `oc_table`
 /// because postcard encodes struct fields positionally, so a v246 peer reads
 /// the meters and the radio configuration out of step.
-pub const PROTO_VERSION: u16 = 247;
+///
+/// v248: I/Q for MAP65 (issue #1065). [`sdroxide_types::WsjtxConfig`] gains
+/// `map65` ([`sdroxide_types::Map65Config`]) on its tail. It rides
+/// `Command::SetWsjtxConfig` and `StationConfig` whole, so a v247 peer reads
+/// both out of step.
+pub const PROTO_VERSION: u16 = 248;
 const VERSION_BYTE: u8 = 0x13;
 
 #[derive(Debug, thiserror::Error)]

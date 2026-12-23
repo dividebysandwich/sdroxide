@@ -15533,6 +15533,33 @@ copy; two radios sending to one port arrive interleaved.
 It sends only while the radio is in CW with the panel decoding; the skimmer's
 spots are not part of it.
 
+**I/Q for MAP65 and QMAP**, also on this page with its own switch, sends a
+96 kHz slice of the band to **MAP65** or **QMAP**, the wideband decoders EME
+(moonbounce) operators use to copy every JT65 and Q65 signal in it at once. It
+uses Linrad's network format (*timf2*), which both programs read directly, so no
+virtual sound card is needed.
+
+- **Send to** — `127.0.0.1` for this machine; a LAN address for another one.
+  Over a network, use a cable: the stream is about 6 Mbit/s, and a lost
+  packet is not sent again.
+- **Port** — 50004, the default of both programs. If yours is set to another
+  port, 50003 for example, enter that one here.
+- **Centre** — the middle of the window, in kHz, such as 144125. The window
+  then stays there wherever you tune; if the receiver's span does not cover it,
+  a message says so and sending pauses until it does. **follow dial** (0) places
+  the window around the dial and moves it only when the dial comes within
+  8 kHz of its edge.
+- **Level** — adjust until the decoder shows about 30 dB of receiver noise with
+  no signals.
+
+In MAP65 or QMAP, select **network** input and a 96 kHz sample rate. Both
+programs time signals by their own computer's clock, so keep that synchronised.
+
+It needs a radio that delivers I/Q. One that delivers only audio, such as a
+transceiver on a sound card, has nothing to send. A receiver running below
+96 kHz fills only the middle of the window. One polarisation is sent; MAP65's
+dual-polarisation (*xpol*) input is not supported.
+
 #### 6.8.4 Mode-S Beast output (ADS-B)
 
 Below the TCI server. Serves every ADS-B frame this receiver decodes in the
@@ -18123,7 +18150,7 @@ and not the station's.
 | `winlink/` | directory | The Winlink mailbox: `inbox/`, `outbox/`, `sent/` and `archive/`, one `.b2f` file per message holding it exactly as it rides the wire ([§11](#11-winlink-radio-email)). The account settings live in `net.json`, password included, in plaintext. |
 | `tciserver.json` | JSON | Built-in TCI server: enabled, bind address, port, advertised device name, whether clients may transmit, and the client limit. Also the outbound TCI Client: whether it dials another TCI server (590Ctrl) and that server's `host:port`. The client sends and follows the VFO only. |
 | `rigctld.json` | JSON | Built-in Hamlib rigctld server: enabled, bind address, port, reported rig name, whether clients may transmit, and the client limit. |
-| `wsjtx.json` | JSON | WSJT-X UDP broadcast: enabled, destination host and port, and the name clients see. |
+| `wsjtx.json` | JSON | WSJT-X UDP broadcast: enabled, destination host and port, and the name clients see. Also the N1MM+, decoded-CW and MAP65 I/Q outputs. |
 | `scanner.json` | JSON | The scanner: memories or a range, the range and channel step, the level that counts as busy, the dwell, how it resumes, and which memories to skip. |
 | `renderer-fallback.txt` | text | Written only when a panic came from the graphics driver: the next start renders through OpenGL and says so. Delete it to go back to the default renderer ([14](#14-troubleshooting)). |
 | `skimmer.json` | JSON | Skimmers: which of CW / PSK / RTTY run, and each one's spot squelch in dB. Restored at startup; a narrowband (audio-mode) radio still forces them off without disturbing what you picked. |
