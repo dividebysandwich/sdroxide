@@ -2294,6 +2294,7 @@ topbar-mode-tab-broadcast = Radiodifusión
 topbar-mode-tab-keyboard = Teclado
 topbar-mode-tab-weak = Señal débil
 topbar-mode-tab-utility = Servicios
+topbar-mode-tab-all = Todos
 topbar-mode-legend-tx = transmite
 topbar-mode-legend-rx = solo recepción
 topbar-digi-image = Imagen

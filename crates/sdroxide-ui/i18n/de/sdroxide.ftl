@@ -2398,6 +2398,7 @@ topbar-mode-tab-broadcast = Rundfunk
 topbar-mode-tab-keyboard = Tastatur
 topbar-mode-tab-weak = Schwachsignal
 topbar-mode-tab-utility = Dienste
+topbar-mode-tab-all = Alle
 topbar-mode-legend-tx = sendet
 topbar-mode-legend-rx = nur Empfang
 topbar-digi-image = Bild

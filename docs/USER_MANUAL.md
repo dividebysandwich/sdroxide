@@ -418,12 +418,14 @@ popup with three sections:
   [§3.1](#31-general-considerations).
 - **MODE:** every mode, sorted onto seven tabs, one tab showing at a time. The
   popup opens on the tab of the mode you are in; a tab you pick stays until the
-  mode changes.
+  mode changes. An eighth tab, **All**, shows every mode at once under the
+  other tabs' names; once picked it stays, across mode changes and restarts,
+  until you pick another tab. A phone has no room for it.
 
   | Tab | Modes |
   |---|---|
-  | **Voice** | LSB, USB, CW, AM, SAM, SAM-MRC, NFM, DSB, ISB, RADE |
-  | **Broadcast** | WFM, DRM, HD RADIO, SPEC |
+  | **Voice / CW** | LSB, USB, CW, AM, SAM, SAM-MRC, NFM, DSB, ISB, RADE |
+  | **Broadcast** | AM, SAM, SAM-MRC, WFM, DRM, HD RADIO, SPEC |
   | **Keyboard** | PSK, RTTY, RTTY-FM, OLIVIA, CONTESTIA, THOR, DOMINOEX, MFSK, MT63, FSQ, JTTY, HELL, ATCHAT |
   | **Weak signal** | FT8, FT4, FT2, JS8, WSPR, PI4, FST4, Q65, JT65, JT9, MSK144, FSK441 |
   | **Image** | SSTV, SSTV-FM, RIFP, RFPAINT |
@@ -4302,8 +4304,8 @@ after:
 
 | Tab | Group | Modes |
 |---|---|---|
-| **Voice** | | LSB, USB, CW, AM, SAM, NFM, DSB, ISB, RADE |
-| **Broadcast** | | WFM, DRM, HD RADIO, SPEC |
+| **Voice / CW** | | LSB, USB, CW, AM, SAM, NFM, DSB, ISB, RADE |
+| **Broadcast** | | AM, SAM, WFM, DRM, HD RADIO, SPEC |
 | **Keyboard** — conversation at typing speed | | PSK, RTTY, RTTY-FM, OLIVIA, CONTESTIA, THOR, DOMINOEX, MFSK, MT63, FSQ, JTTY, HELL, ATCHAT |
 | **Weak signal** — fixed messages in timed slots | | FT8, FT4, FT2, JS8, WSPR, PI4, FST4, Q65, JT65, JT9, MSK144, FSK441 |
 | **Image** | | SSTV, SSTV-FM, RIFP, RFPAINT |

@@ -2275,6 +2275,7 @@ topbar-mode-tab-broadcast = 放送
 topbar-mode-tab-keyboard = キーボード
 topbar-mode-tab-weak = 微弱信号
 topbar-mode-tab-utility = ユーティリティ
+topbar-mode-tab-all = すべて
 topbar-mode-legend-tx = 送信可
 topbar-mode-legend-rx = 受信のみ
 topbar-digi-image = 画像

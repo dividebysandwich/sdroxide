@@ -2295,6 +2295,7 @@ topbar-mode-tab-broadcast = Omroep
 topbar-mode-tab-keyboard = Toetsenbord
 topbar-mode-tab-weak = Zwakke signalen
 topbar-mode-tab-utility = Diensten
+topbar-mode-tab-all = Alle
 topbar-mode-legend-tx = zendt
 topbar-mode-legend-rx = alleen ontvangst
 topbar-digi-image = Beeld

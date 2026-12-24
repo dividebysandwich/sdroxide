@@ -2300,6 +2300,7 @@ topbar-mode-tab-broadcast = Вещание
 topbar-mode-tab-keyboard = Клавиатура
 topbar-mode-tab-weak = Слабый сигнал
 topbar-mode-tab-utility = Службы
+topbar-mode-tab-all = Все
 topbar-mode-legend-tx = передаёт
 topbar-mode-legend-rx = только приём
 topbar-digi-image = Изображение

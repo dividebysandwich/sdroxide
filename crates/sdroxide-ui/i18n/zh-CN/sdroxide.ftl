@@ -2272,6 +2272,7 @@ topbar-mode-tab-broadcast = 广播
 topbar-mode-tab-keyboard = 键盘
 topbar-mode-tab-weak = 弱信号
 topbar-mode-tab-utility = 业务
+topbar-mode-tab-all = 全部
 topbar-mode-legend-tx = 可发射
 topbar-mode-legend-rx = 仅接收
 topbar-digi-image = 图像

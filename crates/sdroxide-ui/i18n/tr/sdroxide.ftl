@@ -2294,6 +2294,7 @@ topbar-mode-tab-broadcast = Yayın
 topbar-mode-tab-keyboard = Klavye
 topbar-mode-tab-weak = Zayıf sinyal
 topbar-mode-tab-utility = Hizmetler
+topbar-mode-tab-all = Tümü
 topbar-mode-legend-tx = gönderir
 topbar-mode-legend-rx = yalnızca alım
 topbar-digi-image = Görüntü

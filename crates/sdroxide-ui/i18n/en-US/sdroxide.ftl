@@ -2480,6 +2480,7 @@ topbar-mode-tab-broadcast = Broadcast
 topbar-mode-tab-keyboard = Keyboard
 topbar-mode-tab-weak = Weak signal
 topbar-mode-tab-utility = Utility
+topbar-mode-tab-all = All
 topbar-mode-legend-tx = transmits
 topbar-mode-legend-rx = receive only
 # Small headings in the band/mode menu: MODE tabs and the groups inside them.

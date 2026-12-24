@@ -285,6 +285,10 @@ pub struct ViewState {
     //      auf der SDR-Map".
     #[serde(default)]
     pub spots_map_cities_off: bool,
+    /// The band/mode menu shows every mode at once rather than one tab of
+    /// them.
+    #[serde(default)]
+    pub all_modes: bool,
     /// Fraction of the FT8/FT4 layout height used by the operating panel (the
     /// decode list + QSO area); the rest is the waterfall. User-draggable.
     pub digi_panel_fraction: f32,
@@ -832,6 +836,7 @@ impl Default for ViewState {
             spots_map: false,
             spots_map_names_off: false,
             spots_map_cities_off: false,
+            all_modes: false,
             digi_panel_fraction: 0.46,
             digi_split_fraction: 0.52,
             js8_split_fraction: js8_split_default(),
