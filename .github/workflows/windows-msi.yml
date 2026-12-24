@@ -105,20 +105,20 @@ jobs:
       - name: Set up MSYS2
         uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
           install: >-
             base-devel
-            mingw-w64-x86_64-toolchain
-            mingw-w64-x86_64-cmake
-            mingw-w64-x86_64-clang
+            mingw-w64-ucrt-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-clang
             autoconf
             automake
             libtool
       - name: Use the MSYS2 toolchain
         run: |
           echo "CARGO_BUILD_TARGET=x86_64-pc-windows-gnu" >> "$GITHUB_ENV"
-          echo "D:/a/_temp/msys64/mingw64/bin" >> "$GITHUB_PATH"
+          echo "D:/a/_temp/msys64/ucrt64/bin" >> "$GITHUB_PATH"
           echo "D:/a/_temp/msys64/usr/bin" >> "$GITHUB_PATH"
 
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
@@ -126,7 +126,7 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: windows-x86_64-cat
+          key: windows-x86_64-cat-ucrt
 
       # The embed-web feature bakes these files into the binary via rust-embed.
       - name: Fetch web client

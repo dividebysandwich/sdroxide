@@ -332,7 +332,9 @@ jobs:
           targets: ${{ runner.os == 'Windows' && 'x86_64-pc-windows-gnu' || '' }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: ${{ matrix.label }}-${{ matrix.variant }}
+          # The Windows key names the C runtime: C libraries compiled for another
+          # one must not be linked into this build.
+          key: ${{ matrix.label }}-${{ matrix.variant }}${{ runner.os == 'Windows' && '-ucrt' || '' }}
 
       # Every build, not only -compat: it costs nothing, and it keeps the
       # checkout's path out of the regular binaries too. The -compat, macOS and

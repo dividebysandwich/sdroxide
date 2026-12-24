@@ -167,7 +167,7 @@ GitHub, the fork workflow above is the more reliable check.
 
 Windows is easiest through the fork workflow. To build by hand, set up MSYS2
 with the packages listed in the release's `.buildinfo`, then run the same two
-scripts from its MINGW64 shell.
+scripts from its UCRT64 shell (MINGW64 for v1.8.1 and older).
 
 ## When it differs
 

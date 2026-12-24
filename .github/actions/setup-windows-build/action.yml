@@ -12,6 +12,11 @@ description: >-
 # makefile and cannot hit the MSYS `make` trap that an absolute path in a rule
 # line sets off.
 #
+# The environment is UCRT64: MSYS2 has been dropping packages from MINGW64
+# since October 2026. The difference is the C runtime the program loads, which
+# is Windows' own ucrtbase.dll (part of Windows 10 and 11) instead of the old
+# msvcrt.dll. The Rust target is the same for both.
+#
 # What pins the toolchain: setup-msys2 is referenced by commit, and each of its
 # releases installs one fixed MSYS2 release (v2.33.0: the 2026-09-27 one, whose
 # SHA-256 it checks). With `update: false` nothing is upgraded, and the
@@ -30,13 +35,13 @@ runs:
     - id: msys2
       uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2.33.0
       with:
-        msystem: MINGW64
+        msystem: UCRT64
         update: false
         install: >-
           base-devel
-          mingw-w64-x86_64-toolchain
-          mingw-w64-x86_64-cmake
-          mingw-w64-x86_64-clang
+          mingw-w64-ucrt-x86_64-toolchain
+          mingw-w64-ucrt-x86_64-cmake
+          mingw-w64-ucrt-x86_64-clang
           autoconf
           automake
           libtool
@@ -52,7 +57,7 @@ runs:
       run: |
         loc=$(cygpath -m "$MSYS2_LOCATION")
         echo "CARGO_BUILD_TARGET=x86_64-pc-windows-gnu" >> "$GITHUB_ENV"
-        echo "$loc/mingw64/bin" >> "$GITHUB_PATH"
+        echo "$loc/ucrt64/bin" >> "$GITHUB_PATH"
         echo "$loc/usr/bin" >> "$GITHUB_PATH"
     # What the pin installed, by exact version, for the release's .buildinfo.
     # From MSYS2's own shell: pacman belongs to that runtime, not Git Bash's.
