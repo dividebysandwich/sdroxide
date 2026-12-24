@@ -34,6 +34,10 @@ pub struct LocalController {
     /// broken. Only a stream that ran and then failed is retried; a device
     /// that never opened is the operator's to pick again.
     mic_retry_at: Option<std::time::Instant>,
+    /// Whether the microphone has been asked for in this session. Startup does
+    /// not for a radio that cannot transmit, and "no radio" is one — so the
+    /// first radio that can asks for it here (issue #707).
+    mic_wanted: bool,
     /// Currently selected device names; `None` = system default.
     out_name: Option<String>,
     in_name: Option<String>,
@@ -73,6 +77,7 @@ impl LocalController {
             thread: handles.thread.take(),
             audio_out,
             mic_in: None,
+            mic_wanted: pending_mic.is_some(),
             pending_mic,
             mic_retry_at: None,
             out_name,
@@ -99,6 +104,18 @@ impl LocalController {
                 debug!("microphone still unavailable ({e}); trying again shortly");
             }
             Err(e) => warn!("no microphone ({e}); TX carries silence"),
+        }
+    }
+
+    /// Open the microphone when a radio that can transmit turns up in a session
+    /// that started without one: switched on, picked, or found on a retry.
+    /// Once only — after that a microphone that is not there is the operator's
+    /// to pick again.
+    fn open_mic_for(&mut self, caps: &sdroxide_types::DeviceCaps) {
+        if !self.mic_wanted && caps.is_transmit_capable() {
+            self.mic_wanted = true;
+            self.pending_mic =
+                Some(sdroxide_audio::start_input_background(self.in_name.clone(), 48_000));
         }
     }
 
@@ -158,6 +175,9 @@ impl RadioController for LocalController {
     fn poll_event(&mut self) -> Option<RadioEvent> {
         self.poll_pending_mic();
         if let Ok(ev) = self.event_rx.try_recv() {
+            if let RadioEvent::Capabilities(c) | RadioEvent::CapabilitiesUpdated(c) = &ev {
+                self.open_mic_for(c);
+            }
             return Some(ev);
         }
         if self.spectrum.update() {
@@ -216,6 +236,7 @@ impl RadioController for LocalController {
             // this one.
             self.mic_in = None;
             self.mic_retry_at = None;
+            self.mic_wanted = true;
             let _ = self.swap_tx.send(EngineSwap::Input(None));
             self.pending_mic = Some(sdroxide_audio::start_input_background(name.clone(), 48_000));
             self.in_name = name;
