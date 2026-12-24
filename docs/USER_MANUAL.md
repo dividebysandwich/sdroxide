@@ -432,7 +432,7 @@ popup with three sections:
   | **Data** | DIGU, DIGL, PACKET, PACKET-HF, APRS, MERCURY, DATA2G |
   | **Utility** | *Aviation* (ADS-B, VDL2, ACARS, HFDL), *Sea* (AIS, NAVTEX, WEFAX) and *Probes* (ISM, RADIOSONDES, SAT, WEATHER SATELLITES, QO-100), whose chips open their windows directly |
 
-  **SAM-MRC**, the chip behind **SAM** on the **Voice** tab, is SAM with
+  **SAM-MRC**, the chip behind **SAM** on the **Voice / CW** tab, is SAM with
   MRC on. MRC stands for maximal-ratio combining, a diversity
   combiner from the literature: Kahn (1954) weighted each receiving branch
   by its signal-to-noise ratio, and Brennan (1959) gave the method its
