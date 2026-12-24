@@ -1804,8 +1804,6 @@ impl SdroxideApp {
                 self.set_map_relief(self.ui_settings.map_relief);
             }
             persist_ui_settings(&self.ui_settings);
-            // The channel plans follow on this frame, like the region below.
-            crate::widgets::channels::set_country(self.ui_settings.country);
         }
         if &speech_edit != self.speech.settings() {
             // Live too: rate and volume reach the running worker, and only a
@@ -2035,14 +2033,15 @@ impl SdroxideApp {
                         ui.label(tr!("settings-country"));
                         let fixed = |c: Country| match c {
                             Country::Germany => tr!("settings-country-germany"),
+                            Country::Austria => tr!("settings-country-austria"),
                             Country::Off | Country::System => tr!("settings-country-off"),
                         };
-                        // "Like this computer" names what it comes to, so the
+                        // "By callsign" names what it comes to, so the
                         // operator sees which plans that is without picking.
                         let name = |c: Country| match c {
                             Country::System => tr!(
                                 "settings-country-system",
-                                country = fixed(resolve(Country::System))
+                                country = fixed(resolve(Country::System, &io.digi_edit.my_call))
                             ),
                             c => fixed(c),
                         };

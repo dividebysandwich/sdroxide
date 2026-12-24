@@ -258,6 +258,13 @@ impl eframe::App for SdroxideApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let now = ctx.input(|i| i.time);
+        // The channel plans follow the callsign, which arrives with the
+        // station and may change in the settings.
+        {
+            let live = self.digi_status.as_ref().map(|s| s.config.my_call.as_str());
+            let call = live.filter(|c| !c.is_empty()).unwrap_or(&self.digi_cfg_edit.my_call);
+            crate::widgets::channels::set_country(self.ui_settings.country, call);
+        }
         // The rate every animation in the tree paces itself to. Published here,
         // before anything draws, so a change in Settings → UI reaches the
         // needle and the waterfall on the same frame it reaches the scheduler.

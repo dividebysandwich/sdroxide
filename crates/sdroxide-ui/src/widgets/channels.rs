@@ -2,15 +2,15 @@
 //! strip wherever a channelised licence-free service (CB, Freenet, PMR446) is
 //! in view. Which services and which channels is national law, so the
 //! country ([`Country`], set in Settings → General under the IARU region, by
-//! default the computer's own) chooses the plans; with none, nothing is drawn.
+//! default the callsign's) chooses the plans; with none, nothing is drawn.
 // Why: HDZ 2026-11-08: "können wir vorher testen, wie Markierungen sich auf
 //      dem normalen Wasserfall ausmachen würden" → tiles; HDZ 2026-11-09:
 //      "Freenet und PMR als Bandplan mit der Regions-Erklärung Deutschland in
 //      Preferences, wo der Locator ist … das Land steuert die CB-, Freenet-
 //      und PMR-Kanalraster".
 
-use std::sync::LazyLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{LazyLock, Mutex};
 
 use eframe::egui::{Color32, FontId, Painter, Rect, Stroke, pos2};
 pub use sdroxide_types::region::Country;
@@ -18,26 +18,41 @@ pub use sdroxide_types::region::Country;
 use crate::view::ViewState;
 
 /// The country the plans are drawn for, resolved — never
-/// [`Country::System`]. One flag while Germany is the only country with
-/// plans; process-wide like the IARU region, because the band-plan strip
-/// that reads it has the view and nothing of the settings.
-static GERMANY: AtomicBool = AtomicBool::new(false);
+/// [`Country::System`] — as its place in [`Country::ALL`]. Process-wide like
+/// the IARU region, because the band-plan strip that reads it has the view
+/// and nothing of the settings.
+static COUNTRY: AtomicUsize = AtomicUsize::new(OFF_AT);
+/// Where [`Country::Off`] stands in [`Country::ALL`].
+const OFF_AT: usize = 1;
 
-/// Adopt the `[ui]` setting. Called at startup and whenever the settings
-/// window changes it.
-pub fn set_country(c: Country) {
-    GERMANY.store(resolve(c) == Country::Germany, Ordering::Relaxed);
+/// Adopt the `[ui]` setting for a station signing `call`. Called every frame,
+/// since the callsign may arrive with the station or change in the settings.
+pub fn set_country(c: Country, call: &str) {
+    // The callsign lookup allocates; the answer only changes with these two.
+    static LAST: Mutex<Option<(Country, String)>> = Mutex::new(None);
+    let Ok(mut last) = LAST.lock() else { return };
+    if last.as_ref().is_some_and(|(k, s)| *k == c && s == call) {
+        return;
+    }
+    let to = resolve(c, call);
+    let at = Country::ALL.iter().position(|k| *k == to).unwrap_or(OFF_AT);
+    COUNTRY.store(at, Ordering::Relaxed);
+    *last = Some((c, call.to_string()));
 }
 
 /// The country the plans are drawn for.
 pub fn country() -> Country {
-    if GERMANY.load(Ordering::Relaxed) { Country::Germany } else { Country::Off }
+    Country::ALL.get(COUNTRY.load(Ordering::Relaxed)).copied().unwrap_or(Country::Off)
 }
 
-/// `c` with [`Country::System`] replaced by this computer's country.
-pub fn resolve(c: Country) -> Country {
+/// `c` with [`Country::System`] replaced by the country `call` belongs to, or
+/// by this computer's where there is no callsign to go by.
+///
+/// The callsign first because a computer's language is not where the station
+/// is: Austria's operators run German Windows as `de-DE` often enough (#995).
+pub fn resolve(c: Country, call: &str) -> Country {
     match c {
-        Country::System => *SYSTEM_COUNTRY,
+        Country::System => Country::from_callsign(call).unwrap_or(*SYSTEM_COUNTRY),
         other => other,
     }
 }
@@ -103,6 +118,12 @@ pub fn cb_de() -> Vec<Channel> {
     v
 }
 
+/// The 40 CEPT CB channels, ECC/DEC/(11)03: the first half of the German plan,
+/// without its data channels, which are national.
+pub fn cb_cept() -> Vec<Channel> {
+    cb_de().into_iter().take(40).map(|c| Channel { data: false, ..c }).collect()
+}
+
 /// Freenet (Germany), the six 12.5 kHz channels of BNetzA Vfg. 45/2025
 /// (analogue or digital; the 6.25 kHz digital-only channels between them are
 /// not drawn): 149.0250, 149.0375, 149.0500, 149.0875, 149.1000, 149.1125 MHz.
@@ -142,6 +163,9 @@ pub fn plans(country: Country) -> Vec<(Vec<Channel>, f64)> {
             (freenet(), FREENET_SPACING_HZ),
             (pmr446(), PMR446_SPACING_HZ),
         ],
+        Country::Austria => {
+            vec![(cb_cept(), CB_SPACING_HZ), (pmr446(), PMR446_SPACING_HZ)]
+        }
         // `System` is resolved before it gets here (see `resolve`).
         Country::Off | Country::System => Vec::new(),
     }
@@ -157,6 +181,7 @@ pub fn strip_blocks(country: Country) -> Vec<(f64, f64, &'static str)> {
             (149_018_750.0, 149_118_750.0, "Freenet"),
             (446_000_000.0, 446_200_000.0, "PMR446"),
         ],
+        Country::Austria => vec![(446_000_000.0, 446_200_000.0, "PMR446")],
         Country::Off | Country::System => Vec::new(),
     }
 }
@@ -293,13 +318,32 @@ mod tests {
         assert_eq!(from(&["de_DE@euro"]), Country::Germany);
         assert_eq!(from(&["en-DE"]), Country::Germany);
         assert_eq!(from(&["de", "de-DE"]), Country::Germany);
-        assert_eq!(from(&["de-AT"]), Country::Off);
+        assert_eq!(from(&["de-AT"]), Country::Austria);
         assert_eq!(from(&["en-US", "de-DE"]), Country::Off);
         assert_eq!(from(&["C"]), Country::Off);
         assert_eq!(from(&[]), Country::Off);
-        assert_eq!(resolve(Country::Germany), Country::Germany);
-        assert_eq!(resolve(Country::Off), Country::Off);
-        assert_ne!(resolve(Country::System), Country::System);
+        assert_ne!(resolve(Country::System, ""), Country::System);
+    }
+
+    /// The callsign says where the station is, whatever the computer is set
+    /// to; a country picked by hand stands against both (#995).
+    #[test]
+    fn the_callsign_comes_before_the_computer() {
+        assert_eq!(resolve(Country::System, "OE7OER"), Country::Austria);
+        assert_eq!(resolve(Country::System, "DL1ABC"), Country::Germany);
+        assert_eq!(resolve(Country::System, "PA3XYZ"), Country::Off);
+        assert_eq!(resolve(Country::Germany, "OE7OER"), Country::Germany);
+        assert_eq!(resolve(Country::Off, "OE7OER"), Country::Off);
+        assert_eq!(Country::ALL[OFF_AT], Country::Off);
+    }
+
+    /// Austria has the CEPT channels and none of Germany's own.
+    #[test]
+    fn austria_has_the_cept_plans_only() {
+        let p = plans(Country::Austria);
+        assert_eq!(p.iter().map(|(v, _)| v.len()).collect::<Vec<_>>(), [40, 16]);
+        assert!(p.iter().flat_map(|(v, _)| v).all(|c| !c.data));
+        assert_eq!(strip_blocks(Country::Austria).len(), 1);
     }
 
     #[test]

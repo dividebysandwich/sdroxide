@@ -161,8 +161,12 @@ pub enum Country {
     /// CB 1–80 (BNetzA Vfg. 21/2021), Freenet (Vfg. 45/2025), PMR446
     /// (ECC/DEC/(15)05).
     Germany,
-    /// Whatever country this computer (or browser) is set to: the region
-    /// part of its preferred locale. The default, and declared last because
+    /// The CEPT plans alone: CB 1–40 (ECC/DEC/(11)03) and PMR446
+    /// (ECC/DEC/(15)05).
+    Austria,
+    /// The station's country, by its callsign; without one, whatever country
+    /// this computer (or browser) is set to: the region part of its preferred
+    /// locale. The default, and declared last because
     /// serde's catch-all must be the final variant — a country this build
     /// does not know degrades to following the computer.
     #[default]
@@ -172,15 +176,28 @@ pub enum Country {
 
 impl Country {
     /// In the order the settings list them.
-    pub const ALL: [Country; 3] = [Country::System, Country::Off, Country::Germany];
+    pub const ALL: [Country; 4] =
+        [Country::System, Country::Off, Country::Austria, Country::Germany];
 
     /// The country an ISO 3166 region code stands for, as far as channel
     /// plans go: one this build carries plans for, or [`Country::Off`].
     pub fn from_region_code(code: &str) -> Country {
         match code.to_ascii_uppercase().as_str() {
             "DE" => Country::Germany,
+            "AT" => Country::Austria,
             _ => Country::Off,
         }
+    }
+
+    /// The country a callsign belongs to, in the same sense; `None` for a call
+    /// that names no country at all. A portable call counts for where it is
+    /// (`DL/OE7OER` is in Germany).
+    pub fn from_callsign(call: &str) -> Option<Country> {
+        Some(match crate::entity::resolve_callsign(call)?.primary_prefix {
+            "DL" => Country::Germany,
+            "OE" => Country::Austria,
+            _ => Country::Off,
+        })
     }
 }
 
@@ -208,6 +225,15 @@ mod tests {
         assert!(!Region::R2.in_mask(mask::R1) && !Region::R3.in_mask(mask::R1));
         assert!(Region::R2.in_mask(mask::R23) && Region::R3.in_mask(mask::R23));
         assert!(!Region::R1.in_mask(mask::R23));
+    }
+
+    #[test]
+    fn a_callsign_names_its_country() {
+        assert_eq!(Country::from_callsign("OE7OER"), Some(Country::Austria));
+        assert_eq!(Country::from_callsign("DL1ABC"), Some(Country::Germany));
+        assert_eq!(Country::from_callsign("DL/OE7OER"), Some(Country::Germany));
+        assert_eq!(Country::from_callsign("PA3XYZ"), Some(Country::Off));
+        assert_eq!(Country::from_callsign(""), None);
     }
 
     #[test]

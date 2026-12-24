@@ -1079,7 +1079,7 @@ pub struct UiSettings {
     pub quiet_off_radios: bool,
     /// Whose licence-free channel plans the waterfall marks — see
     /// [`Country`](crate::region::Country). This screen's preference: it
-    /// follows the computer's country unless the operator picks one.
+    /// follows the callsign's country unless the operator picks one.
     pub country: crate::region::Country,
     /// The UTC + local wall clock at the panadapter's top-right (#655).
     pub panadapter_clock: bool,
