@@ -13,3 +13,18 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+
+  # The Rust crates. A limit of 0 means no routine version pull requests; raise
+  # it to get them. The entry is here for the exclusion.
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    cooldown:
+      default-days: 7
+    # Dependabot looks up the "crates/*" of vendor/xng's workspace in our own
+    # crates/ and then asks for vendor/xng/crates/sdroxide-adsb/Cargo.toml and
+    # so on, which do not exist, and stops there (#1018).
+    exclude-paths:
+      - "vendor/xng/crates/sdroxide-*"
