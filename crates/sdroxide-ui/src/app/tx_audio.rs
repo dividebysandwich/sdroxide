@@ -267,9 +267,11 @@ impl SdroxideApp {
                         });
                     });
                 ui.separator();
-                let top = ui.cursor().top();
-                meter_strip(ui, &v, ui_state.meters.m);
-                let h = ui.min_rect().bottom() - top;
+                // The strip's own rect, not the window's: in a window of its
+                // own the latter reaches the bottom edge whatever is drawn, and
+                // the pages were squeezed to their minimum (#1049).
+                let strip = ui.scope(|ui| meter_strip(ui, &v, ui_state.meters.m));
+                let h = strip.response.rect.height();
                 ui.data_mut(|d| d.insert_temp(strip_id, h));
             },
         );

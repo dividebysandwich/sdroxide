@@ -139,8 +139,10 @@ fn detached_spec(module: DetachableModule) -> DetachedWindowSpec {
 /// only: a window saved on a display that is no longer there — a laptop taken
 /// off a second screen, a resolution or scaling change — would otherwise open
 /// where nothing can reach it. A negative x or y is a monitor to the left of or
-/// above the primary, a real place, and is left alone. `None` on Wayland, which
-/// gives a client no absolute position.
+/// above the primary, a real place, and is left alone — but a window hanging
+/// over the *top* edge of this one is brought down, because what is up there is
+/// its title bar and its first controls (#1049). `None` on Wayland, which gives
+/// a client no absolute position.
 #[cfg(not(target_arch = "wasm32"))]
 pub(in crate::app) fn detached_geometry(
     monitor: Option<egui::Vec2>,
@@ -164,7 +166,8 @@ pub(in crate::app) fn detached_geometry(
     let pos = seed.and_then(|s| s.pos).map(|[x, y]| {
         let max_x = (monitor.x - outer.x).max(0.0);
         let max_y = (monitor.y - crate::layout::DESKTOP_CHROME_H - outer.y).max(0.0);
-        egui::pos2(x.min(max_x), y.min(max_y))
+        let across_the_top = y < 0.0 && y + outer.y > 0.0 && x + outer.x > 0.0 && x < monitor.x;
+        egui::pos2(x.min(max_x), if across_the_top { 0.0 } else { y.min(max_y) })
     });
     (size, pos)
 }
@@ -1569,6 +1572,14 @@ mod tests {
         assert!(pos.x <= 1920.0 - 80.0 && pos.y <= 1080.0 - 60.0, "still off screen: {pos:?}");
         let (_, pos) = detached_geometry(monitor, seed(-1500.0, 100.0), [960.0, 540.0]);
         assert_eq!(pos, Some(egui::pos2(-1500.0, 100.0)), "a monitor to the left was undone");
+        // Its title bar over the top edge: down onto the screen. Wholly above
+        // it, or up there on the monitor to the left: another monitor.
+        let (_, pos) = detached_geometry(monitor, seed(400.0, -130.0), [960.0, 540.0]);
+        assert_eq!(pos, Some(egui::pos2(400.0, 0.0)));
+        let (_, pos) = detached_geometry(monitor, seed(400.0, -900.0), [960.0, 540.0]);
+        assert_eq!(pos, Some(egui::pos2(400.0, -900.0)));
+        let (_, pos) = detached_geometry(monitor, seed(-1500.0, -130.0), [960.0, 540.0]);
+        assert_eq!(pos, Some(egui::pos2(-1500.0, -130.0)));
     }
 
     /// A window saved low on the screen comes back up far enough that its whole
