@@ -11081,6 +11081,13 @@ impl Engine {
                     d.call_cq();
                 }
             }
+            // Our own call, heard back on a full-duplex station, is not a
+            // station to work: the exchange would be with ourselves.
+            DigiStartQso { from, .. } | DigiQueueAdd { from, .. }
+                if from.trim().eq_ignore_ascii_case(self.digi_config.my_call.trim()) =>
+            {
+                warn!("not starting a QSO with our own call {from}");
+            }
             DigiStartQso { from, grid, snr, audio_hz, wait_for_cq } => {
                 if let Some(d) = self.digi.as_mut() {
                     d.start_qso(from, grid, snr, audio_hz, wait_for_cq);
