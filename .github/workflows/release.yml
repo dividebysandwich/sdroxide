@@ -179,12 +179,13 @@ jobs:
       - name: Install trunk
         run: |
           # Checked against a pinned hash before it runs: trunk builds the web
-          # client every binary embeds. reproducible.yml reads the version from
-          # the URL below and carries the same hash.
+          # client every binary embeds. reproducible.yml reads both from the
+          # tag's versions.env.
+          . .github/versions.env
           mkdir -p "$HOME/.local/bin"
-          curl -sSfL https://github.com/trunk-rs/trunk/releases/download/v0.21.14/trunk-x86_64-unknown-linux-gnu.tar.gz \
+          curl -sSfL "https://github.com/trunk-rs/trunk/releases/download/v$TRUNK_VERSION/trunk-x86_64-unknown-linux-gnu.tar.gz" \
             -o trunk.tar.gz
-          echo "f2b4680cd239693a646a2795e4633c625328d7b2a044fbe749fa3a2fe9e7036b  trunk.tar.gz" | sha256sum -c -
+          echo "$TRUNK_SHA256  trunk.tar.gz" | sha256sum -c -
           tar -xzf trunk.tar.gz -C "$HOME/.local/bin"
           rm trunk.tar.gz
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
@@ -308,8 +309,9 @@ jobs:
       - name: Install SoapySDR (Windows)
         if: runner.os == 'Windows' && matrix.variant == 'soapy'
         run: |
-          curl -sSfL https://downloads.myriadrf.org/builds/PothosSDR/PothosSDR-2021.07.25-vc16-x64.exe -o pothossdr.exe
-          echo "705d962f578a9595a31d00e71ac68eb5ca951f3d3cb6091bf99bd13368960da9  pothossdr.exe" | sha256sum -c -
+          . .github/versions.env
+          curl -sSfL "https://downloads.myriadrf.org/builds/PothosSDR/PothosSDR-$POTHOSSDR_VERSION-x64.exe" -o pothossdr.exe
+          echo "$POTHOSSDR_SHA256  pothossdr.exe" | sha256sum -c -
           7z x -opothos -y pothossdr.exe > /dev/null
           echo "${{ github.workspace }}/pothos/bin" >> "$GITHUB_PATH"
 
@@ -527,7 +529,8 @@ jobs:
           packaging/reproducible-tar.sh "out/$PKG.tar.gz" stage sdroxide
           # Pinned for the same reason as the compiler; it also takes its file
           # times from SOURCE_DATE_EPOCH.
-          cargo install cargo-deb --locked --version 3.8.0
+          . .github/versions.env
+          cargo install cargo-deb --locked --version "$CARGO_DEB_VERSION"
           # The SoapySDR build uses the `soapysdr` deb variant (package
           # sdroxide-soapysdr, recommends the driver modules); the default build
           # uses the base metadata (package sdroxide, no SoapySDR recommendation).
@@ -605,16 +608,17 @@ jobs:
           # itself appimagetool downloads the runtime from type2-runtime's moving
           # "continuous" release, which is the first code that runs when a user
           # starts the AppImage; `--runtime-file` gives it a fixed one instead.
+          . .github/versions.env
           case "$ARCH" in
             x86_64)
-              TOOL_SHA=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
-              RUNTIME_SHA=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d ;;
+              TOOL_SHA=$APPIMAGETOOL_SHA256_X86_64
+              RUNTIME_SHA=$APPIMAGE_RUNTIME_SHA256_X86_64 ;;
             aarch64)
-              TOOL_SHA=f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158
-              RUNTIME_SHA=00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444 ;;
+              TOOL_SHA=$APPIMAGETOOL_SHA256_AARCH64
+              RUNTIME_SHA=$APPIMAGE_RUNTIME_SHA256_AARCH64 ;;
           esac
-          TOOL_URL=https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-$ARCH.AppImage
-          RUNTIME_URL=https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-$ARCH
+          TOOL_URL=https://github.com/AppImage/appimagetool/releases/download/$APPIMAGETOOL_VERSION/appimagetool-$ARCH.AppImage
+          RUNTIME_URL=https://github.com/AppImage/type2-runtime/releases/download/$APPIMAGE_RUNTIME_VERSION/runtime-$ARCH
           curl -sSfL "$TOOL_URL" -o appimagetool
           curl -sSfL "$RUNTIME_URL" -o appimage-runtime
           printf '%s  appimagetool\n%s  appimage-runtime\n' "$TOOL_SHA" "$RUNTIME_SHA" | sha256sum -c -
@@ -749,7 +753,8 @@ jobs:
           # the .zip, or against the files an administrative install
           # (`msiexec /a`) unpacks.
           if [[ "${{ matrix.variant }}" == "cat" ]]; then
-            dotnet tool install --global wix --version 5.0.2
+            . .github/versions.env
+            dotnet tool install --global wix --version "$WIX_VERSION"
             wix build packaging/windows/main.wxs -arch x64 \
               -d Version="$CARGO_VERSION" -d BinDir="$BIN_DIR" \
               -o "out/$PKG.msi"

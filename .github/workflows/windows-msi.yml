@@ -40,10 +40,11 @@ jobs:
           key: web-dist
       - name: Install trunk
         run: |
+          . .github/versions.env
           mkdir -p "$HOME/.local/bin"
-          curl -sSfL https://github.com/trunk-rs/trunk/releases/download/v0.21.14/trunk-x86_64-unknown-linux-gnu.tar.gz \
+          curl -sSfL "https://github.com/trunk-rs/trunk/releases/download/v$TRUNK_VERSION/trunk-x86_64-unknown-linux-gnu.tar.gz" \
             -o trunk.tar.gz
-          echo "f2b4680cd239693a646a2795e4633c625328d7b2a044fbe749fa3a2fe9e7036b  trunk.tar.gz" | sha256sum -c -
+          echo "$TRUNK_SHA256  trunk.tar.gz" | sha256sum -c -
           tar -xzf trunk.tar.gz -C "$HOME/.local/bin"
           rm trunk.tar.gz
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
@@ -174,7 +175,8 @@ jobs:
           # cargo write to a target-specific directory rather than
           # target/release.
           BIN_DIR="target/$CARGO_BUILD_TARGET/release"
-          dotnet tool install --global wix --version 5.0.2
+          . .github/versions.env
+          dotnet tool install --global wix --version "$WIX_VERSION"
           wix build packaging/windows/main.wxs -arch x64 \
             -d Version="$CARGO_VERSION" -d BinDir="$BIN_DIR" \
             -o "out/$PKG.msi"

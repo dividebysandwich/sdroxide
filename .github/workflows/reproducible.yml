@@ -134,14 +134,18 @@ jobs:
       # The version the tag's release.yml installs.
       - name: Install trunk
         run: |
-          trunk=$(grep -o 'trunk/releases/download/v[0-9.]*' .github/workflows/release.yml | head -n1 | sed 's|.*/v||')
-          # The hash of each trunk a release has used, so the download is
-          # checked before it runs. A tag with a version not listed here stops
-          # with a message naming it, rather than running an unchecked tool.
-          case "$trunk" in
-            0.21.14) sha=f2b4680cd239693a646a2795e4633c625328d7b2a044fbe749fa3a2fe9e7036b ;;
-            *) echo "::error::no pinned SHA-256 for trunk $trunk; add it to reproducible.yml"; exit 1 ;;
-          esac
+          if [[ -f .github/versions.env ]]; then
+            . .github/versions.env
+            trunk=$TRUNK_VERSION
+            sha=$TRUNK_SHA256
+          else
+            # A tag from before that file; they all used this one.
+            trunk=$(grep -o 'trunk/releases/download/v[0-9.]*' .github/workflows/release.yml | head -n1 | sed 's|.*/v||')
+            case "$trunk" in
+              0.21.14) sha=f2b4680cd239693a646a2795e4633c625328d7b2a044fbe749fa3a2fe9e7036b ;;
+              *) echo "::error::no pinned SHA-256 for trunk $trunk"; exit 1 ;;
+            esac
+          fi
           mkdir -p "$HOME/.local/bin"
           curl -sSfL "https://github.com/trunk-rs/trunk/releases/download/v$trunk/trunk-x86_64-unknown-linux-gnu.tar.gz" \
             -o trunk.tar.gz

@@ -152,7 +152,7 @@ export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer   # instead
 brew install cmake autoconf automake libtool
 rustup toolchain install 1.98.1 --target wasm32-unknown-unknown       # RUST_TOOLCHAIN
 export RUSTUP_TOOLCHAIN=1.98.1
-# trunk, the version release.yml downloads (0.21.14):
+# trunk, the version in .github/versions.env (0.21.14):
 #   https://github.com/trunk-rs/trunk/releases
 packaging/rebuild-release.sh
 packaging/verify-release.sh v1.8.0 macos-aarch64=target/rebuild/sdroxide web=crates/sdroxide-web/dist
