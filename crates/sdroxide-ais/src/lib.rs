@@ -13,12 +13,14 @@
 //!                                                            ▼
 //!                                              vessel table ◀── track::Tracker
 //!
-//!  ChannelRx: Gate ─▶ Demod ─▶ slice ─▶ hdlc::Deframer ─▶ message::parse
+//!  ChannelRx: Gate ─▶ Demod ─▶ slice ─▶ hdlc::Deframer ─┬▶ message::parse
+//!             Coherent ─────────────▶ hdlc::Deframer ───┘
 //! ```
 //!
 //! [`plan`] says where the channels are and how far the stream may be
 //! decimated; [`gate`] turns a running channel into discrete slots; [`demod`]
-//! measures each slot's bit timing and slices it; [`hdlc`] finds the frame and
+//! measures each slot's bit timing and slices it; [`coherent`] reads the ones
+//! too weak for either; [`hdlc`] finds the frame and
 //! decides whether to believe it; [`message`] says what a believed one
 //! contains; [`sixbit`] reads its text and writes the `!AIVDM` sentence;
 //! [`track`] folds everything into one entry per ship. `controller` wraps the
@@ -41,7 +43,8 @@
 //! Every layer is tested against a transmitter built independently from the
 //! same standard ([`tx`]), so the framing, the timing recovery, the check
 //! sequence and the field offsets all round-trip — including on a receiver four
-//! kilohertz off frequency, and with two ships in adjacent slots.
+//! kilohertz off frequency, with two ships in adjacent slots, and with ships
+//! weaker than the slot gate can see.
 //!
 //! What that cannot prove is that the *standard* was read correctly: a field
 //! offset wrong in the same way in both halves agrees with itself. **No part of
@@ -67,6 +70,7 @@
 //! channel 2 kHz from the centre of the other. See [`plan::channel_decimation`].
 
 pub mod channel;
+pub mod coherent;
 mod controller;
 pub mod demod;
 pub mod gate;

@@ -3,8 +3,13 @@
 //! ```text
 //!  baseband ─▶ RxFilter ─▶ Gate ─▶ Demod::prepare ─▶ slice at a phase ─▶ Deframer ─▶ parse
 //!               ±9 kHz                    │                   ▲              │
-//!                                         └── timing, level ──┘         data field
+//!                    │                    └── timing, level ──┘         data field
+//!                    └─▶ Coherent ─────────────────────────────────────────▶ parse
 //! ```
+//!
+//! Two receivers on the one filter: the gated discriminator, and
+//! [`crate::coherent`], which hears the ships that are too weak for it. What
+//! both decode is reported once.
 //!
 //! The receive filter is ahead of the gate rather than behind it, which is
 //! [`crate::demod`]'s note to make: it is what stops one channel's gate opening
@@ -42,8 +47,11 @@
 //! a flag-delimited, octet-aligned run is not something a wrong sampling
 //! instant arrives at.
 
+use std::collections::VecDeque;
+
 use sdroxide_dsp::Complex32;
 
+use crate::coherent::{Coherent, Frame};
 use crate::demod::{Demod, RxFilter};
 use crate::gate::{Burst, Gate};
 use crate::hdlc::{Deframer, Reject};
@@ -90,12 +98,28 @@ pub struct Counters {
 }
 
 /// One channel's receiver.
+/// How long the same data field is the same transmission. The two receivers
+/// finish with one within a slot or two of each other; a ship does not repeat
+/// itself in under two seconds.
+const SAME_S: f64 = 0.25;
+
 pub struct ChannelRx {
     center_hz: f64,
     channel: char,
     filter: RxFilter,
     gate: Gate,
     demod: Demod,
+    coherent: Coherent,
+    /// Data fields decoded within the last [`SAME_S`] seconds, and the sample
+    /// each was decoded at, so the second receiver to read a transmission does
+    /// not report it again.
+    recent: VecDeque<(Vec<bool>, u64)>,
+    /// Samples seen.
+    now: u64,
+    same_samples: u64,
+    /// Transmissions only the coherent receiver heard: the gate never opened on
+    /// them, so its count does not have them.
+    ungated: u64,
     counters: Counters,
 
     /// Smoothed frequency offset of the transmissions that decoded here.
@@ -109,6 +133,7 @@ pub struct ChannelRx {
     bursts: Vec<Burst>,
     levels: Vec<bool>,
     frames: Vec<Vec<bool>>,
+    weak: Vec<Frame>,
 }
 
 impl ChannelRx {
@@ -119,12 +144,18 @@ impl ChannelRx {
             filter: RxFilter::new(rate_hz),
             gate: Gate::new(rate_hz, center_hz, threshold_db),
             demod: Demod::new(rate_hz),
+            coherent: Coherent::new(rate_hz),
+            recent: VecDeque::new(),
+            now: 0,
+            same_samples: (SAME_S * rate_hz) as u64,
+            ungated: 0,
             counters: Counters::default(),
             offset_hz: None,
             filtered: Vec::new(),
             bursts: Vec::new(),
             levels: Vec::new(),
             frames: Vec::new(),
+            weak: Vec::new(),
         }
     }
 
@@ -158,13 +189,67 @@ impl ChannelRx {
         let mut bursts = std::mem::take(&mut self.bursts);
         bursts.clear();
         self.gate.push(&filtered, &mut bursts);
+        let mut weak = std::mem::take(&mut self.weak);
+        self.coherent.push(&filtered, &mut weak);
+        self.now += filtered.len() as u64;
+        while self.recent.front().is_some_and(|r| self.now - r.1 > self.same_samples) {
+            self.recent.pop_front();
+        }
         self.filtered = filtered;
-        self.counters.bursts = self.gate.opened;
         self.counters.overlong = self.gate.overlong;
         for b in &bursts {
             self.decode(b, out);
         }
         self.bursts = bursts;
+        for f in weak.drain(..) {
+            let dbfs = 10.0 * f.power.max(1e-30).log10();
+            let snr = dbfs - self.gate.floor_dbfs();
+            if self.accept(f.bits, f.offset_hz, snr, dbfs, out) {
+                self.ungated += 1;
+            }
+        }
+        self.weak = weak;
+        self.counters.bursts = self.gate.opened + self.ungated;
+    }
+
+    /// Report a data field whose check sequence passed, unless the other
+    /// receiver already has. Returns whether it was new.
+    fn accept(
+        &mut self,
+        bits: Vec<bool>,
+        offset_hz: f32,
+        snr_db: f32,
+        rssi_dbfs: f32,
+        out: &mut Vec<Decoded>,
+    ) -> bool {
+        if self.recent.iter().any(|r| r.0 == bits) {
+            return false;
+        }
+        self.recent.push_back((bits.clone(), self.now));
+        self.counters.frames += 1;
+        // One part new to seven old: it is a standing property of the
+        // receiver, not of this transmission, and one ship with a bad
+        // oscillator must not move it.
+        self.offset_hz = Some(match self.offset_hz {
+            Some(prev) => prev + (offset_hz - prev) * 0.125,
+            None => offset_hz,
+        });
+        let Some(message) = message::parse(&bits) else { return true };
+        if message.known {
+            self.counters.messages += 1;
+        } else {
+            self.counters.unsupported += 1;
+        }
+        out.push(Decoded {
+            message,
+            bits,
+            center_hz: self.center_hz,
+            channel: self.channel,
+            snr_db,
+            rssi_dbfs,
+            freq_offset_hz: offset_hz,
+        });
+        true
     }
 
     fn decode(&mut self, burst: &Burst, out: &mut Vec<Decoded>) {
@@ -200,29 +285,7 @@ impl ChannelRx {
             }
         }
         for bits in frames.drain(..) {
-            self.counters.frames += 1;
-            // One part new to seven old: it is a standing property of the
-            // receiver, not of this transmission, and one ship with a bad
-            // oscillator must not move it.
-            self.offset_hz = Some(match self.offset_hz {
-                Some(prev) => prev + (timing.offset_hz() - prev) * 0.125,
-                None => timing.offset_hz(),
-            });
-            let Some(message) = message::parse(&bits) else { continue };
-            if message.known {
-                self.counters.messages += 1;
-            } else {
-                self.counters.unsupported += 1;
-            }
-            out.push(Decoded {
-                message,
-                bits,
-                center_hz: self.center_hz,
-                channel: self.channel,
-                snr_db: burst.snr_db,
-                rssi_dbfs: burst.peak_dbfs,
-                freq_offset_hz: timing.offset_hz(),
-            });
+            self.accept(bits, timing.offset_hz(), burst.snr_db, burst.peak_dbfs, out);
         }
         self.frames = frames;
         self.levels = levels;
@@ -348,9 +411,36 @@ mod tests {
         assert!(mmsis.contains(&222_222_222), "{mmsis:?} — {:?}", rx.counters());
     }
 
+    /// A ship far too weak for the gate is reported all the same, and one both
+    /// receivers read is reported once.
+    #[test]
+    fn a_ship_under_the_gate_is_reported_and_one_over_it_only_once() {
+        let rate = 75_000.0;
+        let p = TxParams { sample_rate: rate, amplitude: 0.1, ..TxParams::default() };
+        let mut rx = ChannelRx::new(AIS_CHANNEL_A_HZ, 'A', rate, 8.0);
+        let mut n = Noise::new(8);
+        let mut out = Vec::new();
+        let mut quiet = vec![Complex32::default(); 40_000];
+        n.add(&mut quiet, 0.06);
+        rx.push(&quiet, &mut out);
+        let mut weak = modulate_bits(&position_report(211_000_001, 49.0, 8.3), &p);
+        weak.extend(vec![Complex32::default(); 3_000]);
+        let mut strong: Vec<Complex32> = weak.iter().map(|z| z * 20.0).collect();
+        n.add(&mut weak, 0.06);
+        n.add(&mut strong, 0.06);
+        rx.push(&weak, &mut out);
+        assert_eq!(out.len(), 1, "the weak one: {:?}", rx.counters());
+        // The same words three seconds later are another transmission.
+        for _ in 0..6 {
+            rx.push(&quiet, &mut out);
+        }
+        rx.push(&strong, &mut out);
+        assert_eq!(out.len(), 2, "the strong one: {:?}", rx.counters());
+    }
+
     /// Noise is not a transmission either, and what refuses it is the frame
-    /// check sequence rather than any measurement of the waveform — see
-    /// [`crate::demod`]. Half a minute of it must produce nothing.
+    /// check sequence, with [`crate::coherent`]'s look at how steady the bits
+    /// are behind it. Half a minute of it must produce nothing.
     #[test]
     fn noise_alone_produces_no_messages() {
         let rate = 75_000.0;

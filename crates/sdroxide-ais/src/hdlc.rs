@@ -125,6 +125,16 @@ impl Deframer {
         Deframer::default()
     }
 
+    /// Whether a flag has been seen and bits are being collected behind it.
+    pub fn in_frame(&self) -> bool {
+        self.in_frame
+    }
+
+    /// Whether the bit just fed was the last of a flag.
+    pub fn at_flag(&self) -> bool {
+        self.window == FLAG
+    }
+
     /// Feed one line level from the slicer, appending any completed frame's
     /// data field to `out`.
     pub fn push_level(&mut self, level: bool, out: &mut Vec<Vec<bool>>) {

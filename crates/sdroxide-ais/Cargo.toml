@@ -35,5 +35,6 @@ sdroxide-types.workspace = true
 sdroxide-dsp.workspace = true
 sdroxide-ax25.workspace = true
 num-complex.workspace = true
+rustfft.workspace = true
 crossbeam-channel.workspace = true
 tracing.workspace = true

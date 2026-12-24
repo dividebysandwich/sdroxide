@@ -7488,7 +7488,7 @@ names come back as the room does (issue #408).
 | Drop from list after | 1800 s | Seconds with nothing heard at all before it leaves the list. Half an hour, so a ship is not dropped just before it says what it is called. |
 | Trail length | 10 min | How much history to draw behind each target — **in minutes, not in points**, because AIS reporting rates span two orders of magnitude and a fixed count would be eighty seconds of a ferry and two hours of an anchored tanker, drawn identically. Zero switches trails off. |
 | Speed vector | 6 min | How far ahead the vector reaches. Zero switches vectors off. |
-| Slot threshold | 8 dB | How far above the channel's learned noise floor a slot has to be before it is demodulated. |
+| Slot threshold | 8 dB | How far above the channel's learned noise floor a slot has to be before the slot receiver demodulates it. Weaker transmissions are not lost: a second, coherent receiver follows both channels all the time and reads ships several decibels below this. |
 | Track at most | 500 | The ceiling on the vessel table. The stations heard longest ago go first. |
 
 Everything here is saved to `ais.json` and restored at startup.

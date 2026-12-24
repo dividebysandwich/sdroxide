@@ -8639,6 +8639,7 @@ version = "1.9.0"
 dependencies = [
  "crossbeam-channel",
  "num-complex",
+ "rustfft",
  "sdroxide-ax25",
  "sdroxide-dsp",
  "sdroxide-types",

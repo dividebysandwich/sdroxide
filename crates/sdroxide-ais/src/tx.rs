@@ -180,7 +180,8 @@ pub fn modulate(data: &[u8], p: &TxParams) -> Vec<Complex32> {
 pub fn modulate_bits(data_bits: &[bool], p: &TxParams) -> Vec<Complex32> {
     let line = line_levels(data_bits);
     let sps = p.sps();
-    let n = ((line.len() as f64 + 2.0 * LEAD_BITS) * sps).ceil() as usize;
+    let bits = line.len() as f64 + 2.0 * LEAD_BITS + p.ramp_bits as f64;
+    let n = (bits * sps).ceil() as usize;
 
     // The frequency pulse spans four bits either side, which is far past where
     // a Gaussian of this width has anything left.
@@ -209,10 +210,12 @@ pub fn modulate_bits(data_bits: &[bool], p: &TxParams) -> Vec<Complex32> {
 }
 
 /// The transmitter's amplitude ramp: up over the first bits of the training
-/// sequence, down again after the closing flag.
+/// sequence, down again after the closing flag — after it, not over it: the
+/// standard's transmitter sends the flag at full power, and a signal that fades
+/// out through it loses the frame at any strength.
 fn envelope(u: f64, bits: f64, ramp: f64) -> f64 {
     let rise = ((u / ramp).clamp(0.0, 1.0) * std::f64::consts::PI / 2.0).sin();
-    let end = bits + LEAD_BITS;
+    let end = bits + LEAD_BITS + ramp;
     let fall = (((end - u) / ramp).clamp(0.0, 1.0) * std::f64::consts::PI / 2.0).sin();
     rise * fall
 }

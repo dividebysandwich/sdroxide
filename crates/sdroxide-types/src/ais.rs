@@ -108,7 +108,8 @@ pub const AIS_MAX_VESSELS: u16 = 500;
 pub const AIS_VECTOR_MINUTES: f32 = 6.0;
 
 /// Default for [`AisSettings::threshold_db`] — how far above the learned noise
-/// floor a slot has to be before it is worth demodulating.
+/// floor a slot has to be before the gate opens on it. Not a limit on what is
+/// decoded: a second receiver without a gate reads what is weaker.
 pub const AIS_THRESHOLD_DB: u8 = 8;
 
 /// Both channels enabled — the two low bits of [`AisSettings::channels`].
