@@ -195,6 +195,16 @@ pub(crate) enum Ctrl {
         chain: u8,
         mode: String,
     },
+    /// Freeze this chain's AGC where it is, `down_db` lower, until
+    /// [`Ctrl::ReleaseRxGain`]. Nothing in manual, where nothing moves.
+    HoldRxGain {
+        chain: u8,
+        down_db: f64,
+    },
+    /// Give the gain back to the AGC [`Ctrl::HoldRxGain`] froze.
+    ReleaseRxGain {
+        chain: u8,
+    },
     RxPort {
         chain: u8,
         port: String,
@@ -1180,6 +1190,18 @@ impl PlutoRx {
         let _ = self.rig.ctrl.send(Ctrl::AgcMode { chain: self.chain, mode: mode.to_string() });
     }
 
+    /// Freeze this chain's AGC at the gain it is applying now, less
+    /// `down_db`, until [`Self::release_rx_gain`]. Called again it steps down
+    /// from there. Does nothing in manual.
+    pub fn hold_rx_gain(&self, down_db: f64) {
+        let _ = self.rig.ctrl.send(Ctrl::HoldRxGain { chain: self.chain, down_db });
+    }
+
+    /// Give the gain [`Self::hold_rx_gain`] froze back to the AGC.
+    pub fn release_rx_gain(&self) {
+        let _ = self.rig.ctrl.send(Ctrl::ReleaseRxGain { chain: self.chain });
+    }
+
     /// Reference trim in parts per million. One crystal serves the whole
     /// device, so this belongs to chain 0's radio; a no-op elsewhere.
     pub fn set_ppm(&self, ppm: f64) {
@@ -1650,6 +1672,8 @@ fn control_thread(
     // Tracked because the receive gain register is only writable in manual —
     // see `Phy::set_rx_gain`. Seeded from what `open` actually set.
     let mut agc_mode = [cfg.agc.iio_name().to_string(), cfg.agc.iio_name().to_string()];
+    // Chains whose AGC is frozen for the length of a full-duplex over.
+    let mut gain_held = [false; 2];
     // Seeded from where `open` left the oscillator, so a ppm trim made before
     // the operator has touched the dial still moves it. This is the *shared*
     // LO — the AD9361's chains have one — in engine-domain hertz.
@@ -1728,8 +1752,37 @@ fn control_thread(
                     rx_gain_db[chain as usize & 1] = db;
                     phy.set_rx_gain(&mut conn, chain, &agc_mode[chain as usize & 1], db)
                 }
+                // `agc_mode` keeps the attack mode throughout: it is what the
+                // gain goes back to, and what keeps `poll_agc_gain` reading
+                // the register the S-meter needs.
+                Ctrl::HoldRxGain { chain, down_db } => {
+                    let c = *chain as usize & 1;
+                    if agc_mode[c] == Phy::MANUAL_AGC {
+                        Ok(())
+                    } else {
+                        phy.rx_gain(&mut conn, *chain).and_then(|now| {
+                            let db = now - down_db;
+                            tracing::debug!("PlutoSDR: receive gain held at {db:.1} dB");
+                            gain_held[c] = true;
+                            phy.set_agc_mode(&mut conn, *chain, Phy::MANUAL_AGC)?;
+                            phy.set_rx_gain(&mut conn, *chain, Phy::MANUAL_AGC, db)
+                        })
+                    }
+                }
+                Ctrl::ReleaseRxGain { chain } => {
+                    let c = *chain as usize & 1;
+                    if gain_held[c] {
+                        let mode = agc_mode[c].clone();
+                        phy.set_agc_mode(&mut conn, *chain, &mode).inspect(|()| {
+                            gain_held[c] = false;
+                        })
+                    } else {
+                        Ok(())
+                    }
+                }
                 Ctrl::AgcMode { chain, mode } => {
                     let chain = *chain;
+                    gain_held[chain as usize & 1] = false;
                     phy.set_agc_mode(&mut conn, chain, mode).and_then(|()| {
                         let c = chain as usize & 1;
                         agc_mode[c] = mode.clone();

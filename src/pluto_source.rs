@@ -145,11 +145,21 @@ pub struct PlutoSource {
     /// coupler's signal lands at its distance from the receive centre.
     tx_hz: f64,
     transmitting: bool,
+    /// Samples received since the held gain was last stepped down, while a
+    /// full-duplex over holds it. See [`PlutoSource::hold_gain`].
+    held_for: Option<usize>,
     /// The transmit block, predistorted, as complex.
     ps_scratch: Vec<Complex32>,
     /// [`PlutoConfig::mute_on_tx`], as this radio was opened with it.
     mute_on_tx: bool,
 }
+
+/// A held receive gain steps down when a sample gets this near full scale.
+const HELD_GAIN_OVERLOAD: f32 = 0.95;
+/// By this much at a time.
+const HELD_GAIN_STEP_DB: f64 = 6.0;
+/// And no sooner than this after the last change.
+const HELD_GAIN_SETTLE_S: f64 = 0.15;
 
 impl PlutoSource {
     /// Attach receive chain `cfg.rx` of the Pluto at `address`, connecting
@@ -190,6 +200,7 @@ impl PlutoSource {
             aux_note,
             tx_hz: center_hz,
             transmitting: false,
+            held_for: None,
             ps_scratch: Vec::new(),
             center: center_hz,
             rx_scratch: Vec::new(),
@@ -323,6 +334,42 @@ impl PlutoSource {
         self.rig.as_deref().is_some_and(PlutoRig::full_duplex)
     }
 
+    /// Take the gain off the AD9361's AGC for a full-duplex over.
+    ///
+    /// The transmitter leaks into the receiver beside it, at zero drive too —
+    /// its oscillator is up either way — and an AGC that has that to settle on
+    /// hunts, which is heard as the whole receiver fluttering for as long as
+    /// the key is down (issue #940). So the gain stays where the band had put
+    /// it, and only comes down, a step at a time, if the leak turns out to
+    /// drive the converter to its limit ([`Self::note_level`]).
+    fn hold_gain(&mut self) {
+        if self.full_duplex()
+            && self.agc != PlutoAgc::Manual
+            && let Some(rx) = self.rx.as_ref()
+        {
+            rx.hold_rx_gain(0.0);
+            self.held_for = Some(0);
+        }
+    }
+
+    /// Step a held gain down if the `pairs` just read ran into full scale.
+    fn note_level(&mut self, pairs: usize) {
+        let Some(held_for) = self.held_for.as_mut() else { return };
+        *held_for += pairs;
+        // Not again until the last step has had time to come through the
+        // buffers, or one overload would be answered several times over.
+        if (*held_for as f64) < HELD_GAIN_SETTLE_S * self.rate {
+            return;
+        }
+        let peak = self.rx_scratch[..2 * pairs].iter().fold(0.0f32, |m, v| m.max(v.abs()));
+        if peak >= HELD_GAIN_OVERLOAD
+            && let Some(rx) = self.rx.as_ref()
+        {
+            *held_for = 0;
+            rx.hold_rx_gain(HELD_GAIN_STEP_DB);
+        }
+    }
+
     /// Drain what the receive thread has queued. `wait` naps briefly on an
     /// empty ring, which is what keeps the engine's receive loop off a hot
     /// spin; a full-duplex over passes `false` and takes the empty answer.
@@ -357,6 +404,7 @@ impl PlutoSource {
         for p in 0..pairs {
             buf[p] = Complex32::new(self.rx_scratch[2 * p], self.rx_scratch[2 * p + 1]);
         }
+        self.note_level(pairs);
         // Deliberately not reset across an over: the offset is a property of
         // the hardware, not of the stream, so carrying the estimate avoids a
         // re-convergence transient every time receive resumes.
@@ -657,6 +705,8 @@ impl IqSource for PlutoSource {
             PlutoConfig::RF_GAIN_ELEMENT => rx.set_rx_gain_db(db),
             PlutoConfig::AGC_ELEMENT => {
                 self.agc = PlutoAgc::from_code(db);
+                // The mode just chosen replaces the hold, mid-over too.
+                self.held_for = None;
                 rx.set_agc_mode(self.agc.iio_name());
             }
             PlutoConfig::PPM_ELEMENT => rx.set_ppm(db),
@@ -731,6 +781,7 @@ impl IqSource for PlutoSource {
         if let Some(ps) = self.aux.as_mut().and_then(|a| a.puresignal.as_mut()) {
             ps.unlock();
         }
+        self.hold_gain();
         match self.rx.as_ref() {
             Some(rx) => Ok(rx.tx_begin(center_hz)),
             None => Ok(0.0),
@@ -785,6 +836,9 @@ impl IqSource for PlutoSource {
         self.transmitting = false;
         if let Some(rx) = self.rx.as_ref() {
             rx.tx_end();
+            if self.held_for.take().is_some() {
+                rx.release_rx_gain();
+            }
         }
         Ok(())
     }
@@ -882,6 +936,12 @@ impl IqSource for PlutoSource {
         // The borrowed chain first, so its ring and the lockstep go before the
         // stream they were paired with.
         self.aux = None;
+        // Given back here too: a sibling keeps the board running past this.
+        if self.held_for.take().is_some()
+            && let Some(rx) = self.rx.as_ref()
+        {
+            rx.release_rx_gain();
+        }
         self.rx = None;
         let Some(rig) = self.rig.take() else { return };
         if !rig.is_alive() {

@@ -11666,7 +11666,7 @@ while you talk is how you check your own audio, your drive and your frequency.
 It works for anything else split across two bands too — a crossband repeater
 watch, or simply hearing the frequency you are about to unkey onto.
 
-Three things to know before you switch it on:
+Four things to know before you switch it on:
 
 - **An over asks the link for twice the sample rate.** 2.5 Msps is 10 MB/s each
   way, so 20 MB/s while you are keyed. Gigabit has room; 100BASE-TX and the USB
@@ -11676,6 +11676,11 @@ Three things to know before you switch it on:
 - **The panadapter still shows your transmission during an over**, not the
   receiver: the wideband display is fed the modulated I/Q as it goes out, which
   is the transmit monitor. It is the *audio* that keeps coming.
+- **The receive gain stands still while you are keyed.** Under an automatic
+  **AGC** mode the gain is held where the band had put it when the key went down
+  and given back when it comes up, so the transmitter's own leakage does not
+  make the receiver flutter. Should the leakage drive the converter to its limit,
+  the held gain steps down 6 dB at a time until it does not.
 - **A board in TDD cannot do it at all.** sdroxide asks the AD9361 which duplex
   it is configured for when you enable this and says so on connect if it is TDD; a
   stock Pluto boots in FDD, so this is only a concern on a board somebody has

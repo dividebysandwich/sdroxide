@@ -2214,6 +2214,33 @@ fn the_second_receivers_gain_reaches_the_second_receiver() {
     );
 }
 
+/// Issue #940: through a full-duplex over the gain is taken off the AGC where
+/// the band had put it, can be stepped down, and goes back to the AGC after.
+#[test]
+fn a_held_gain_starts_where_the_agc_was_and_is_given_back() {
+    use sdroxide_pluto::PlutoRig;
+
+    const MODE: &str = "ad9361-phy/INPUT/voltage0/gain_control_mode";
+    const GAIN: &str = "ad9361-phy/INPUT/voltage0/hardwaregain";
+    let fake = Fake::start_pluto_plus();
+    let cfg = PlutoConfig { agc: PlutoAgc::SlowAttack, ..config() };
+    let rig = PlutoRig::open(&fake.address(), &cfg, 435_000_000.0).expect("open");
+    let rx = rig.rx(0).expect("attach chain 0");
+    // What the AGC has settled on.
+    fake.state.lock().expect("lock").attrs.push((GAIN.to_string(), "52.000000 dB".to_string()));
+    let at = |mode: &str, gain: &str| {
+        let g = fake.state.lock().expect("lock");
+        g.get(MODE) == Some(mode) && g.get(GAIN).is_some_and(|v| v.starts_with(gain))
+    };
+
+    rx.hold_rx_gain(0.0);
+    wait_for("the gain to be held", || at("manual", "52"));
+    rx.hold_rx_gain(6.0);
+    wait_for("the step down", || at("manual", "46"));
+    rx.release_rx_gain();
+    wait_for("the AGC to have it back", || at("slow_attack", "46"));
+}
+
 /// And if the two ever disagree anyway — another program moved the mode, or a
 /// firmware boots a chain somewhere sdroxide did not put it — a refused gain
 /// write is recovered from rather than merely logged.
