@@ -292,6 +292,11 @@ pub struct ViewState {
     /// Fraction of the FT8/FT4 layout height used by the operating panel (the
     /// decode list + QSO area); the rest is the waterfall. User-draggable.
     pub digi_panel_fraction: f32,
+    /// Where the operator last put that panel in each digital mode, by the
+    /// mode's label: coming back to the mode puts it there again. A mode never
+    /// adjusted has no entry and opens with the panel all the way up.
+    #[serde(default)]
+    pub digi_panel_by_mode: std::collections::BTreeMap<String, f32>,
     /// Fraction of the FT8/FT4 panel width used by the decode table; the rest is
     /// the map/QSO area. User-draggable.
     pub digi_split_fraction: f32,
@@ -838,6 +843,7 @@ impl Default for ViewState {
             spots_map_cities_off: false,
             all_modes: false,
             digi_panel_fraction: 0.46,
+            digi_panel_by_mode: Default::default(),
             digi_split_fraction: 0.52,
             js8_split_fraction: js8_split_default(),
             adsb_split_fraction: adsb_split_default(),

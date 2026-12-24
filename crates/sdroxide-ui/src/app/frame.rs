@@ -798,9 +798,11 @@ impl eframe::App for SdroxideApp {
             let min_frac = curtain_min_fraction(usable, ui.spacing().interact_size.y);
             let now_t = ui.input(|i| i.time);
             // Entering a digital mode (or another one): the curtain rises over
-            // the panadapter, all the way up.
+            // the panadapter, to where the operator left it in this mode, or
+            // all the way up where they never moved it (#931).
             if split && mode_changed {
-                self.view.digi_panel_fraction = 1.0;
+                self.view.digi_panel_fraction =
+                    self.view.digi_panel_by_mode.get(mode.label()).copied().unwrap_or(1.0);
                 self.curtain_rise_at = Some(now_t);
             }
             let mut frac = self.view.digi_panel_fraction.clamp(min_frac, 1.0);
@@ -884,6 +886,7 @@ impl eframe::App for SdroxideApp {
                     self.curtain_rise_at = None;
                     let d = hresp.drag_delta().y / usable.max(1.0);
                     self.view.digi_panel_fraction = (frac - d).clamp(min_frac, 1.0);
+                    self.note_curtain(mode);
                 }
                 // A double-click flips: all the way up, or back down to where
                 // it was.
@@ -895,6 +898,7 @@ impl eframe::App for SdroxideApp {
                         self.digi_curtain_prev = frac;
                         self.view.digi_panel_fraction = 1.0;
                     }
+                    self.note_curtain(mode);
                 }
                 hresp.on_hover_text(tr!("frame-curtain-handle-tip"));
             }
@@ -1561,6 +1565,13 @@ impl SdroxideApp {
             );
             paint_panadapter_clock(ui, ui.max_rect(), self.ui_settings.panadapter_clock);
         });
+    }
+
+    /// Remember where the operator put the panel in this mode.
+    fn note_curtain(&mut self, mode: Mode) {
+        self.view
+            .digi_panel_by_mode
+            .insert(mode.label().to_string(), self.view.digi_panel_fraction);
     }
 
     /// The mode's operating panel, drawn into `ui` — the **shared body** of the
@@ -3116,6 +3127,44 @@ mod tests {
             }
         }
         assert!(over.is_empty(), "{over:#?}");
+    }
+
+    /// The curtain comes back to where the operator left it in the mode, and
+    /// all the way up in one they never moved it in (#931).
+    ///
+    /// Run it alone: `cargo test -p sdroxide-ui --lib the_curtain_comes_back -- --ignored`.
+    #[test]
+    #[ignore = "draws the whole app, which changes process-wide settings"]
+    fn the_curtain_comes_back_to_where_each_mode_had_it() {
+        use eframe::egui;
+        let ctx = egui::Context::default();
+        let mut app =
+            crate::app::SdroxideApp::new_tab(&ctx, None, None, Box::new(NullCtrl), 0, false);
+        app.ui_settings.layout = sdroxide_types::LayoutMode::Desktop;
+        app.view.digi_panel_by_mode.insert(Mode::Ft8.label().into(), 0.5);
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut t = 0.0;
+        for (mode, want) in [(Mode::Ft8, 0.5), (Mode::Psk, 1.0), (Mode::Usb, 1.0), (Mode::Ft8, 0.5)]
+        {
+            app.state.rx[0].mode = mode;
+            for _ in 0..8 {
+                t += 0.1;
+                ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1290.0, 724.0),
+                        )),
+                        time: Some(t),
+                        predicted_dt: 0.1,
+                        ..Default::default()
+                    },
+                    |ui| eframe::App::ui(&mut app, ui, &mut frame),
+                )
+                .drop_without_applying_deltas();
+            }
+            assert_eq!(app.view.digi_panel_fraction, want, "in {}", mode.label());
+        }
     }
 
     /// The JS8 controls — the composer and both rows of chips — sit inside

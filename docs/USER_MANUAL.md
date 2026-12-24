@@ -4338,7 +4338,9 @@ fits itself into what is left, so its transmit buttons (Call CQ, Stop TX) stay
 in view. Only once it is pulled below the height the panel needs does its
 bottom slide past the window's edge. Its header row always stays in view to pull it up
 again, and a double-click on the handle sends it all the way up or back to
-where it was. Click the lit mode chip again to leave it: the
+where it was. Each mode remembers where you left its panel, across restarts
+too: come back to FT8 and the waterfall is as tall as it was. In a mode where
+you never moved it, the panel rises all the way. Click the lit mode chip again to leave it: the
 curtain falls and the mode you were in before comes back.
 
 While in a digital mode the **BAND** row of the Band/Mode popup doubles as a
