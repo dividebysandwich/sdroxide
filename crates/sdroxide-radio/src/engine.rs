@@ -13095,6 +13095,15 @@ impl Engine {
     /// closed loop against it, and forward it.
     fn poll_qo100(&mut self) {
         let Some(c) = self.qo100.as_ref() else { return };
+        // Only while the beacon is inside what the hardware captures: past the
+        // edge the downconverter folds some other part of the band onto it.
+        let captured = (sdroxide_types::QO100_BEACON_HZ - self.state.center_hz).abs()
+            < self.state.sample_rate / 2.0;
+        if let Some(frame) = c.poll_spectrum()
+            && captured
+        {
+            let _ = self.event_tx.send(RadioEvent::Qo100Spectrum(frame));
+        }
         let Some(mut status) = c.poll() else { return };
 
         let armed = self.state.qo100.enabled && self.state.qo100.auto_apply;

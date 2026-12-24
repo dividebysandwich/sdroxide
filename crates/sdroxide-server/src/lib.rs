@@ -1313,7 +1313,7 @@ fn handle_event(shared: &Shared, ev: RadioEvent) {
             // Native-only for now: every station this shipped for runs its
             // own hardware locally, so there is no `ServerMsg` variant for
             // this yet — see `RadioEvent::Qo100Status`'s own doc.
-            RadioEvent::Qo100Status(_) => None,
+            RadioEvent::Qo100Status(_) | RadioEvent::Qo100Spectrum(_) => None,
             RadioEvent::HfdlStatus(st) => {
                 let st = Box::new(st);
                 latest.hfdl_status = Some(st.clone());

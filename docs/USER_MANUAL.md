@@ -3989,9 +3989,12 @@ its beacon-sync step.
   tracker also reaches down toward the centre so it can follow the beacon there
   after the loop has corrected it.
 - **mini waterfall** — the slice of spectrum around the beacon, with the target
-  line and, once the decoder locks, the measured frequency marked. Purely a
-  picture: if the receiver is on another band the strip is blank but the plugin
-  keeps working. **Double-click** it to hand-mark the beacon for APPLY.
+  line and, once the decoder locks, the measured frequency marked. While **ON**
+  or **TELEMETRY** is lit it comes from the beacon's own receiver, so it stays
+  whatever the main panadapter is zoomed to, FT8's fixed view included, as long
+  as the beacon is inside the width the radio captures. With both off, and from
+  a remote client, it is cut out of the main panadapter's view. Purely a
+  picture: if the receiver is on another band the strip is blank. **Double-click** it to hand-mark the beacon for APPLY.
 - **TRACKER / SHAPE** — where the tracker puts the carrier, and how convincing
   the shape was (`null` depth, lobe `sym`metry, `snr`).
 - **DRIFT** — the LNB's measured drift rate, and its curvature as it warms.

@@ -544,6 +544,8 @@ pub struct SdroxideApp {
     /// frequency offset, decoded telemetry — as last reported by the engine.
     /// `None` until the decoder has been enabled at least once this session.
     qo100_status: Option<sdroxide_types::Qo100Status>,
+    /// The beacon receiver's own spectrum and when it arrived, for the strip.
+    qo100_frame: Option<(Arc<sdroxide_types::SpectrumFrame>, f64)>,
     /// The HFDL ground-network decoder's live status — level, decode count and
     /// the rolling decode log — as last reported by the engine. `None` until
     /// the decoder has been enabled at least once this session.
@@ -1880,6 +1882,7 @@ impl SdroxideApp {
             ism_show_known: true,
             ism_show_unknown: true,
             qo100_status: None,
+            qo100_frame: None,
             hfdl_status: None,
             hfdl_map: crate::hfdl_map::HfdlMapState::default(),
             hfdl_filter: String::new(),

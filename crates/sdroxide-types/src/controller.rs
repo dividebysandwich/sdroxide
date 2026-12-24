@@ -340,6 +340,11 @@ pub enum RadioEvent {
     /// `IsmStatus` has one — not done yet, since every station this shipped
     /// for runs its own hardware locally.
     Qo100Status(crate::Qo100Status),
+    /// The spectrum around the QO-100 beacon, from the beacon's own receiver:
+    /// what the beacon window's strip draws, whatever the main panadapter is
+    /// zoomed to (issue #905). Several a second while that receiver runs, and
+    /// native-engine only like [`RadioEvent::Qo100Status`].
+    Qo100Spectrum(crate::SpectrumFrame),
     /// What the HFDL (ARINC 635) channel decoder has made of the tuned
     /// channel: burst level, how many bursts carried recognized events, and
     /// the rolling decode log (ground-station squitters, aircraft position

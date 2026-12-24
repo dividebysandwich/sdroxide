@@ -32,13 +32,14 @@
 //! dropped even while the IQ queue is backed up.
 
 use std::collections::VecDeque;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use crossbeam_channel::{Receiver, Sender, bounded, select, unbounded};
+use rustfft::{Fft, FftPlanner};
 use sdroxide_dsp::Complex32;
-use sdroxide_types::Qo100Settings;
+use sdroxide_types::{QO100_BEACON_HZ, Qo100Settings, SpectrumFrame};
 
 use crate::bpsk::{self, FRAME_SECONDS};
 
@@ -132,10 +133,105 @@ fn continues_run(want_seq: Option<u64>, seq: u64) -> bool {
 /// rather than splicing it (see the module doc).
 const IQ_QUEUE_DEPTH: usize = 256;
 
+/// Spectra a second for the beacon window's strip.
+const SPECTRUM_RATE_HZ: f64 = 10.0;
+/// Finest bin wanted: the beacon's central null is a few hundred hertz wide.
+const SPECTRUM_BIN_HZ: f64 = 50.0;
+/// How far above the noise floor the strip's scale reaches, and how far below
+/// it starts, in dB.
+const SPECTRUM_RANGE_DB: f32 = 30.0;
+const SPECTRUM_BELOW_DB: f32 = 3.0;
+
+/// The spectrum of the beacon receiver's own stream, centred on the beacon.
+///
+/// On the caller's thread rather than the worker's, which a telemetry search
+/// holds for seconds at a time: a few thousand-point transforms ten times a
+/// second cost nothing beside the stream they come from.
+struct SpectrumLane {
+    rate_hz: f64,
+    fft: Arc<dyn Fft<f32>>,
+    window: Vec<f32>,
+    pending: Vec<Complex32>,
+    power: Vec<f32>,
+    averaged: u32,
+    /// Samples since the last frame.
+    since: usize,
+    seq: u32,
+    ready: Option<SpectrumFrame>,
+}
+
+impl SpectrumLane {
+    fn new(rate_hz: f64) -> Self {
+        let n = ((rate_hz / SPECTRUM_BIN_HZ).ceil().max(64.0) as usize).next_power_of_two();
+        let window = (0..n)
+            .map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / n as f32).cos())
+            .collect();
+        SpectrumLane {
+            rate_hz,
+            fft: FftPlanner::new().plan_fft_forward(n),
+            window,
+            pending: Vec::with_capacity(n),
+            power: vec![0.0; n],
+            averaged: 0,
+            since: 0,
+            seq: 0,
+            ready: None,
+        }
+    }
+
+    fn push(&mut self, iq: &[Complex32]) {
+        let n = self.window.len();
+        self.since += iq.len();
+        self.pending.extend_from_slice(iq);
+        while self.pending.len() >= n {
+            let mut buf: Vec<Complex32> =
+                self.pending.drain(..n).zip(&self.window).map(|(s, w)| s * *w).collect();
+            self.fft.process(&mut buf);
+            for (i, c) in buf.iter().enumerate() {
+                // Lowest frequency first, as a panadapter frame has it.
+                self.power[(i + n / 2) % n] += c.norm_sqr();
+            }
+            self.averaged += 1;
+        }
+        if self.averaged > 0 && self.since as f64 >= self.rate_hz / SPECTRUM_RATE_HZ {
+            self.since = 0;
+            self.finish();
+        }
+    }
+
+    fn finish(&mut self) {
+        let scale = 1.0 / (self.averaged as f32 * self.window.len() as f32);
+        let db: Vec<f32> =
+            self.power.iter().map(|p| 10.0 * (p * scale).max(1e-20).log10()).collect();
+        self.power.fill(0.0);
+        self.averaged = 0;
+        // The scale hangs off the lane's own noise floor, so the strip is
+        // readable at any gain with nothing to set.
+        let mut sorted = db.clone();
+        sorted.sort_by(f32::total_cmp);
+        let db_floor = sorted[sorted.len() / 2] - SPECTRUM_BELOW_DB;
+        self.seq = self.seq.wrapping_add(1);
+        self.ready = Some(SpectrumFrame {
+            seq: self.seq,
+            center_hz: QO100_BEACON_HZ,
+            span_hz: self.rate_hz,
+            db_floor,
+            db_ceil: db_floor + SPECTRUM_RANGE_DB,
+            bins: db
+                .iter()
+                .map(|v| ((v - db_floor) / SPECTRUM_RANGE_DB * 255.0).clamp(0.0, 255.0) as u8)
+                .collect(),
+            rows: Vec::new(),
+            rows_clocked: false,
+        });
+    }
+}
+
 pub struct Qo100Controller {
     iq_tx: Sender<Iq>,
     ctl_tx: Sender<Ctl>,
     res_rx: Receiver<sdroxide_types::Qo100Status>,
+    spectrum: Mutex<SpectrumLane>,
     /// Numbers the blocks handed to [`Self::on_rx_iq`], dropped ones
     /// included, so the worker can tell a gap from an ordinary hand-off.
     next_seq: AtomicU64,
@@ -341,6 +437,7 @@ impl Qo100Controller {
             iq_tx,
             ctl_tx,
             res_rx,
+            spectrum: Mutex::new(SpectrumLane::new(rate_hz)),
             next_seq: AtomicU64::new(0),
             cancel,
             worker: Some(worker),
@@ -352,6 +449,7 @@ impl Qo100Controller {
     /// number it consumed is what later tells the worker to restart its
     /// buffer rather than search one with a hole in it.
     pub fn on_rx_iq(&self, iq: &[Complex32]) {
+        self.spectrum.lock().unwrap_or_else(|e| e.into_inner()).push(iq);
         let seq = self.next_seq.fetch_add(1, Ordering::Relaxed);
         let _ = self.iq_tx.try_send(Iq { seq, samples: iq.to_vec() });
     }
@@ -360,6 +458,12 @@ impl Qo100Controller {
     /// worker.
     pub fn set_config(&self, cfg: Qo100Settings) {
         let _ = self.ctl_tx.send(Ctl::Config(cfg));
+    }
+
+    /// The newest spectrum around the beacon, if one was finished since the
+    /// last poll.
+    pub fn poll_spectrum(&self) -> Option<SpectrumFrame> {
+        self.spectrum.lock().unwrap_or_else(|e| e.into_inner()).ready.take()
     }
 
     /// Drain the latest status, if a search finished since the last poll.
@@ -540,6 +644,38 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0)
+    }
+
+    /// A tone off the beacon lands in the bin that names its frequency, well
+    /// clear of the floor, whatever sizes the blocks arrive in.
+    #[test]
+    fn the_strips_spectrum_puts_a_tone_where_it_is() {
+        const RATE: f64 = 48_000.0;
+        const TONE: f64 = -7_300.0;
+        let mut lane = SpectrumLane::new(RATE);
+        let mut rng = 1u32;
+        let mut noise = || {
+            rng = rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (rng >> 16) as f32 / 65_536.0 - 0.5
+        };
+        let iq: Vec<Complex32> = (0..RATE as usize)
+            .map(|i| {
+                let p = (std::f64::consts::TAU * TONE * i as f64 / RATE) as f32;
+                Complex32::new(p.cos() + noise(), p.sin() + noise())
+            })
+            .collect();
+        for block in iq.chunks(701) {
+            lane.push(block);
+        }
+        let f = lane.ready.take().expect("a second of signal is ten frames");
+        assert!((8..=10).contains(&f.seq), "{} frames", f.seq);
+        let peak = (0..f.bins.len()).max_by_key(|&i| f.bins[i]).unwrap();
+        let bin = f.span_hz / f.bins.len() as f64;
+        let hz = f.center_hz - f.span_hz / 2.0 + peak as f64 * bin;
+        assert!((hz - QO100_BEACON_HZ - TONE).abs() <= bin, "{}", hz - QO100_BEACON_HZ);
+        let mut sorted = f.bins.clone();
+        sorted.sort_unstable();
+        assert!(sorted[sorted.len() / 2] < 40 && f.bins[peak] > 200);
     }
 
     #[test]

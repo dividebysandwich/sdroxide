@@ -2104,6 +2104,9 @@ impl SdroxideApp {
                 RadioEvent::Vdl2Status(st) => self.vdl2_status = Some(st),
                 RadioEvent::AisStatus(st) => self.ais_status = Some(st),
                 RadioEvent::Qo100Status(st) => self.qo100_status = Some(st),
+                RadioEvent::Qo100Spectrum(f) => {
+                    self.qo100_frame = Some((std::sync::Arc::new(f), ctx.input(|i| i.time)));
+                }
                 RadioEvent::HfdlStatus(st) => {
                     // Feed the map's plot table before the log scrolls anything
                     // out of its rolling window: the table keeps an aircraft

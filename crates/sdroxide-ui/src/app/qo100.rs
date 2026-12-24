@@ -39,9 +39,10 @@
 //! than doing it silently on every lock, so a bad reading never yanks a
 //! running receiver.
 //!
-//! The mini waterfall is visual context, not an automatic measurement: it
-//! reads the same [`sdroxide_types::SpectrumFrame`] everything else on screen
-//! already gets, cropped to a window around the beacon, so the operator can
+//! The mini waterfall is visual context, not an automatic measurement: while
+//! the beacon's own receiver runs it draws that receiver's spectrum, whatever
+//! the main panadapter is zoomed to (issue #905), and otherwise the main
+//! panadapter's, cropped to a window around the beacon, so the operator can
 //! see the Manchester null (and the search width buttons' effect) even
 //! though nothing here hunts a peak in it. It does take one deliberate read
 //! back, though — a double-click on the strip plants a "the beacon is here"
@@ -51,6 +52,7 @@
 
 use crate::i18n::tr;
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use eframe::egui::{
     self, Color32, ColorImage, Pos2, Rect, RichText, Sense, Stroke, TextureHandle, Vec2,
@@ -65,6 +67,9 @@ use crate::{colormap, theme};
 const COLS: usize = 240;
 /// Rows of history kept.
 const ROWS: usize = 90;
+/// How old the beacon receiver's last frame may be before the strip goes back
+/// to the main panadapter's.
+const BEACON_FRAME_STALE_S: f64 = 1.5;
 /// Height of the strip, in points.
 const STRIP_H: f32 = 130.0;
 
@@ -168,6 +173,25 @@ fn bin_range(frame: &SpectrumFrame, lo_hz: f64, hi_hz: f64) -> Option<std::ops::
     let b0 = (((lo_hz.max(flo) - flo) / bin_hz).floor() as isize).clamp(0, n as isize - 1) as usize;
     let b1 = (((hi_hz.min(fhi) - flo) / bin_hz).ceil() as isize).clamp(1, n as isize) as usize;
     (b1 > b0).then_some(b0..b1)
+}
+
+/// Which picture the strip shows: the beacon receiver's `own` where it spans
+/// the strip, else the `main` panadapter's where that does (the tracker alone
+/// runs a receiver narrower than the widest strip), else whichever there is.
+fn pick_frame(
+    own: Option<Arc<SpectrumFrame>>,
+    main: Option<Arc<SpectrumFrame>>,
+    lo_hz: f64,
+    hi_hz: f64,
+) -> Option<Arc<SpectrumFrame>> {
+    let spans = |f: &Arc<SpectrumFrame>| {
+        f.center_hz - f.span_hz / 2.0 <= lo_hz && f.center_hz + f.span_hz / 2.0 >= hi_hz
+    };
+    if own.as_ref().is_some_and(spans) || !main.as_ref().is_some_and(spans) {
+        own.or(main)
+    } else {
+        main
+    }
 }
 
 /// Fold a new frame into the history, resampled onto [`COLS`] against the
@@ -389,7 +413,6 @@ impl SdroxideApp {
         // on `can_rx_hz` there greys ON out on a correctly-set-up LNB station
         // and tells it to configure a converter offset it already has.
         let reachable = self.caps.as_ref().is_none_or(|c| c.may_rx_hz(QO100_BEACON_HZ));
-        let frame = self.frame.clone();
         // Edited in place and sent whole on any change, the same convention
         // the ISM window follows for `IsmSettings` — the engine persists this
         // and echoes it back, so there is no separate apply step.
@@ -402,6 +425,16 @@ impl SdroxideApp {
             QO100_BEACON_HZ - hw,
             QO100_BEACON_HZ + if cfg.enabled { hw.max(cfg.park_hi_hz + 2_000.0) } else { hw },
         );
+        // The beacon receiver's own picture while it is arriving; the main
+        // panadapter's while that receiver is off, or on a remote station,
+        // which does not send it.
+        let now = ui.input(|i| i.time);
+        let own = self
+            .qo100_frame
+            .as_ref()
+            .filter(|(_, at)| now - at < BEACON_FRAME_STALE_S)
+            .map(|(f, _)| f.clone());
+        let frame = pick_frame(own, self.frame.clone(), lo, hi);
         // Whether whatever the receiver is *actually* capturing right now
         // reaches anywhere near the beacon at all — as against `reachable`,
         // which asks whether it ever could. A capable receiver still shows a
@@ -577,7 +610,7 @@ impl SdroxideApp {
             });
         }
 
-        if let Some(f) = self.frame.as_ref() {
+        if let Some(f) = frame.as_ref() {
             let capped = f.span_hz / 2.0 < cfg.search_half_width_hz;
             if capped && f.span_hz > 0.0 {
                 ui.label(
