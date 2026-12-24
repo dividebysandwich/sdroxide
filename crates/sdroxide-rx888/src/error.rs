@@ -57,6 +57,40 @@ pub enum Error {
 }
 
 impl Error {
+    /// The Windows side of [`Error::from_open`]: there the FX3 must be bound to
+    /// WinUSB before anything can claim it, and unbound the open fails as
+    /// unsupported or not-found rather than as a permission problem.
+    ///
+    /// `driver` is what Windows has on the device. *None at all* is not the
+    /// operator's omission: it is a device that has only just come back on the
+    /// bus, and sending its owner to Zadig for a driver that is already
+    /// installed is how issue #1072 read.
+    pub fn from_open_on_windows(
+        e: nusb::Error,
+        what: &dyn fmt::Display,
+        driver: Option<&str>,
+    ) -> Error {
+        use nusb::ErrorKind;
+        match (e.kind(), driver) {
+            (ErrorKind::Unsupported | ErrorKind::NotFound, Some(d))
+                if !d.eq_ignore_ascii_case("winusb") =>
+            {
+                Error::Access(format!(
+                    "{what} is using the driver {d}, not WinUSB — run Zadig, tick \
+                     Options → List All Devices, and select the WinUSB driver for it. \
+                     The receiver has two USB identities, 04B4:00F3 and 04B4:00F1, and \
+                     each needs it"
+                ))
+            }
+            (ErrorKind::Unsupported | ErrorKind::NotFound, _) => Error::Access(format!(
+                "Windows did not finish setting up {what} after it came back on the \
+                 bus ({e}) — unplug the receiver and plug it back in. If that never \
+                 helps, run Zadig and select the WinUSB driver for it"
+            )),
+            _ => Error::from_open(e, what),
+        }
+    }
+
     /// Translate a device-open failure into an instruction.
     pub fn from_open(e: nusb::Error, what: &dyn fmt::Display) -> Error {
         use nusb::ErrorKind;
@@ -69,15 +103,6 @@ impl Error {
                 "{what} is held by another program (ka9q-radio's radiod, \
                  rx888_stream, a SoapySDR client)"
             )),
-            // On Windows the FX3 must be bound to WinUSB before anything can
-            // claim it; unbound, the open fails as unsupported or not-found
-            // rather than as a permission problem.
-            ErrorKind::Unsupported | ErrorKind::NotFound if cfg!(windows) => {
-                Error::Access(format!(
-                    "{what} is not bound to WinUSB — run Zadig and select the \
-                     WinUSB driver for this device"
-                ))
-            }
             ErrorKind::Disconnected => {
                 Error::NotFound(format!("{what} was unplugged while opening it"))
             }

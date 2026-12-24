@@ -37,6 +37,11 @@ const CTRL_TIMEOUT: Duration = Duration::from_millis(500);
 /// re-enumerates in well under a second; the slack is for slow hubs.
 const REENUMERATE_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// How long a device that has just appeared may refuse to open before that is
+/// taken for an answer. Windows attaches WinUSB in a second or so, and takes
+/// longest the first time it meets a device.
+const SETTLE_TIMEOUT: Duration = Duration::from_secs(5);
+
 fn is_rx888(vid: u16, pid: u16) -> bool {
     vid == VID_CYPRESS && (pid == PID_FX3_BOOTLOADER || pid == PID_RX888)
 }
@@ -84,7 +89,9 @@ pub fn open(serial: Option<&str>, firmware_override: Option<&[u8]>) -> Result<Us
         return upload_and_claim(info, firmware_override);
     }
 
-    claim(info)
+    // Been there a while, most likely — but it may be a receiver plugged in a
+    // moment ago, so Windows gets its chance here too.
+    claim(info, if cfg!(windows) { SETTLE_TIMEOUT } else { Duration::ZERO })
 }
 
 /// Reset a programmed receiver back to its boot ROM and load the firmware
@@ -145,19 +152,79 @@ fn upload_and_claim(info: nusb::DeviceInfo, firmware_override: Option<&[u8]>) ->
         image.sections.len()
     );
 
-    let label = "RX-888 (boot ROM)";
-    let device = info.open().wait().map_err(|e| Error::from_open(e, &label))?;
-    let iface = device
-        .detach_and_claim_interface(INTERFACE)
-        .wait()
-        .map_err(|e| Error::from_open(e, &label))?;
+    let iface = claim_interface(&info, &"RX-888 (boot ROM)", SETTLE_TIMEOUT)?;
     firmware::upload(&iface, &image)?;
     // Let go before the device leaves the bus, so the handle cannot keep a
     // stale usbfs node alive across re-enumeration.
     drop(iface);
-    drop(device);
 
-    claim(wait_for_programmed(&before)?)
+    claim(wait_for_programmed(&before)?, SETTLE_TIMEOUT)
+}
+
+/// Open the device and claim its one interface, giving the operating system up
+/// to `patience` to finish with a device that has only just arrived.
+///
+/// A device is on the bus before it is usable: Windows still has to attach
+/// WinUSB to it, udev still has to run its rule. An open in that window is
+/// refused as though the driver or the permission were missing (issue #1072),
+/// and the receiver leaves the bus twice on its way up — so the refusals that
+/// window produces are asked again until it has passed.
+fn claim_interface(
+    info: &nusb::DeviceInfo,
+    what: &dyn std::fmt::Display,
+    patience: Duration,
+) -> Result<nusb::Interface> {
+    let deadline = Instant::now() + patience;
+    let mut info = info.clone();
+    loop {
+        let refused = match info.open().wait() {
+            Ok(device) => match device.detach_and_claim_interface(INTERFACE).wait() {
+                Ok(iface) => return Ok(iface),
+                Err(e) => e,
+            },
+            Err(e) => e,
+        };
+        let driver = driver_name(&info);
+        if Instant::now() >= deadline || !may_settle(refused.kind(), driver.as_deref()) {
+            return Err(if cfg!(windows) {
+                Error::from_open_on_windows(refused, what, driver.as_deref())
+            } else {
+                Error::from_open(refused, what)
+            });
+        }
+        tracing::debug!(?driver, "{what} not ready yet: {refused}");
+        std::thread::sleep(Duration::from_millis(100));
+        // Looked up again: what was read before the driver arrived is stale.
+        if let Some(now) =
+            nusb::list_devices().wait().ok().and_then(|mut ds| ds.find(|d| d.id() == info.id()))
+        {
+            info = now;
+        }
+    }
+}
+
+/// Whether a refused open is one that a device still being set up gives.
+/// `driver` is what Windows has on it, and always `None` elsewhere.
+fn may_settle(kind: nusb::ErrorKind, driver: Option<&str>) -> bool {
+    use nusb::ErrorKind;
+    match kind {
+        // A driver of another name is an answer, and waiting will not change it.
+        ErrorKind::Unsupported => {
+            cfg!(windows) && driver.is_none_or(|d| d.eq_ignore_ascii_case("winusb"))
+        }
+        ErrorKind::PermissionDenied | ErrorKind::NotFound | ErrorKind::Other => true,
+        _ => false,
+    }
+}
+
+#[cfg(windows)]
+fn driver_name(info: &nusb::DeviceInfo) -> Option<String> {
+    info.driver().map(str::to_string)
+}
+
+#[cfg(not(windows))]
+fn driver_name(_: &nusb::DeviceInfo) -> Option<String> {
+    None
 }
 
 /// Serial numbers of every already-programmed receiver, used to spot the new
@@ -219,15 +286,13 @@ pub fn wait_for_programmed(before: &[String]) -> Result<nusb::DeviceInfo> {
     }
 }
 
-fn claim(info: nusb::DeviceInfo) -> Result<UsbDev> {
+fn claim(info: nusb::DeviceInfo, patience: Duration) -> Result<UsbDev> {
     let serial = info.serial_number().filter(|s| !s.is_empty()).map(str::to_string);
     let product = info.product_string().unwrap_or_default().trim().to_string();
     let label = if product.is_empty() { "RX-888".to_string() } else { product };
     let speed = info.speed();
 
-    let device = info.open().wait().map_err(|e| Error::from_open(e, &label))?;
-    let iface =
-        device.claim_interface(INTERFACE).wait().map_err(|e| Error::from_open(e, &label))?;
+    let iface = claim_interface(&info, &label, patience)?;
 
     tracing::info!(
         "opened {label} (usb {:04x}:{:04x}, serial {}, link {})",
@@ -436,6 +501,17 @@ pub(crate) fn i2c_request_fields(dev_addr: u8, reg: u8) -> (u16, u16) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A device still being set up is asked again; one that has answered is not.
+    #[test]
+    fn only_a_refusal_that_can_pass_is_waited_out() {
+        use nusb::ErrorKind;
+        assert!(may_settle(ErrorKind::PermissionDenied, None));
+        assert!(may_settle(ErrorKind::NotFound, None));
+        assert!(!may_settle(ErrorKind::Busy, None));
+        assert!(!may_settle(ErrorKind::Unsupported, Some("CYUSB3")));
+        assert_eq!(may_settle(ErrorKind::Unsupported, None), cfg!(windows));
+    }
 
     /// The device address goes in `wValue`, the register in `wIndex`. The
     /// published API reference states the opposite; the firmware source does
