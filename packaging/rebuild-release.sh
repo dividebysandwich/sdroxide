@@ -75,7 +75,10 @@ esac
 while IFS= read -r v; do export "$v"; done < <(packaging/reproducible-env.sh)
 
 if [[ $build_web == 1 ]]; then
-  want_trunk=$(grep -o 'trunk/releases/download/v[0-9.]*' "$rel" | head -n1 | sed 's|.*/v||')
+  # In versions.env since v1.9.0, in release.yml's download address before.
+  want_trunk=$(sed -n 's/^TRUNK_VERSION=//p' .github/versions.env 2> /dev/null || true)
+  [[ -n "$want_trunk" ]] \
+    || want_trunk=$(grep -o 'trunk/releases/download/v[0-9.]*' "$rel" | head -n1 | sed 's|.*/v||')
   command -v trunk > /dev/null 2>&1 || die "trunk is not installed (the release uses $want_trunk)"
   have_trunk=$(trunk --version | cut -d' ' -f2)
   if [[ "$have_trunk" != "$want_trunk" ]]; then
@@ -83,6 +86,9 @@ if [[ $build_web == 1 ]]; then
   fi
   rm -rf crates/sdroxide-web/dist
   (cd crates/sdroxide-web && trunk build --release)
+  # trunk 0.22 leaves its lock file there. The release's build does not get it
+  # (hidden files are not in the web-dist artifact), so it must not be embedded.
+  rm -f crates/sdroxide-web/dist/.trunk-lock
 else
   [[ -f crates/sdroxide-web/dist/index.html ]] \
     || die "--no-web, but crates/sdroxide-web/dist holds no web client"

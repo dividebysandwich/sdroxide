@@ -58,7 +58,11 @@ here=$(cd "$(dirname "$0")/../.." && pwd)
 rel=$(curl -fsSL "https://raw.githubusercontent.com/$repo/$tag/.github/workflows/release.yml") \
   || die "could not read release.yml of $repo at $tag"
 image=$(printf '%s\n' "$rel" | grep -o 'ubuntu:22.04@sha256:[0-9a-f]*' | sort -u || true)
-trunk=$(printf '%s\n' "$rel" | grep -o 'trunk/releases/download/v[0-9.]*' | head -n1 | sed 's|.*/v||' || true)
+# In versions.env since v1.9.0, in release.yml's download address before.
+trunk=$(curl -fsSL "https://raw.githubusercontent.com/$repo/$tag/.github/versions.env" 2> /dev/null \
+  | sed -n 's/^TRUNK_VERSION=//p' || true)
+[[ -n "$trunk" ]] \
+  || trunk=$(printf '%s\n' "$rel" | grep -o 'trunk/releases/download/v[0-9.]*' | head -n1 | sed 's|.*/v||' || true)
 toolchain=$(printf '%s\n' "$rel" | sed -n 's/^  RUST_TOOLCHAIN: "\(.*\)"$/\1/p')
 if [[ -z "$image" || "$image" == *$'\n'* || -z "$trunk" || -z "$toolchain" ]]; then
   die "$tag's release.yml pins no single image, trunk and RUST_TOOLCHAIN; it predates reproducible builds"
