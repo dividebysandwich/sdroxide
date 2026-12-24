@@ -1392,4 +1392,13 @@ pub enum Command {
         width_hz: Option<f32>,
         gain_db: Option<f32>,
     },
+
+    /// Store the ready-made HF set ([`crate::standard_memories`]) in a folder
+    /// per band. The station does it, since it knows its region and which
+    /// folders it has. What is on the list already is left alone, as with
+    /// [`Self::ImportMemories`], so asking again puts back only what is
+    /// missing.
+    ///
+    /// Appended for the usual reason — postcard numbers variants by position.
+    AddStandardMemories,
 }

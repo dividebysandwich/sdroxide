@@ -10754,36 +10754,35 @@ impl Engine {
                 }
             }
             ImportMemories(channels) => {
-                // The engine owns the numbering: an id that came in over the
-                // wire, or out of somebody's file, is not one this list can
-                // trust not to collide with what is already stored.
-                let mut next = self.memories.iter().map(|m| m.id).max().unwrap_or(0) + 1;
-                let mut added = 0usize;
-                for mut m in channels {
-                    let name = m.name.trim().to_string();
-                    if !m.freq_hz.is_finite() || m.freq_hz <= 0.0 {
+                if self.add_memories(channels) > 0 {
+                    self.save_memories();
+                }
+            }
+            AddStandardMemories => {
+                let mut added = 0;
+                for (band, mut chans) in
+                    sdroxide_types::standard_memories::hf_memories(sdroxide_types::region())
+                {
+                    chans.retain(|m| !self.has_memory(m));
+                    if chans.is_empty() {
                         continue;
                     }
-                    // A channel already on the list is not stored twice, so
-                    // re-importing an updated directory adds what is new
-                    // rather than doubling what is not. Frequency and mode
-                    // rather than name: two clubs name the same machine
-                    // differently, and nobody wants it twice for that.
-                    if self
-                        .memories
-                        .iter()
-                        .any(|o| (o.freq_hz - m.freq_hz).abs() < 1.0 && o.mode == m.mode)
-                    {
-                        continue;
+                    let name = band.label();
+                    let known = self.mem_folders.iter().find(|f| f.name == name).map(|f| f.id);
+                    let folder = known.unwrap_or_else(|| {
+                        let id = self.mem_folders.iter().map(|f| f.id).max().unwrap_or(0) + 1;
+                        self.mem_folders.push(MemoryFolder { id, name: name.to_string() });
+                        id
+                    });
+                    for m in &mut chans {
+                        m.folder = Some(folder);
                     }
-                    m.id = next;
-                    m.name = name;
-                    m.repeater = Some(m.repeater.unwrap_or_default().clamped());
-                    next += 1;
-                    self.memories.push(m);
-                    added += 1;
+                    added += self.add_memories(chans);
                 }
                 if added > 0 {
+                    // The folders first: a memory in one not announced yet
+                    // would be listed as unfiled for a moment.
+                    self.save_mem_folders();
                     self.save_memories();
                 }
             }
@@ -18653,6 +18652,39 @@ impl Engine {
     /// it (issue #269) — and that is precisely the case they have to be told
     /// about, because the channels are still there and this screen says they
     /// are not.
+    /// Whether a memory on this frequency and in this mode is stored already.
+    ///
+    /// Frequency and mode rather than name: two clubs name the same machine
+    /// differently, and nobody wants it twice for that.
+    fn has_memory(&self, m: &MemoryChannel) -> bool {
+        self.memories.iter().any(|o| (o.freq_hz - m.freq_hz).abs() < 1.0 && o.mode == m.mode)
+    }
+
+    /// Put `channels` on the list, those already on it left out, and say how
+    /// many were new. Saving is the caller's.
+    ///
+    /// The engine owns the numbering: an id that came in over the wire, or out
+    /// of somebody's file, is not one this list can trust not to collide with
+    /// what is already stored. And a channel already on the list is not stored
+    /// twice, so re-importing an updated directory adds what is new rather than
+    /// doubling what is not.
+    fn add_memories(&mut self, channels: Vec<MemoryChannel>) -> usize {
+        let mut next = self.memories.iter().map(|m| m.id).max().unwrap_or(0) + 1;
+        let mut added = 0;
+        for mut m in channels {
+            if !m.freq_hz.is_finite() || m.freq_hz <= 0.0 || self.has_memory(&m) {
+                continue;
+            }
+            m.id = next;
+            m.name = m.name.trim().to_string();
+            m.repeater = Some(m.repeater.unwrap_or_default().clamped());
+            next += 1;
+            self.memories.push(m);
+            added += 1;
+        }
+        added
+    }
+
     fn save_memories(&mut self) {
         if let Err(e) = sdroxide_config::save_memories(&self.memories) {
             warn!("saving memories: {e}");

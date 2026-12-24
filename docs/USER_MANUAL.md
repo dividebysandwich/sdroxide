@@ -2256,6 +2256,18 @@ showing you. The list shows what is stored beside the mode, so two memories on
 one dial read as the different channels they are. See
 [2.18 Repeater operation](#218-repeater-operation-duplex-and-tone).
 
+#### Ready-made HF memories
+
+**HF SET** fills an empty list for you: the usual frequencies on every HF
+amateur band from 160 m to 10 m, in a folder per band. (60 m is left out: what is
+allowed there differs from country to country.) Each band gets CW and SSB
+(the QRP centres of activity, the one spot the band plans name for either),
+FT8, FT4, JS8, WSPR, PSK, RTTY and SSTV where the mode has a frequency there.
+They follow your **IARU region** ([6.1](#61-general-station-audio-and-remote-access)),
+so check them against your own licence before you transmit. A frequency and mode
+already on the list is left as it is, and a second click only puts back what you
+have deleted.
+
 #### Importing and exporting a channel list
 
 **IMPORT** reads a channel list from a **CHIRP CSV** file (`.csv`) — the format

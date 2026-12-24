@@ -546,6 +546,13 @@ impl SdroxideApp {
                     self.chirp_import_inbox.clone(),
                 );
             }
+            // A list to start from (#1016), stored by the station.
+            if crate::chrome::chip(ui, false, tr!("windows-standard-memories"))
+                .on_hover_text(tr!("windows-standard-memories-tip"))
+                .clicked()
+            {
+                cmds.push(Command::AddStandardMemories);
+            }
             let have = !self.memories.is_empty();
             ui.add_enabled_ui(have, |ui| {
                 if crate::chrome::chip(ui, false, tr!("windows-export"))

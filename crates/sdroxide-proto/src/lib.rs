@@ -1899,7 +1899,11 @@ use sdroxide_types::{
 /// [`sdroxide_types::DigiConfig`] gains `cw_rx_off` on its tail; it rides
 /// `Command::SetDigiConfig` and every `DigiStatus`, which a v248 peer reads
 /// out of step.
-pub const PROTO_VERSION: u16 = 249;
+///
+/// v250: the ready-made HF memories (issue #1016).
+/// [`sdroxide_types::Command`] gains `AddStandardMemories` at its end, which a
+/// v249 station cannot decode.
+pub const PROTO_VERSION: u16 = 250;
 const VERSION_BYTE: u8 = 0x13;
 
 #[derive(Debug, thiserror::Error)]

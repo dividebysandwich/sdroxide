@@ -74,6 +74,7 @@ mod spectrum;
 mod speech;
 mod spot;
 mod sstv;
+pub mod standard_memories;
 mod state;
 mod station;
 mod tciserver;

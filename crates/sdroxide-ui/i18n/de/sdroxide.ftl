@@ -3304,6 +3304,8 @@ windows-read-channel-list-chirp-csv =
 
     Jeder Kanal bringt seine Frequenz, Betriebsart, seinen Relais-Versatz und seinen CTCSS- oder DCS-Ton mit. Kanäle, die schon auf dieser Liste stehen — gleiche Frequenz, gleiche Betriebsart —, werden übersprungen, daher fügt ein erneutes Importieren eines aktualisierten Verzeichnisses hinzu, was neu ist, statt zu verdoppeln, was es nicht ist.
 windows-chirp-csv = CHIRP-CSV
+windows-standard-memories = KW-SATZ
+windows-standard-memories-tip = Die üblichen KW-Amateurfunkfrequenzen hinzufügen: CW, SSB, FT8, FT4, JS8, WSPR, PSK, RTTY und SSTV, ein Ordner je Band, passend zur IARU-Region. Was schon in der Liste steht, bleibt unverändert.
 windows-export = EXPORTIEREN
 windows-write-list-out-chirp-csv = Diese Liste als CHIRP-CSV-Datei schreiben, zum Laden in ein Handfunkgerät oder als Sicherung.
 windows-clear = LEEREN

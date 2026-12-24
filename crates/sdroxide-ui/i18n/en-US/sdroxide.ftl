@@ -3443,6 +3443,8 @@ windows-read-channel-list-chirp-csv =
 
     Each channel brings its frequency, mode, repeater shift and CTCSS or DCS tone with it. Channels already on this list — same frequency, same mode — are skipped, so re-importing an updated directory adds what is new rather than doubling what is not.
 windows-chirp-csv = CHIRP CSV
+windows-standard-memories = HF SET
+windows-standard-memories-tip = Add the usual HF amateur frequencies: CW, SSB, FT8, FT4, JS8, WSPR, PSK, RTTY and SSTV, in a folder per band, for your IARU region. What is on the list already stays as it is.
 windows-export = EXPORT
 windows-write-list-out-chirp-csv = Write this list out as a CHIRP CSV file, to load into a handheld or to keep as a backup.
 windows-clear = CLEAR

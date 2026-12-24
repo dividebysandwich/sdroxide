@@ -149,10 +149,24 @@ fn a_channel_list_is_imported_once_however_often_it_is_offered() {
     let cleared = memories(&h.event_rx, 1);
     assert_eq!(cleared[0].name, "fresh");
 
+    // The ready-made HF set: all of it beside what is there, in folders, and
+    // nothing more for asking twice.
+    let set: usize = sdroxide_types::standard_memories::hf_memories(sdroxide_types::region())
+        .iter()
+        .map(|(_, v)| v.len())
+        .sum();
+    send(Command::AddStandardMemories);
+    let filled = memories(&h.event_rx, 1 + set);
+    assert_eq!(filled.iter().filter(|m| m.folder.is_some()).count(), set);
+    send(Command::AddStandardMemories);
+    send(Command::StoreMemory { name: "after".into() });
+    let twice = memories(&h.event_rx, 2 + set);
+    assert_eq!(twice.last().unwrap().name, "after");
+
     // And it is on disk, not merely announced.
     drop(h);
     let _ = thread.map(|t| t.join());
     let saved = sdroxide_config::load_memories();
-    assert_eq!(saved.len(), 1);
+    assert_eq!(saved.len(), 2 + set);
     let _ = std::fs::remove_dir_all(&root);
 }
