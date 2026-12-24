@@ -11904,7 +11904,11 @@ unplug the receiver and plug it back in.
   From a rate wider than 2 Msps it goes to 2 Msps at the low IF and
   remembers the wide rate; the click back to **IF 0** returns to it. An
   RSPduo running both tuners is at the low IF anyway, and the chip shows
-  IF 1.62M greyed. Takes effect on **Apply / reconnect**.
+  IF 1.62M greyed. Takes effect on **Apply / reconnect**. The service hands
+  over a single tuner's samples 12 dB lower at the low IF; sdroxide allows for
+  that in the S-meter and aims the AGC 12 dB higher to make up for it. With
+  the AGC off, give the IF slider about 12 dB more gain than at IF 0. If you
+  had set the S-meter calibration to +12 dB for this, take it out again.
 - **SR chip** — the sample rate, on the RX box beside the IF chip, as SDRuno
   keeps SR on its main panel: **SR 2M**, **SR 8M** … Click for the next wider
   rate, right-click for the next narrower; either saves it and reopens the

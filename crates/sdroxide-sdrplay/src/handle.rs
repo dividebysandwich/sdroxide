@@ -780,7 +780,11 @@ impl SdrPlayHandle {
     pub fn system_gain_db(&self) -> Option<f64> {
         match self.shared().rx_curr_gain_milli_db.load(Ordering::Relaxed) {
             i64::MIN => None,
-            v => Some(v as f64 / 1000.0),
+            v => {
+                let low_if = self.dev.low_if_khz != 0 && self.dev.duo == DuoMode::Single;
+                let lost = if low_if { crate::stream::LOW_IF_LOSS_DB } else { 0.0 };
+                Some(v as f64 / 1000.0 - lost)
+            }
         }
     }
 

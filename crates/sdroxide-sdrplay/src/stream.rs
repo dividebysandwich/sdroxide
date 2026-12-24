@@ -52,6 +52,29 @@ use crate::handle::{
 };
 use crate::pair::{Pairer, Side};
 
+/// How much lower the service delivers a single tuner's samples at the low IF
+/// than `currGain` says, in dB. Measured on an RSPdx against a calibrated
+/// carrier at 250 ksps: 12 dB low whatever the band, the LNA state or the AGC,
+/// which is two bits — the converter's 14 left unscaled in the 16 the service
+/// hands over (#944).
+///
+/// It is lost before the service rounds to 16 bits, so it is not only a
+/// reading: at the default set point the whole span averages a few counts, and
+/// next to a strong station the weak ones drown in the rounding (#897, #915).
+/// So the meter adds it back, and the AGC is aimed as much higher
+/// ([`programmed_setpoint`]).
+///
+/// Not applied to an RSPduo running both tuners. It takes the same path, but
+/// nobody has measured it there.
+pub(crate) const LOW_IF_LOSS_DB: f64 = 12.04;
+
+/// The set point to program for one the operator asked for: at a single
+/// tuner's low IF, [`LOW_IF_LOSS_DB`] higher, so the samples arrive at the
+/// level asked for. Never past what the API accepts.
+fn programmed_setpoint(asked: i32, single_low_if: bool, ceiling: i32) -> i32 {
+    if single_low_if { (asked + LOW_IF_LOSS_DB.round() as i32).min(ceiling) } else { asked }
+}
+
 /// 16-bit wire samples to full-scale ±1.0.
 const SCALE: f32 = 1.0 / 32768.0;
 
@@ -274,6 +297,8 @@ struct Live {
     /// speed — and the live path has to clamp to the same range the settings
     /// panel offers.
     sample_rate_hz: f64,
+    /// One tuner, at the low IF — see [`LOW_IF_LOSS_DB`].
+    single_low_if: bool,
 }
 
 /// The parameter block and `Update` addressee for each tuner in use.
@@ -408,6 +433,7 @@ fn run(
         }),
         hdr,
         sample_rate_hz: cfg.sample_rate_hz,
+        single_low_if: !plan.dual && plan.if_type != ffi::IF_ZERO,
     };
 
     unsafe {
@@ -437,7 +463,8 @@ fn run(
             ch.ctrl_params.decimation.enable = (plan.decim > 1) as u8;
             ch.ctrl_params.decimation.decimation_factor = plan.decim;
             ch.ctrl_params.agc.enable = cfg.agc.code() as ffi::AgcControl;
-            ch.ctrl_params.agc.set_point_dbfs = live.t[i].agc_setpoint;
+            ch.ctrl_params.agc.set_point_dbfs =
+                programmed_setpoint(live.t[i].agc_setpoint, live.single_low_if, *setpoint.end());
             if model == SdrPlayModel::RspDuo {
                 ch.rsp_duo_tuner_params.rf_notch_enable = cfg.rf_notch as u8;
                 ch.rsp_duo_tuner_params.rf_dab_notch_enable = cfg.dab_notch as u8;
@@ -883,7 +910,8 @@ fn apply(
                 ch.ctrl_params.agc.enable = code as ffi::AgcControl;
             }
             lv.agc_setpoint = sp;
-            ch.ctrl_params.agc.set_point_dbfs = sp;
+            ch.ctrl_params.agc.set_point_dbfs =
+                programmed_setpoint(sp, live.single_low_if, *sp_range.end());
             reason |= ffi::UPDATE_CTRL_AGC;
         }
         if let Some(on) = pt.bias_tee {
@@ -1226,6 +1254,15 @@ mod tests {
     fn a_single_tuner_runs_at_low_if_by_default() {
         let p = RatePlan::for_device(&SdrPlayConfig::default(), false);
         assert_eq!((p.if_type, p.fs_hz, p.out_hz), (ffi::IF_1_620, 6_000_000.0, 2_000_000.0));
+    }
+
+    /// The AGC aims two bits higher at a single tuner's low IF, and never at a
+    /// level the API would refuse.
+    #[test]
+    fn the_set_point_makes_up_for_the_low_if() {
+        assert_eq!(programmed_setpoint(-60, true, -20), -48);
+        assert_eq!(programmed_setpoint(-25, true, -20), -20);
+        assert_eq!(programmed_setpoint(-60, false, -20), -60);
     }
 
     /// A rate the low IF cannot reach runs at zero IF and keeps its span,
