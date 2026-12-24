@@ -9,6 +9,7 @@ description = "Voili: Inworld Voice Isolator v1 (realtime model) re-implemented 
 safetensors = "0.4"
 realfft = "3.5"
 serde_json.workspace = true
+tracing.workspace = true
 burn-cubecl = "0.22.1"
 cubecl = "0.11.4"
 # The model is fetched once from Hugging Face and checked by SHA-256.

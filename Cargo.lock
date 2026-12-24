@@ -9474,6 +9474,7 @@ dependencies = [
  "safetensors 0.4.5",
  "serde_json",
  "sha2 0.11.0",
+ "tracing",
  "ureq 3.4.0",
 ]
 

@@ -828,8 +828,10 @@ menu. Ordinary dragging and keyboard adjustment still work.
     VOICE again carries on where it stopped. When it cannot run — no usable
     GPU, a download that failed, or a GPU too slow to keep up (a quarter of
     its steps late over ten seconds) — the picker moves to **RNN** at the same
-    strength, which is what was running in its place, and a notice says why;
-    selecting VOICE again tries once more. A build without the `voili`
+    strength, which is what was running in its place, and a notice says why,
+    in the graphics driver's own words where it was the GPU; the log has the
+    whole message and which GPU was picked. Selecting VOICE again tries once
+    more. A build without the `voili`
     feature (the web client, for one) offers it but always falls back.
   - **SPEC** — a Rust port of **libspecbleach**'s adaptive denoiser. Spectral,
     but with a psychoacoustic model deciding where suppression would be audible,

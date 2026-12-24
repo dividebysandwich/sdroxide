@@ -340,6 +340,27 @@ fn fehler(g: &Geteilt, msg: String) {
     setze(g, S_FEHLER);
 }
 
+/// What a caught panic said. Burn and CubeCL report every GPU failure by
+/// panicking, so this text is the only account of what went wrong (#1045).
+fn panik_text(p: &(dyn std::any::Any + Send)) -> String {
+    let text = p
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| p.downcast_ref::<&str>().copied())
+        .unwrap_or("no reason given");
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The first part of `text`, short enough for a notice on screen; the log has
+/// all of it.
+fn kurz(text: &str) -> String {
+    const MAX: usize = 160;
+    match text.char_indices().nth(MAX) {
+        Some((i, _)) => format!("{}…", &text[..i]),
+        None => text.to_string(),
+    }
+}
+
 /// The worker: fetch, load, warm up, then one network step per input step.
 fn arbeiter(dir: PathBuf, g: Arc<Geteilt>, rx: Receiver<Auftrag>, tx: Sender<(u64, Vec<f32>)>) {
     let pfad = dir.join(MODEL_FILE);
@@ -358,9 +379,16 @@ fn arbeiter(dir: PathBuf, g: Arc<Geteilt>, rx: Receiver<Auftrag>, tx: Sender<(u6
         }
     }
     setze(&g, S_LADEN);
+    // Which GPU it is, once that is known, for the messages below.
+    let gpu = Mutex::new(None::<String>);
     let geladen = std::panic::catch_unwind(|| {
         let roh = crate::Roh::lade_hf(&pfad.to_string_lossy())?;
         let dev = crate::geraet();
+        // Opens the device, so a machine without a usable one fails here.
+        if let Some(id) = dev.as_dispatch().identity() {
+            tracing::info!(gpu = %id.name, target = %id.fingerprint, card = ?id.physical, "Voice NR: GPU opened");
+            *gpu.lock().unwrap_or_else(|e| e.into_inner()) = Some(id.name);
+        }
         let mut rt = Echtzeit::aus_roh(roh, &dev, 2, None);
         rt.setze_khz(BAND_KHZ);
         rt.aufwaermen();
@@ -370,7 +398,18 @@ fn arbeiter(dir: PathBuf, g: Arc<Geteilt>, rx: Receiver<Auftrag>, tx: Sender<(u6
     let mut rt = match geladen {
         Ok(Ok(rt)) => rt,
         Ok(Err(e)) => return fehler(&g, e),
-        Err(_) => return fehler(&g, "no GPU this model can run on".into()),
+        Err(p) => {
+            let why = panik_text(p.as_ref());
+            let gpu = gpu.into_inner().unwrap_or_else(|e| e.into_inner());
+            tracing::warn!(?gpu, "Voice NR: loading the model failed: {why}");
+            return fehler(
+                &g,
+                match gpu {
+                    Some(gpu) => format!("the model could not be set up on {gpu}: {}", kurz(&why)),
+                    None => format!("no GPU could be opened: {}", kurz(&why)),
+                },
+            );
+        }
     };
     setze(&g, S_BEREIT);
     // The generation the model's state belongs to; None right after a reset.
@@ -398,7 +437,11 @@ fn arbeiter(dir: PathBuf, g: Arc<Geteilt>, rx: Receiver<Auftrag>, tx: Sender<(u6
                     rt.schritt(&block)
                 })) {
                     Ok(y) => y,
-                    Err(_) => return fehler(&g, "the GPU step failed".into()),
+                    Err(p) => {
+                        let why = panik_text(p.as_ref());
+                        tracing::warn!("Voice NR: a GPU step failed: {why}");
+                        return fehler(&g, format!("the GPU step failed: {}", kurz(&why)));
+                    }
                 };
                 if tx.send((gen, y)).is_err() {
                     return;
@@ -544,6 +587,17 @@ mod tests {
 
     /// A GPU that never keeps up: once the warm-up steps are past, one window
     /// of late steps stops the filter, and it says why.
+    #[test]
+    fn a_caught_panic_keeps_its_text() {
+        let p =
+            std::panic::catch_unwind(|| panic!("buffer of {} bytes\n  refused", 7)).unwrap_err();
+        assert_eq!(panik_text(p.as_ref()), "buffer of 7 bytes refused");
+        let p = std::panic::catch_unwind(|| panic!("plain")).unwrap_err();
+        assert_eq!(panik_text(p.as_ref()), "plain");
+        assert_eq!(kurz("short"), "short");
+        assert_eq!(kurz(&"ä".repeat(400)).chars().count(), 161);
+    }
+
     #[test]
     fn a_gpu_slower_than_realtime_is_given_up_on() {
         let (mut s, _auftraege, _ergebnisse) = Strom::ohne_arbeiter();
