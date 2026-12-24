@@ -38,5 +38,39 @@ export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_UPGRADE=1 \
   HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 HOMEBREW_NO_INSTALL_CLEANUP=1
 brew install cmake autoconf automake libtool gnu-tar
 if [[ "$variant" == "soapy" ]]; then
-  brew install pkg-config soapysdr
+  brew install pkg-config
+  if [[ "$(uname -m)" == "x86_64" ]]; then
+    # Homebrew has no Intel bottles any more, so its soapysdr formula compiles
+    # CMake, OpenSSL and Python first (45 minutes) and then fails to link that
+    # Python over the runner image's own. All of it is for the Python bindings,
+    # which sdroxide does not use: build the C++ library alone, from the same
+    # release as the formula. Keep the version in step with the formula's: the
+    # ABI version (0.9) is in the library name the binary asks for.
+    #
+    # The install name is the plain /usr/local/lib path, which is where both
+    # Homebrew's symlink and a build from source are on a user's machine.
+    soapy_version=0.9.0
+    soapy_sha256=64f97c1ad241156fe299acb8902169019eab34517cd580b563968a43d7533509
+    work=$(mktemp -d)
+    curl -fsSL --retry 5 --retry-all-errors -o "$work/soapysdr.tar.gz" \
+      "https://github.com/pothosware/SoapySDR/archive/refs/tags/soapy-sdr-$soapy_version.tar.gz"
+    echo "$soapy_sha256  $work/soapysdr.tar.gz" | shasum -a 256 -c -
+    tar -xzf "$work/soapysdr.tar.gz" -C "$work"
+    cmake -S "$work/SoapySDR-soapy-sdr-$soapy_version" -B "$work/build" \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_INSTALL_PREFIX=/usr/local \
+      -DCMAKE_INSTALL_LIBDIR=lib \
+      -DCMAKE_INSTALL_NAME_DIR=/usr/local/lib \
+      -DSOAPY_SDR_EXTVER=release \
+      -DENABLE_PYTHON2=OFF -DENABLE_PYTHON3=OFF -DENABLE_CSHARP=OFF \
+      -DENABLE_LUAJIT=OFF -DENABLE_DOCS=OFF -DENABLE_TESTS=OFF
+    cmake --build "$work/build" --parallel "$(sysctl -n hw.ncpu)"
+    sudo cmake --install "$work/build"
+    rm -rf "$work"
+    # What soapysdr-sys looks it up with, so a problem shows here and not
+    # halfway through the cargo build.
+    echo "SoapySDR $(pkg-config --modversion SoapySDR), built from source"
+  else
+    brew install soapysdr
+  fi
 fi
