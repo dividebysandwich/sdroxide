@@ -521,7 +521,7 @@ Turn the logbook into a live station cockpit. Everything here is configured on
 the **Spots** and **Uploads** tabs of the Settings dialog, and surfaced by the
 **SPOTS** and **AWARDS** buttons in the System module.
 
-![Live spots as clickable markers on the panadapter, and the SPOTS window](docs/images/14-spots-panel.png)
+![Live spots as clickable markers on the panadapter, and the SPOTS window](docs/images/14-spots-panel.jpg)
 
 - **Spot feeds** — connect a **DX cluster** (telnet) and poll **POTA**, **SOTA**
   and **PSK Reporter**. Spots appear as clickable, colour-coded markers along the
