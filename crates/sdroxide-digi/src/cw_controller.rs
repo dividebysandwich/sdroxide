@@ -304,7 +304,7 @@ impl CwController {
         // neural model to load and hold, and a station set to the timing
         // decoder should not be paying for one it will never run.
         let mut deep_failed = false;
-        let deep = (cfg.cw_engine == CwEngine::Neural)
+        let deep = (cfg.cw_engine == CwEngine::Neural && !cfg.cw_rx_off)
             .then(|| match Worker::new() {
                 Ok(w) => Some(w),
                 Err(e) => {
@@ -397,6 +397,7 @@ impl CwController {
     /// belongs to a decoder that is no longer running.
     fn set_engine(&mut self) {
         match self.cfg.cw_engine {
+            _ if self.cfg.cw_rx_off => self.deep = None,
             CwEngine::Timing => self.deep = None,
             CwEngine::Neural if self.deep.is_none() && !self.deep_failed => match Worker::new() {
                 Ok(w) => self.deep = Some(w),
@@ -512,7 +513,7 @@ impl CwController {
 
     fn cw_status(&self) -> CwStatus {
         CwStatus {
-            locked: self.rx.locked(),
+            locked: self.rx.locked() && !self.cfg.cw_rx_off,
             wpm: self.rx.wpm(),
             snr_db: self.rx.snr_db(),
             tone_hz: self.rx.tone_hz(),
@@ -634,7 +635,7 @@ impl DigiEngine for CwController {
         // engine hands the keyed tone to the speakers, not back down the
         // receive path — so the read-back is fed the transmit block itself in
         // `fill_tx_block` (issue #495 follow-up).
-        if self.on_air(SystemTime::now()) {
+        if self.cfg.cw_rx_off || self.on_air(SystemTime::now()) {
             return;
         }
         self.scratch.clear();
@@ -852,7 +853,8 @@ impl DigiEngine for CwController {
         }
         self.rx.set_speed_lock(cfg.cw_speed_lock.then_some(cfg.cw_wpm));
         self.tx.set_params(cfg.cw_pitch_hz as f64, cfg.cw_wpm, cfg.cw_farnsworth_wpm);
-        let engine_moved = cfg.cw_engine != self.cfg.cw_engine;
+        let engine_moved =
+            cfg.cw_engine != self.cfg.cw_engine || cfg.cw_rx_off != self.cfg.cw_rx_off;
         self.cfg = cfg;
         if engine_moved {
             self.set_engine();
@@ -1180,6 +1182,41 @@ mod tests {
         // The classic front end is still running, and is still where the speed
         // readout comes from.
         assert!((rx.rx.wpm() - 25.0).abs() < 2.0, "read {} WPM", rx.rx.wpm());
+    }
+
+    /// Switched off, the decoder holds no model, copies nothing and claims no
+    /// lock; switched on again it works as before (#1074).
+    #[test]
+    fn a_decoder_switched_off_copies_nothing() {
+        let sent = || {
+            let mut c = CwController::new(cfg(), 48_000.0, None);
+            c.set_tx_text("CQ DE W1AW K ".into());
+            c.set_tx_active(true);
+            c.poll(SystemTime::now(), 14_030_000.0);
+            let mut audio = vec![0.0f32; 72_000];
+            for _ in 0..2000 {
+                let mut blk = [0.0f32; 480];
+                let done = c.fill_tx_block(&mut blk);
+                audio.extend_from_slice(&blk);
+                if done {
+                    break;
+                }
+            }
+            audio
+        };
+        let off = DigiConfig { cw_rx_off: true, ..cfg() };
+        let mut rx = CwController::new(off.clone(), 48_000.0, None);
+        assert!(rx.deep.is_none(), "a model was loaded for nothing");
+        for blk in sent().chunks(1920) {
+            rx.on_rx_audio(blk);
+        }
+        assert_eq!(settle(&mut rx), "");
+        assert!(!rx.cw_status().locked);
+
+        rx.set_config(cfg());
+        assert!(rx.deep.is_some() || rx.deep_failed);
+        rx.set_config(off);
+        assert!(rx.deep.is_none());
     }
 
     /// The cursor moves the decoder and the transmitter together — in CW they

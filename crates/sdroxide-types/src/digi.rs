@@ -3071,6 +3071,12 @@ pub struct DigiConfig {
     /// one; see [`crate::rsid_name`].
     #[serde(default)]
     pub rsid_tx: bool,
+    /// The CW decoder switched off: nothing is copied and no processor time
+    /// spent on it, for an operator who reads Morse by ear (#1074). Sending,
+    /// the straight key's read-back and the CW skimmer are not affected.
+    ///
+    /// Appended last: postcard carries this struct by position.
+    pub cw_rx_off: bool,
 }
 
 fn default_tnc_host_port() -> u16 {
@@ -3343,6 +3349,7 @@ impl Default for DigiConfig {
             psk_coded: PskCoded::default(),
             hold_when_dx_busy: true,
             rsid_tx: false,
+            cw_rx_off: false,
         }
     }
 }

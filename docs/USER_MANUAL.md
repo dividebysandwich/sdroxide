@@ -2665,6 +2665,10 @@ characters as well, or it will drop out between them however the text arrives.
 - **FW** — Farnsworth: send the characters at full speed and stretch only the
   gaps between them, so they are heard at the right rhythm but arrive slowly
   enough to write down. Choose the overall speed to stretch to, or Off.
+- **DECODE** — the decoder itself. Click it off if you read Morse by ear: the
+  receive window goes, the panel shrinks to its transmit rows, the waterfall gets
+  the space, and the decoder takes no processor time. Sending, the straight key's
+  read-back and the CW skimmer are not affected.
 - **LOCK** — decode at your own speed instead of reading the speed off the
   signal. Worth turning on for a signal too weak for the speed search to settle
   when you already know how fast the other station sends.

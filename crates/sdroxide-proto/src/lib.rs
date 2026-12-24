@@ -1894,7 +1894,12 @@ use sdroxide_types::{
 /// `map65` ([`sdroxide_types::Map65Config`]) on its tail. It rides
 /// `Command::SetWsjtxConfig` and `StationConfig` whole, so a v247 peer reads
 /// both out of step.
-pub const PROTO_VERSION: u16 = 248;
+///
+/// v249: the CW decoder can be switched off (issue #1074).
+/// [`sdroxide_types::DigiConfig`] gains `cw_rx_off` on its tail; it rides
+/// `Command::SetDigiConfig` and every `DigiStatus`, which a v248 peer reads
+/// out of step.
+pub const PROTO_VERSION: u16 = 249;
 const VERSION_BYTE: u8 = 0x13;
 
 #[derive(Debug, thiserror::Error)]

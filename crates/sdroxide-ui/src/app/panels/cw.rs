@@ -56,6 +56,9 @@ impl SdroxideApp {
             cmds.push(Command::CwStraight(false));
         }
 
+        // Switched off (#1074): no receive pane, and no controls for one.
+        let decoder_off = self.digi_cfg_edit.cw_rx_off;
+
         // Header: where we are listening, what is being heard there, and how
         // fast we send.
         ui.horizontal_wrapped(|ui| {
@@ -96,14 +99,19 @@ impl SdroxideApp {
             ui.add_space(8.0);
 
             // Copy state. A CW decoder that is not locked is not "quiet", it is
-            // guessing, and the difference has to be visible.
-            let (lamp, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
-            ui.painter_at(lamp).circle_filled(
-                lamp.center(),
-                4.5,
-                if cw.locked { crate::theme::GREEN() } else { crate::theme::gray(48) },
-            );
-            if cw.locked {
+            // guessing, and the difference has to be visible. One switched off
+            // says nothing: its chip does.
+            if !decoder_off {
+                let (lamp, _) =
+                    ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+                ui.painter_at(lamp).circle_filled(
+                    lamp.center(),
+                    4.5,
+                    if cw.locked { crate::theme::GREEN() } else { crate::theme::gray(48) },
+                );
+            }
+            if decoder_off {
+            } else if cw.locked {
                 ui.label(
                     RichText::new(format!("{wpm:.0} WPM", wpm = cw.wpm))
                         .size(11.0)
@@ -145,8 +153,10 @@ impl SdroxideApp {
                     ui.add_space(6.0);
                 }
                 self.cw_speed_controls(ui, cmds);
-                self.clear_chip_with_readback(ui, cmds);
-                self.save_rx_chip(ui);
+                if !decoder_off {
+                    self.clear_chip_with_readback(ui, cmds);
+                    self.save_rx_chip(ui);
+                }
                 // A learning tool, not a sending one: it plays Morse through
                 // this computer's speakers and never keys the radio, so it sits
                 // on the receive row where SWL mode and a receive-only set can
@@ -184,49 +194,52 @@ impl SdroxideApp {
         let rx_h = (content_bottom - ui.cursor().top() - fixed).max(24.0);
         // Below this the receive pane is at its 24 pt and the rows under it
         // run past the panel; the split reads it back next frame.
-        self.cw_panel_floor = (ui.cursor().top() - panel_top) + 40.0 + fixed + 24.0;
+        let pane_min = if decoder_off { 0.0 } else { 24.0 };
+        self.cw_panel_floor = (ui.cursor().top() - panel_top) + 40.0 + fixed + pane_min;
 
-        ui.allocate_ui(egui::vec2(ui.available_width(), rx_h), |ui| {
-            egui::Frame::new()
-                .fill(crate::theme::ROW_BG())
-                .stroke(egui::Stroke::new(1.0, crate::theme::RED_DEEP()))
-                .inner_margin(egui::Margin { left: 8, right: 7, top: 6, bottom: 6 })
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.set_min_height(ui.available_height());
-                    // The pane's height less its margins (6 + 6) and its 1 pt
-                    // stroke top and bottom, and that as the least too: egui's
-                    // own floor for a scroll area is 64 pt, which on a short
-                    // panel made the pane 40 pt taller than `rx_h` and ran the
-                    // rows under it past the panel's bottom edge.
-                    let scroll_h = (rx_h - 14.0).max(10.0);
-                    egui::ScrollArea::vertical()
-                        .max_height(scroll_h)
-                        .min_scrolled_height(scroll_h)
-                        .auto_shrink([false, false])
-                        .stick_to_bottom(true)
-                        .show_themed(ui, |ui| {
-                            if rx_text.is_empty() {
-                                ui.label(
-                                    RichText::new(tr!("cw-nothing-copied-yet"))
-                                        .monospace()
-                                        .size(12.0)
-                                        .color(crate::theme::gray(90)),
-                                );
-                            } else {
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(&rx_text)
+        if !decoder_off {
+            ui.allocate_ui(egui::vec2(ui.available_width(), rx_h), |ui| {
+                egui::Frame::new()
+                    .fill(crate::theme::ROW_BG())
+                    .stroke(egui::Stroke::new(1.0, crate::theme::RED_DEEP()))
+                    .inner_margin(egui::Margin { left: 8, right: 7, top: 6, bottom: 6 })
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.set_min_height(ui.available_height());
+                        // The pane's height less its margins (6 + 6) and its 1 pt
+                        // stroke top and bottom, and that as the least too: egui's
+                        // own floor for a scroll area is 64 pt, which on a short
+                        // panel made the pane 40 pt taller than `rx_h` and ran the
+                        // rows under it past the panel's bottom edge.
+                        let scroll_h = (rx_h - 14.0).max(10.0);
+                        egui::ScrollArea::vertical()
+                            .max_height(scroll_h)
+                            .min_scrolled_height(scroll_h)
+                            .auto_shrink([false, false])
+                            .stick_to_bottom(true)
+                            .show_themed(ui, |ui| {
+                                if rx_text.is_empty() {
+                                    ui.label(
+                                        RichText::new(tr!("cw-nothing-copied-yet"))
                                             .monospace()
-                                            .size(12.5)
-                                            .color(crate::theme::GREEN()),
-                                    )
-                                    .wrap(),
-                                );
-                            }
-                        });
-                });
-        });
+                                            .size(12.0)
+                                            .color(crate::theme::gray(90)),
+                                    );
+                                } else {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&rx_text)
+                                                .monospace()
+                                                .size(12.5)
+                                                .color(crate::theme::GREEN()),
+                                        )
+                                        .wrap(),
+                                    );
+                                }
+                            });
+                    });
+            });
+        }
         let rows_below_top = ui.cursor().top();
         ui.add_space(gap);
 
@@ -657,42 +670,55 @@ impl SdroxideApp {
         let cfg = &mut self.digi_cfg_edit;
         let mut changed = false;
 
-        // Lock the decoder to the transmit speed. Worth having on a signal too
-        // weak for the search to settle when you already know how fast the
-        // other station is sending — in a contest, everyone at once.
-        let locked = cfg.cw_speed_lock;
-        if crate::chrome::chip(ui, locked, RichText::new(tr!("cw-lock")).size(10.5))
-            .on_hover_text(tr!("cw-decode-speed-set-here-instead"))
+        // The decoder itself. Lit while it runs; the two chips after it are
+        // about a decoder that does.
+        let off = cfg.cw_rx_off;
+        if crate::chrome::chip(ui, !off, RichText::new(tr!("cw-decoder-chip")).size(10.5))
+            .on_hover_text(tr!("cw-decoder-chip-tip"))
             .clicked()
         {
-            cfg.cw_speed_lock = !locked;
+            cfg.cw_rx_off = !off;
             changed = true;
         }
 
-        // Which decoder copies the receive window. Two values, so a chip that
-        // cycles rather than a picker — and the label says which one is
-        // running, not which one it would switch to.
-        let engine = cfg.cw_engine;
-        if crate::chrome::chip(
-            ui,
-            engine == CwEngine::Timing,
-            RichText::new(engine.tr()).size(10.5),
-        )
-        .on_hover_text(tr!(
-            "cw-click-decoder-neural-one-copies",
-            hint = engine.hint(),
-            neural = match engine {
-                CwEngine::Neural => "timing",
-                CwEngine::Timing => "neural",
+        if !off {
+            // Lock the decoder to the transmit speed. Worth having on a signal too
+            // weak for the search to settle when you already know how fast the
+            // other station is sending — in a contest, everyone at once.
+            let locked = cfg.cw_speed_lock;
+            if crate::chrome::chip(ui, locked, RichText::new(tr!("cw-lock")).size(10.5))
+                .on_hover_text(tr!("cw-decode-speed-set-here-instead"))
+                .clicked()
+            {
+                cfg.cw_speed_lock = !locked;
+                changed = true;
             }
-        ))
-        .clicked()
-        {
-            cfg.cw_engine = match engine {
-                CwEngine::Neural => CwEngine::Timing,
-                CwEngine::Timing => CwEngine::Neural,
-            };
-            changed = true;
+
+            // Which decoder copies the receive window. Two values, so a chip that
+            // cycles rather than a picker — and the label says which one is
+            // running, not which one it would switch to.
+            let engine = cfg.cw_engine;
+            if crate::chrome::chip(
+                ui,
+                engine == CwEngine::Timing,
+                RichText::new(engine.tr()).size(10.5),
+            )
+            .on_hover_text(tr!(
+                "cw-click-decoder-neural-one-copies",
+                hint = engine.hint(),
+                neural = match engine {
+                    CwEngine::Neural => "timing",
+                    CwEngine::Timing => "neural",
+                }
+            ))
+            .clicked()
+            {
+                cfg.cw_engine = match engine {
+                    CwEngine::Neural => CwEngine::Timing,
+                    CwEngine::Timing => CwEngine::Neural,
+                };
+                changed = true;
+            }
         }
 
         // Farnsworth: elements at the sending speed, spacing stretched to this.

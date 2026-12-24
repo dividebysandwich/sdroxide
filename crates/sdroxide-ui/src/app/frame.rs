@@ -982,6 +982,7 @@ impl eframe::App for SdroxideApp {
             // takes the whole pane.
             let pan_out = self.panadapter_window_wanted();
             let panel_here = cw_mode && !self.panel_in_a_window(Mode::Cw);
+            let cw_fixed = self.digi_cfg_edit.cw_rx_off;
             let (wf_h, panel_h, show_wf, show_panel) = if !panel_here {
                 (ui.available_height(), 0.0, layers && !pan_out, false)
             } else if phone {
@@ -1005,7 +1006,11 @@ impl eframe::App for SdroxideApp {
                 // digital panels' floor is a few rows short of it on a small
                 // window. The waterfall pays, down to nothing if it must.
                 let usable = w + p;
-                let p = p.max(self.cw_panel_floor.min(usable));
+                let floor = self.cw_panel_floor.min(usable);
+                // With the decoder off there is no receive pane to give room
+                // to: the panel is as tall as its rows, and the waterfall has
+                // the rest.
+                let p = if cw_fixed && floor > 0.0 { floor } else { p.max(floor) };
                 (usable - p, p, true, true)
             };
             let width = ui.available_width();
@@ -1031,7 +1036,7 @@ impl eframe::App for SdroxideApp {
                         egui::vec2(width, 7.0),
                         Some(crate::theme::PANEL()),
                     );
-                    if hresp.dragged() {
+                    if hresp.dragged() && !cw_fixed {
                         let d = hresp.drag_delta().y / ui.available_height().max(1.0);
                         self.view.digi_panel_fraction =
                             (self.view.digi_panel_fraction - d).clamp(0.2, 0.82);
