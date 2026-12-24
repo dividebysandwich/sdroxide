@@ -7098,6 +7098,14 @@ hertz off is fine too: the decoder follows the tones up to ±350 Hz away.
   nothing selected and nothing arriving it shows everything decoded, message or
   not, which is the honest view when a header has been missed.
 
+Too little room for a whole message? Drag the `— — —` handle on the panel's top
+edge up, or double-click it for the full height.
+
+**When a station fades out or the next one takes over**, the decoder looks for
+the tones and the character timing afresh by itself, so a message is picked up
+again after a gap and the next station's header is read from its first
+character. There is no need to change mode and back.
+
 **The time a message states** is shown beside its heading, where the body names
 one — `1200 UTC`, `0900Z`, `06:30 UTC`. It is read out of the text, not a field
 of the format: a gale warning states when it was issued, a station's time
@@ -7116,9 +7124,9 @@ over the next few hours instead of appearing four times half-copied.
 **The two numbers beside SYNC** are what the mode's error correction actually
 did. NAVTEX has no checksum: every character is sent twice, five character times
 apart, in an alphabet where exactly four of seven bits are marks — so a single
-bit error makes a code that cannot exist, and the repeat is what replaces it.
-*Repaired* counts the characters taken from the repeat and *lost* the ones where
-both copies were bad; a lost character stands in the text as `*`, marked rather
+bit error makes a code that cannot exist. Where the first copy is damaged, the
+two are weighed together bit by bit. *Repaired* counts the characters recovered
+that way and *lost* the ones neither copy could settle; a lost character stands in the text as `*`, marked rather
 than hidden, because half a gale warning has to look like half a gale warning.
 
 **REV** swaps the mark and space tones, for a signal received on the other

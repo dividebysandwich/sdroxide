@@ -20,9 +20,9 @@
 //! N  ·  A  ·  U  N  T  A  I  U  C  T  A  I  L  C  _  A  _  L
 //! ```
 //!
-//! ("NAUTICAL", with the odd slots five behind the even ones.) A character
-//! whose leading copy is corrupt is taken from its repeat, and only when both
-//! are bad is anything lost.
+//! ("NAUTICAL", with the odd slots five behind the even ones.) The two copies
+//! are added bit by bit before a character is read, so one that is damaged in
+//! both can still come through whole.
 //!
 //! # Why the front end is written out again
 //!
@@ -61,9 +61,11 @@ const FEC_BITS: usize = FEC_CHARS * BITS;
 /// Bits between one leading character and the next: the stream alternates
 /// leading copies and repeats, so a character's own slots are two apart.
 const PAIR_BITS: usize = 2 * BITS;
+/// Characters the phase search is run over.
+const SYNC_SLOTS: usize = 12;
 /// Bits held so a character can be decoded once its repeat has arrived, plus
-/// the window the phase search runs over.
-const HISTORY_BITS: usize = FEC_BITS + BITS + PAIR_BITS * 12;
+/// the search window, plus as much again of the message in front of it.
+const HISTORY_BITS: usize = FEC_BITS + BITS + PAIR_BITS * SYNC_SLOTS * 2;
 
 // ─────────────────────────── CCIR 476 ───────────────────────────
 
@@ -150,121 +152,117 @@ pub fn figure_to_code(ch: char) -> Option<u8> {
 
 // ─────────────────────────── the receiver ───────────────────────────
 
-/// The rate the per-sample constants below were tuned at. Faster input is
-/// decimated to about this in the front end; see [`NavtexRx::decim`].
+/// The rate the receiver was designed at. Faster input is decimated to about
+/// this in the front end; see [`NavtexRx::decim`].
 const DESIGN_RATE: f64 = 8_000.0;
 
-/// Decision references settle at this rate per bit.
-const ATC_SMOOTH: f32 = 0.05;
-/// …and a branch that has been idle a while relaxes towards the other at this
-/// rate, so a long run of one tone does not leave the other's reference stale.
-const ATC_RELAX: f32 = 0.02;
-/// Bits of one tone before the other's reference starts relaxing.
-const ATC_IDLE_BITS: f32 = 8.0;
-/// How far below the louder reference the quieter one may sit.
-const ATC_MIN_RATIO: f32 = 0.05;
-/// Per sample decay of the level peak the signal is measured against — about a
-/// second and a half to halve at 8 kHz.
-const MAG_PEAK_DECAY: f32 = 0.999_94;
-/// Below this fraction of that peak, the station has stopped rather than faded.
-/// Thirteen decibels: a fade that deep has taken the message with it anyway,
-/// and holding a character phase through one costs the *next* message.
-const SIGNAL_GONE: f32 = 0.05;
-/// How hard an observed transition pulls the bit clock.
-const CLOCK_TRACK_GAIN: f32 = 0.05;
-
-/// AFC loop gain per sample, and the widest tuning error it will chase.
+/// How far off the expected centre the tones are looked for.
 ///
-/// The range is far wider than RTTY's ±90 Hz, and deliberately so. RTTY is
-/// tuned by the operator to a station they can hear and adjust; NAVTEX is a
-/// published service on assigned frequencies that every published tuning
-/// instruction rounds differently — 516.5 kHz, 516.6 kHz, 1700 Hz below the
-/// channel — so the dial is routinely a couple of hundred hertz from where the
-/// decoder expects the tones. There is no Doppler to speak of at 518 kHz and
-/// nothing for a loop here to chase into: the offset is the operator's own
-/// arithmetic and stays where it was put. Issue #608, reported as a strong
-/// steady signal decoding to mostly asterisks while fldigi read it cleanly.
-const AFC_GAIN: f32 = 3.0e-4;
-/// ±350 Hz, which covers every published NAVTEX dial figure and then some.
+/// Wide, and deliberately so. RTTY is tuned by the operator to a station they
+/// can hear and adjust; NAVTEX is a published service on assigned frequencies
+/// that every published tuning instruction rounds differently — 516.5 kHz,
+/// 516.6 kHz, 1700 Hz below the channel — so the dial is routinely a couple of
+/// hundred hertz from where the decoder expects the tones (issue #608).
 const AFC_LIMIT_HZ: f32 = 350.0;
-/// AFC needs the integrator settled on a single tone: its phase means nothing
-/// while the window straddles a transition. A quarter of a bit excludes exactly
-/// that, and unlike a magnitude floor it keeps working when mistuning has
-/// knocked both branches down the matched filter's skirt — which is the case
-/// this loop exists for.
+/// How long a stretch the tones are looked for in, and how often, while there
+/// is no signal in phase.
+const SEARCH_S: f64 = 1.0;
+const SEARCH_EVERY_S: f64 = 0.25;
+/// Half-width of the hump each keyed tone makes in the spectrum, in Hz.
+const TONE_HUMP_HZ: f32 = 45.0;
+/// How far a pair of tones has to stand out of the search range's median
+/// before the receiver moves to it. Below this it stays where it last heard a
+/// signal: every station on the channel is on the same frequency.
+const SEARCH_OUTSTANDS: f32 = 2.0;
+/// Once in phase the residual error is followed per sample at this gain, and an
+/// error larger than the clamp is taken for noise.
+const AFC_GAIN: f32 = 1.0e-4;
+const AFC_CLAMP_HZ: f32 = 60.0;
+/// The phase advance of a tone means nothing while the integrator straddles a
+/// transition, so the loop waits this much of a bit after one.
 const AFC_SETTLE: f32 = 0.25;
-/// Floor on branch separation for AFC, low enough not to limit pull-in and
-/// only there to keep the loop out of pure noise.
-const AFC_SEP_MIN: f32 = 0.2;
 
-/// Half-width of the front-end band-pass, in Hz.
-///
-/// Both tones, the keying sidebands of a 100-baud square wave, and the whole
-/// AFC pull-in range with a margin — the same sum RTTY builds, and for the
-/// same reason: a filter narrower than the loop's range would be discarding the
-/// outer tone of a signal the loop is still trying to find.
+/// Tone envelopes, in bits: up in a quarter of one, down over sixteen, so a
+/// tone that is merely not being keyed keeps its level.
+const ENV_ATTACK_BITS: f32 = 0.25;
+const ENV_RELEASE_BITS: f32 = 16.0;
+/// The noise under them, the other way about.
+const FLOOR_RISE_BITS: f32 = 48.0;
+
+/// Bits the symbol timing is averaged over.
+const TIMING_BITS: f32 = 60.0;
+
+/// Half-width of the front-end band-pass, in Hz: both tones, the keying
+/// sidebands of a 100-baud square wave, and the whole tuning range with a
+/// margin.
 fn front_end_hz() -> f64 {
     f64::from(NAVTEX_SHIFT_HZ / 2.0 + AFC_LIMIT_HZ + 20.0) + 2.0 * NAVTEX_BAUD
 }
 
-/// Both bit phases are decoded at once — see [`BitPhase`].
+/// How alike the two copies have to be, over the search window, before the
+/// stream is declared in phase: a correlation coefficient of the soft bits.
 ///
-/// Nudging a free-running clock towards "a transition sits at phase 0.5" locks
-/// at either of **two** points: the right one, and one exactly half a bit away
-/// where every strobe straddles two symbols. Which it falls into depends on
-/// where the signal started, and the wrong one is stable — a run of identical
-/// bits looks perfectly clean from there, so nothing local to the clock can
-/// tell them apart. Measured: the decoder read a stream that began at sample
-/// zero and read nothing at all when the same stream began after a second of
-/// silence, which is every real signal (a NAVTEX slot is ten minutes of nothing
-/// and then a station).
-///
-/// What *can* tell them apart is the character-phase search: it is looking for
-/// a constant-ratio code, and from the wrong bit phase there is not one. So
-/// rather than guess and retry — which costs the front of a message every time,
-/// and the front of a NAVTEX message is the header that identifies it — both
-/// are slicedapart and whichever finds a character phase is the one that is
-/// read. The second costs one more bit history and one more search per bit;
-/// the front end, which is all the arithmetic, is shared.
-const PHASES: usize = 2;
-
-/// Characters of the phase search that must be valid before the stream is
-/// declared in phase. Eight of the fourteen candidate offsets are wrong by a
-/// whole character, and a wrong one scores near zero on a constant-ratio code.
-const SYNC_SCORE: i32 = 8;
-/// Consecutive character slots with neither copy readable before the character
-/// phase is given up and searched for again.
-const LOSS_LIMIT: u32 = 24;
-/// Consecutive slots whose two copies both parsed and disagreed before the same
-/// happens. Shorter than the loss limit because it is much stronger evidence: a
-/// pair of legal codes that differ cannot both be right, and in the wrong phase
-/// it is the ordinary case rather than the exception.
-const DISAGREE_LIMIT: u32 = 6;
+/// Noise averages zero with a spread of a tenth over the window's eighty-four
+/// bits, and a wrong phase of a real signal the same; a signal with one bit in
+/// ten wrong still scores 0.6.
+const SYNC_CORR: f32 = 0.5;
+/// Of the window's twenty-four codes, how many must also be legal. A noise code
+/// is legal about one time in four, and one read a bit off its boundary not
+/// much more often than one in three.
+const SYNC_VALID: usize = 13;
+/// The copies' likeness, averaged over [`LOSS_SLOTS`], below which the signal
+/// has gone. Low: it only has to tell a bad signal from none.
+const LOSS_CORR: f32 = 0.18;
+/// Slots that average runs over: from a good signal to nothing it takes about
+/// two seconds to fall through [`LOSS_CORR`].
+const LOSS_SLOTS: f32 = 8.0;
+/// Slots in a row the search may prefer another phase before it gets it.
+const OUTVOTED_LIMIT: u32 = 6;
+/// A character is lost when its least certain bit is within this fraction of
+/// the average bit of having gone the other way. Set where a character printed
+/// wrong is about as rare as the mode allows: a wrong figure in a position is
+/// worse than a hole.
+const MARGIN: f32 = 0.35;
 
 /// The state of one character slot, for the panel's quality readout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CharSource {
     /// The leading copy was a legal code.
     Direct,
-    /// It was not, and the repeat five slots later was.
+    /// It was not, and the character came from the repeat, or from the two
+    /// copies put together.
     Repeat,
-    /// Neither was: the character is lost and stands in the text as `*`.
+    /// Neither was enough: the character is lost and stands in the text as `*`.
     Lost,
 }
 
 /// A NAVTEX / SITOR-B receiver: audio in, text out.
+///
+/// # Finding a signal, and losing it
+///
+/// A NAVTEX channel is ten minutes of one station, then noise, then another
+/// station, for as long as the receiver is left on. So nothing in here is a
+/// loop that has to find its own way back after an hour of noise:
+///
+/// * the **tuning** is read off a spectrum of the last second while no signal
+///   is in phase, and only followed by a loop once one is;
+/// * the **symbol timing** is the phase of the 100 Hz component of the
+///   discriminator's magnitude, which has one answer, where a clock nudged by
+///   transitions has two, half a bit apart;
+/// * the **character phase** is declared on how alike the two copies of the
+///   last twelve characters are, and dropped when that stops being so.
+///
+/// The arrangement before this one tracked the tuning through the noise as
+/// well, walked off, and decoded the first station of a session and almost
+/// nothing after it until the mode was changed and back (issue #608).
 pub struct NavtexRx {
     /// The rate everything after the front end runs at: the input rate
     /// divided by [`NavtexRx::decim`].
     rate: f64,
     /// The rate audio is handed in at.
     rate_in: f64,
-    /// Input samples per processed one. The loops below are tuned per sample
-    /// at the 8 kHz the receiver was designed at — reference smoothing, level
-    /// peak, AFC gain, clock pulls — and at the 48 kHz the engine feeds them
-    /// they all ran six times as fast: a clean 518 kHz broadcast lost a
-    /// quarter of its characters, where the same audio at 12 kHz lost none
-    /// (#608). So the front end decimates back down to about that rate.
+    /// Input samples per processed one: the engine feeds 48 kHz and a
+    /// 100-baud receiver has no use for it.
     decim: usize,
     /// Where in the current group of `decim` input samples we are.
     decim_pos: usize,
@@ -275,101 +273,130 @@ pub struct NavtexRx {
     ph: f32,
     ph_inc: f32,
     lpf: ComplexFir,
+    /// The tuning correction, applied after the front end.
+    afc_ph: f32,
     tone_ph: f32,
     tone_inc: f32,
     mark_int: Integrator,
     space_int: Integrator,
-    ref_mark: f32,
-    ref_space: f32,
-    mark_idle: f32,
-    space_idle: f32,
+    mark_env: f32,
+    space_env: f32,
+    mark_floor: f32,
+    space_floor: f32,
     mag: f32,
-    mag_peak: f32,
 
-    /// AFC: the residual tuning error it has found so far, folded into
-    /// `ph_inc` — see [`NavtexRx::afc_offset_hz`].
+    /// The tuning error found so far, in Hz.
     afc_hz: f32,
     afc_enabled: bool,
+    search: ToneSearch,
     /// The winning branch's integrator output last sample, and which branch won.
     /// Their phase difference is the residual frequency, already averaged over
-    /// a bit, so no separate discriminator is needed and nothing has to be
-    /// aligned against the bit decision — the same trick RTTY uses.
-    prev_win: crate::Complex32,
+    /// a bit.
+    prev_win: Complex32,
     prev_win_mark: bool,
-    have_win: bool,
     /// Samples the same branch has gone on winning, for [`AFC_SETTLE`].
     win_run: f32,
 
-    // Bit clock.
+    // Symbol timing.
     spb: f32,
+    /// Free-running bit phase, 0..1.
     clk: f32,
-    last_bit: bool,
-    have_last: bool,
-    /// The symbol being integrated for each bit phase: the signed sum, and the
-    /// sum of magnitudes beside it, so a caller could read how open the eye was.
-    acc: [f32; PHASES],
-    acc_abs: [f32; PHASES],
+    /// The 100 Hz component of the discriminator's magnitude against `clk`.
+    timing: Complex32,
+    /// Samples to the next strobe.
+    to_strobe: f32,
 
-    /// The two bit phases, half a symbol apart — see [`PHASES`].
-    phases: [BitPhase; PHASES],
-    /// Which of them is being read. `None` until one finds a character phase.
-    active: Option<usize>,
+    framer: Framer,
 }
 
-/// One bit phase: the sliced bits, the character phase found in them, and the
-/// text that comes out.
-///
-/// Two of these run side by side, half a symbol apart — see [`PHASES`].
-struct BitPhase {
-    /// Bit history, newest last. `true` is a mark bit.
-    bits: VecDeque<bool>,
-    /// Bits seen since this phase started, so a latched character phase can be
-    /// held as an absolute position rather than an index into a moving window.
-    seen: u64,
-    /// Bit index of the next leading copy to decode, once in phase.
-    next_at: Option<u64>,
-    lost_run: u32,
-    /// Bit index past the last slot already decoded into text, so a re-sync
-    /// cannot read the same bits twice.
-    emitted_to: u64,
-    /// Consecutive slots whose two copies were both legal and different — see
-    /// [`BitPhase::decode_slot`].
-    disagree: u32,
-
-    figures: bool,
-    /// Quality of the last character slot decoded.
-    last_source: CharSource,
-    direct: u64,
-    repaired: u64,
-    lost: u64,
+/// Where in the audio the two tones are, from the spectrum of the last second.
+struct ToneSearch {
+    ring: Vec<Complex32>,
+    pos: usize,
+    /// Samples since the last look, and the total seen up to a full ring.
+    since: usize,
+    filled: usize,
+    fft: std::sync::Arc<dyn rustfft::Fft<f32>>,
+    /// Length of one transform; the ring is averaged over several.
+    n: usize,
 }
 
-impl BitPhase {
-    fn new() -> Self {
-        BitPhase {
-            bits: VecDeque::with_capacity(HISTORY_BITS + BITS),
-            seen: 0,
-            next_at: None,
-            lost_run: 0,
-            emitted_to: 0,
-            disagree: 0,
-            figures: false,
-            last_source: CharSource::Direct,
-            direct: 0,
-            repaired: 0,
-            lost: 0,
+impl ToneSearch {
+    fn new(rate: f64) -> Self {
+        let n = ((rate / 8.0) as usize).next_power_of_two();
+        ToneSearch {
+            ring: vec![Complex32::new(0.0, 0.0); (rate * SEARCH_S) as usize],
+            pos: 0,
+            since: 0,
+            filled: 0,
+            fft: rustfft::FftPlanner::new().plan_fft_forward(n),
+            n,
         }
     }
 
-    fn in_sync(&self) -> bool {
-        self.next_at.is_some()
+    fn clear(&mut self) {
+        self.filled = 0;
+        self.since = 0;
     }
 
-    /// Forget the character phase — the signal it was found in has gone.
-    fn drop_sync(&mut self) {
-        self.next_at = None;
-        self.lost_run = 0;
-        self.disagree = 0;
+    fn push(&mut self, z: Complex32) {
+        self.ring[self.pos] = z;
+        self.pos = (self.pos + 1) % self.ring.len();
+        self.filled = (self.filled + 1).min(self.ring.len());
+        self.since += 1;
+    }
+
+    /// The offset of a pair of tones [`NAVTEX_SHIFT_HZ`] apart, if one stands
+    /// out.
+    fn look(&mut self, rate: f64) -> Option<f32> {
+        self.since = 0;
+        if self.filled < self.ring.len() {
+            return None;
+        }
+        let (n, len) = (self.n, self.ring.len());
+        let mut power = vec![0.0f32; n];
+        let mut buf = vec![Complex32::new(0.0, 0.0); n];
+        let mut at = 0;
+        while at + n <= len {
+            for (i, b) in buf.iter_mut().enumerate() {
+                let w = 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / n as f32).cos();
+                *b = self.ring[(self.pos + at + i) % len] * w;
+            }
+            self.fft.process(&mut buf);
+            for (p, b) in power.iter_mut().zip(&buf) {
+                *p += b.norm_sqr();
+            }
+            at += n / 2;
+        }
+        let bin_hz = rate as f32 / n as f32;
+        let hump = (TONE_HUMP_HZ / bin_hz).round() as i32;
+        let around = |hz: f32| -> f32 {
+            let mid = (hz / bin_hz).round() as i32;
+            (-hump..=hump)
+                .map(|k| {
+                    let w = 1.0 - (k.abs() as f32) / (hump + 1) as f32;
+                    w * power[(mid + k).rem_euclid(n as i32) as usize]
+                })
+                .sum()
+        };
+        let steps = (AFC_LIMIT_HZ / bin_hz) as i32;
+        let half = NAVTEX_SHIFT_HZ / 2.0;
+        // The harmonic mean of the two, so both have to be there: a carrier on
+        // its own, however strong, is one tone and noise.
+        let score: Vec<f32> = (-steps..=steps)
+            .map(|k| {
+                let hz = k as f32 * bin_hz;
+                let (m, s) = (around(hz + half), around(hz - half));
+                if m + s > 0.0 { 2.0 * m * s / (m + s) } else { 0.0 }
+            })
+            .collect();
+        let (best, &top) = score.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1))?;
+        let mut sorted = score.clone();
+        sorted.sort_by(f32::total_cmp);
+        if top <= sorted[sorted.len() / 2] * SEARCH_OUTSTANDS {
+            return None;
+        }
+        Some((best as i32 - steps) as f32 * bin_hz)
     }
 }
 
@@ -377,6 +404,7 @@ impl NavtexRx {
     pub fn new(rate_in: f64) -> Self {
         let decim = ((rate_in / DESIGN_RATE).floor() as usize).max(1);
         let rate = rate_in / decim as f64;
+        let spb = (rate / NAVTEX_BAUD) as f32;
         let mut rx = NavtexRx {
             rate,
             rate_in,
@@ -386,11 +414,8 @@ impl NavtexRx {
             reverse: false,
             ph: 0.0,
             ph_inc: 0.0,
-            // Wide enough for both tones, the keying sidebands of a 100-baud
-            // square wave, and the whole AFC pull-in range: a band-pass that
-            // clipped an off-tune signal's outer tone would be filtering away
-            // the very thing AFC exists to find. The matched filters below do
-            // the real noise rejection, so all this has to do is keep
+            // Wide enough for the whole tuning range; the matched filters below
+            // do the real noise rejection, so all this has to do is keep
             // neighbours out.
             //
             // At the input rate, so it is also the anti-alias filter for the
@@ -404,30 +429,27 @@ impl NavtexRx {
                 front_end_hz(),
                 rate_in,
             )),
+            afc_ph: 0.0,
             tone_ph: 0.0,
-            tone_inc: 0.0,
-            mark_int: Integrator::new((rate / NAVTEX_BAUD) as usize),
-            space_int: Integrator::new((rate / NAVTEX_BAUD) as usize),
-            ref_mark: 0.0,
-            ref_space: 0.0,
-            mark_idle: 0.0,
-            space_idle: 0.0,
+            tone_inc: std::f32::consts::TAU * (NAVTEX_SHIFT_HZ / 2.0) / rate as f32,
+            mark_int: Integrator::new(spb as usize),
+            space_int: Integrator::new(spb as usize),
+            mark_env: 0.0,
+            space_env: 0.0,
+            mark_floor: 0.0,
+            space_floor: 0.0,
             mag: 0.0,
-            mag_peak: 0.0,
             afc_hz: 0.0,
             afc_enabled: true,
-            prev_win: crate::Complex32::new(0.0, 0.0),
+            search: ToneSearch::new(rate),
+            prev_win: Complex32::new(0.0, 0.0),
             prev_win_mark: false,
-            have_win: false,
             win_run: 0.0,
-            spb: (rate / NAVTEX_BAUD) as f32,
+            spb,
             clk: 0.0,
-            last_bit: false,
-            have_last: false,
-            acc: [0.0; PHASES],
-            acc_abs: [0.0; PHASES],
-            phases: [BitPhase::new(), BitPhase::new()],
-            active: None,
+            timing: Complex32::new(0.0, 0.0),
+            to_strobe: spb,
+            framer: Framer::new(),
         };
         rx.retune();
         rx
@@ -447,23 +469,17 @@ impl NavtexRx {
 
     fn retune(&mut self) {
         self.ph_inc = std::f32::consts::TAU * self.center_hz / self.rate_in as f32;
-        self.tone_inc = std::f32::consts::TAU * (NAVTEX_SHIFT_HZ / 2.0) / self.rate as f32;
-    }
-
-    /// Fold the AFC pull into the mixer reference. Only the reference moves,
-    /// never the tone separation: the filter is still centred on the tones, so
-    /// a corrected signal is filtered exactly as a well-tuned one is.
-    fn apply_afc(&mut self) {
-        self.ph_inc = std::f32::consts::TAU * (self.center_hz + self.afc_hz) / self.rate_in as f32;
     }
 
     /// Move the expected audio centre. The shift is fixed by the standard, but
     /// the dial's idea of where that is moves with the cursor, so a retune
-    /// drops the AFC pull: the loop then re-finds the signal from wherever the
-    /// operator has just put it.
+    /// drops the tuning correction and the signal is looked for again from
+    /// wherever the operator has just put it.
     pub fn set_center_hz(&mut self, hz: f32) {
         self.center_hz = hz;
         self.afc_hz = 0.0;
+        self.search.clear();
+        self.framer.drop_sync();
         self.retune();
     }
 
@@ -473,7 +489,6 @@ impl NavtexRx {
         self.afc_enabled = on;
         if !on {
             self.afc_hz = 0.0;
-            self.retune();
         }
     }
 
@@ -493,28 +508,23 @@ impl NavtexRx {
         self.mag
     }
 
-    /// Whether either bit phase has the character phase latched.
+    /// Whether the character phase is latched.
     #[must_use]
     pub fn in_sync(&self) -> bool {
-        self.phases.iter().any(BitPhase::in_sync)
+        self.framer.next_at.is_some()
     }
 
     /// How the last character was obtained.
     #[must_use]
     pub fn last_source(&self) -> CharSource {
-        self.phases[self.active.unwrap_or(0)].last_source
+        self.framer.last_source
     }
 
     /// `(taken directly, repaired from the repeat, lost)` since the receiver
     /// started — the only honest quality figure a mode with no CRC has.
-    ///
-    /// From the phase being read: the other one is decoding the same signal off
-    /// the wrong grid, and counting its failures would report a receiver that
-    /// is working perfectly as one losing half of everything.
     #[must_use]
     pub fn counts(&self) -> (u64, u64, u64) {
-        let p = &self.phases[self.active.unwrap_or(0)];
-        (p.direct, p.repaired, p.lost)
+        (self.framer.direct, self.framer.repaired, self.framer.lost)
     }
 
     /// Feed audio; returns whatever text it completed.
@@ -531,319 +541,282 @@ impl NavtexRx {
         }
         let mut filtered = Vec::with_capacity(audio.len());
         self.lpf.process(&mixed, &mut filtered);
-        let mut bb = Vec::with_capacity(filtered.len() / self.decim + 1);
         for z in filtered {
             if self.decim_pos == 0 {
-                bb.push(z);
+                self.sample(z, &mut out);
             }
             self.decim_pos = (self.decim_pos + 1) % self.decim;
-        }
-
-        for z in bb {
-            let (s, c) = (self.tone_ph.sin(), self.tone_ph.cos());
-            self.tone_ph += self.tone_inc;
-            if self.tone_ph > std::f32::consts::TAU {
-                self.tone_ph -= std::f32::consts::TAU;
-            }
-            let m_c = self.mark_int.push(z * Complex32::new(c, -s));
-            let sp_c = self.space_int.push(z * Complex32::new(c, s));
-            let m = m_c.norm();
-            let sp = sp_c.norm();
-            let total = m + sp;
-            self.mag += 0.02 * (total - self.mag);
-            // A slow peak to measure the level against. Rises at once and
-            // falls over a second or two, so a station that has stopped is
-            // recognisable as one — see `NavtexRx::strobe`.
-            self.mag_peak = self.mag_peak.max(self.mag) * MAG_PEAK_DECAY;
-
-            // Seed the decision references, and re-seed them when a signal
-            // returns after a silence has decayed them away. A NAVTEX slot is
-            // ten minutes of nothing and then a station, so this is not an edge
-            // case — it is every transmission after the first. Left to decay,
-            // the references reach the denormal floor and the ratios below come
-            // back as noise: the receiver decoded the first broadcast of a
-            // session and nothing after it.
-            if total > 1e-12 && (self.ref_mark + self.ref_space) < total * 0.05 {
-                self.ref_mark = total * 0.5;
-                self.ref_space = total * 0.5;
-            }
-            // Each branch against its own recent level rather than against the
-            // other, so a selective fade that leaves one tone well down still
-            // decodes — the same rule RTTY uses, and on 518 kHz at night it is
-            // the difference between a message and a page of stars.
-            let (dm, ds) = if self.ref_mark > 1e-20 && self.ref_space > 1e-20 {
-                (m / self.ref_mark, sp / self.ref_space)
-            } else {
-                (m, sp)
-            };
-            let phys_mark = dm > ds;
-            let idle_limit = ATC_IDLE_BITS * self.spb;
-            if phys_mark {
-                self.ref_mark += ATC_SMOOTH * (m - self.ref_mark);
-                self.space_idle += 1.0;
-                self.mark_idle = 0.0;
-                if self.space_idle > idle_limit {
-                    self.ref_space += ATC_RELAX * (self.ref_mark - self.ref_space);
-                }
-            } else {
-                self.ref_space += ATC_SMOOTH * (sp - self.ref_space);
-                self.mark_idle += 1.0;
-                self.space_idle = 0.0;
-                if self.mark_idle > idle_limit {
-                    self.ref_mark += ATC_RELAX * (self.ref_space - self.ref_mark);
-                }
-            }
-            // Keep the two references in proportion: a branch that has been
-            // idle for a long time must not sit so far below the other that
-            // its first sample of signal reads as a hundred times the level it
-            // is. The same floor the RTTY receiver keeps, for the same reason.
-            let floor = self.ref_mark.max(self.ref_space) * ATC_MIN_RATIO;
-            self.ref_mark = self.ref_mark.max(floor);
-            self.ref_space = self.ref_space.max(floor);
-
-            // AFC. The winning branch's integrator output is a phasor turning
-            // at exactly the residual tuning error, already averaged over a
-            // bit, so its phase advance *is* the error in Hz. Same measurement,
-            // and the same reason for the settle and separation gates, as
-            // RTTY's — see the constants.
-            if self.have_win && phys_mark == self.prev_win_mark {
-                self.win_run += 1.0;
-            } else {
-                self.win_run = 0.0;
-            }
-            let win = if phys_mark { m_c } else { sp_c };
-            if self.afc_enabled
-                && (dm - ds).abs() > AFC_SEP_MIN
-                && self.win_run > AFC_SETTLE * self.spb
-            {
-                let d = win * self.prev_win.conj();
-                if d.norm_sqr() > 1e-24 {
-                    let hz_per_rad = self.rate as f32 / std::f32::consts::TAU;
-                    let err = (d.arg() * hz_per_rad).clamp(-AFC_LIMIT_HZ, AFC_LIMIT_HZ);
-                    let was = self.afc_hz;
-                    self.afc_hz = (self.afc_hz + AFC_GAIN * err).clamp(-AFC_LIMIT_HZ, AFC_LIMIT_HZ);
-                    if self.afc_hz != was {
-                        self.apply_afc();
-                    }
-                }
-            }
-            // Tracked whether or not the loop is running, so turning AFC back on
-            // starts from a current phasor instead of one from before it was
-            // switched off.
-            self.prev_win = win;
-            self.prev_win_mark = phys_mark;
-            self.have_win = true;
-
-            self.advance_clock(dm - ds, phys_mark, &mut out);
         }
         out
     }
 
-    /// One sample of the bit clock.
-    ///
-    /// Synchronous: there is no start bit to acquire on, so the clock
-    /// free-runs and every observed transition nudges it towards putting the
-    /// strobe where a moving-average matched filter has finished a symbol — a
-    /// half-bit after the crossover it just saw.
-    ///
-    /// The decision is integrated over the whole symbol rather than taken at
-    /// the strobe, and the same sum is what measures the eye: see [`EYE_OPEN`]
-    /// for the half-bit ambiguity that measurement exists to break.
-    fn advance_clock(&mut self, d: f32, mark: bool, out: &mut String) {
-        for p in 0..PHASES {
-            self.acc[p] += d;
-            self.acc_abs[p] += d.abs();
+    /// One sample after the front end.
+    fn sample(&mut self, z: Complex32, out: &mut String) {
+        self.search.push(z);
+        if self.afc_enabled
+            && !self.in_sync()
+            && self.search.since as f64 >= self.rate * SEARCH_EVERY_S
+            && let Some(hz) = self.search.look(self.rate)
+        {
+            self.afc_hz = hz;
         }
-        if self.have_last && mark != self.last_bit {
-            let mut e = 0.5 - self.clk;
-            if e > 0.5 {
-                e -= 1.0;
-            } else if e < -0.5 {
-                e += 1.0;
-            }
-            self.clk = (self.clk + CLOCK_TRACK_GAIN * e).rem_euclid(1.0);
-        }
-        self.last_bit = mark;
-        self.have_last = true;
 
-        let before = self.clk;
-        self.clk += 1.0 / self.spb;
-        // Phase 1 strobes half a symbol after phase 0, so its symbol window is
-        // the one phase 0 straddles and the other way about — see [`PHASES`].
-        if before < 0.5 && self.clk >= 0.5 {
-            self.strobe(1, out);
-        }
-        if self.clk >= 1.0 {
-            self.clk -= 1.0;
-            self.strobe(0, out);
+        let z = z * Complex32::from_polar(1.0, -self.afc_ph);
+        self.afc_ph = (self.afc_ph + std::f32::consts::TAU * self.afc_hz / self.rate as f32)
+            .rem_euclid(std::f32::consts::TAU);
+        let (s, c) = self.tone_ph.sin_cos();
+        self.tone_ph = (self.tone_ph + self.tone_inc).rem_euclid(std::f32::consts::TAU);
+        let mark = self.mark_int.push(z * Complex32::new(c, -s));
+        let space = self.space_int.push(z * Complex32::new(c, s));
+        let (m, sp) = (mark.norm(), space.norm());
+        self.mag += 0.02 * (m + sp - self.mag);
+
+        let soft = self.discriminate(m, sp);
+        self.track_tuning(if soft > 0.0 { mark } else { space }, soft > 0.0);
+
+        // The magnitude of what the two filters disagree by is highest when a
+        // bit has just been integrated whole and dips between two that differ,
+        // so its 100 Hz component points at the strobe.
+        let turn = Complex32::from_polar(1.0, std::f32::consts::TAU * self.clk);
+        self.timing += (turn * (m - sp).abs() - self.timing) / (TIMING_BITS * self.spb);
+        self.clk = (self.clk + 1.0 / self.spb).fract();
+        self.to_strobe -= 1.0;
+        if self.to_strobe <= 0.0 {
+            let best = self.timing.arg() / std::f32::consts::TAU;
+            let mut early = (best - self.clk).rem_euclid(1.0);
+            if early > 0.5 {
+                early -= 1.0;
+            }
+            // In phase, a bit may not be gained or lost, so the strobe only
+            // leans towards its place; out of phase it goes there.
+            let step = if self.in_sync() { (early * 0.1).clamp(-0.01, 0.01) } else { early };
+            self.to_strobe += self.spb * (1.0 + step);
+            let soft = if self.reverse { -soft } else { soft };
+            self.framer.push(soft, out);
         }
     }
 
-    /// Slice one symbol on bit phase `p` and hand it to that phase's framer.
+    /// The soft bit: mark against space, each clipped to its own envelope and
+    /// weighted by it, about a threshold half-way between the two.
     ///
-    /// Only the phase that has found a character phase is read; the other is
-    /// still decoded, because it is what the decoder falls back on when the
-    /// signal restarts and the clock lands on the other lock point.
-    fn strobe(&mut self, p: usize, out: &mut String) {
-        // A signal that has gone takes its character phase with it. The gap
-        // between two NAVTEX slots is minutes, and the transmission after it
-        // shares no bit alignment with the one before — a phase held across the
-        // gap reads the whole of the next message off the wrong grid, and the
-        // loss counter alone takes tens of characters to notice. Those
-        // characters are the header.
-        if self.mag < self.mag_peak * SIGNAL_GONE {
-            self.phases[p].drop_sync();
-        }
-        let bit = (self.acc[p] > 0.0) != self.reverse;
-        self.acc[p] = 0.0;
-        self.acc_abs[p] = 0.0;
-        let mut text = String::new();
-        self.phases[p].push_bit(bit, &mut text);
-        // Whichever has a character phase is the one that is read. The one
-        // already being read keeps it, so a moment where both are in sync does
-        // not swap the stream mid-message.
-        match self.active {
-            Some(a) if self.phases[a].in_sync() => {
-                if a == p {
-                    out.push_str(&text);
-                }
+    /// Selective fading on 518 kHz at night takes one tone at a time, and the
+    /// other one alone still carries every bit — provided the threshold is
+    /// *its* half-way point. Weighted by the envelope, so that a copy received
+    /// in a fade counts for less than the one that was not.
+    fn discriminate(&mut self, m: f32, sp: f32) -> f32 {
+        let fast = 1.0 / (ENV_ATTACK_BITS * self.spb);
+        let env = |e: &mut f32, x: f32| {
+            let k = if x > *e { fast } else { 1.0 / (ENV_RELEASE_BITS * self.spb) };
+            *e += k * (x - *e);
+        };
+        env(&mut self.mark_env, m);
+        env(&mut self.space_env, sp);
+        let floor = |f: &mut f32, x: f32| {
+            let k = if x < *f { fast } else { 1.0 / (FLOOR_RISE_BITS * self.spb) };
+            *f += k * (x - *f);
+        };
+        floor(&mut self.mark_floor, m);
+        floor(&mut self.space_floor, sp);
+        let noise = self.mark_floor.min(self.space_floor);
+        let over = |x: f32, e: f32| (x.min(e) - noise).max(0.0);
+        let (me, se) = ((self.mark_env - noise).max(0.0), (self.space_env - noise).max(0.0));
+        over(m, self.mark_env) * me - over(sp, self.space_env) * se - 0.5 * (me * me - se * se)
+    }
+
+    /// Follow what is left of the tuning error, once there is a signal in
+    /// phase to follow. `win` is the integrator of the tone being received: a
+    /// phasor turning at exactly that error.
+    fn track_tuning(&mut self, win: Complex32, mark: bool) {
+        self.win_run = if mark == self.prev_win_mark { self.win_run + 1.0 } else { 0.0 };
+        if self.afc_enabled && self.in_sync() && self.win_run > AFC_SETTLE * self.spb {
+            let d = win * self.prev_win.conj();
+            if d.norm_sqr() > 0.0 {
+                let err = d.arg() * self.rate as f32 / std::f32::consts::TAU;
+                self.afc_hz = (self.afc_hz + AFC_GAIN * err.clamp(-AFC_CLAMP_HZ, AFC_CLAMP_HZ))
+                    .clamp(-AFC_LIMIT_HZ, AFC_LIMIT_HZ);
             }
-            _ => {
-                self.active = (0..PHASES).find(|&i| self.phases[i].in_sync());
-                if self.active == Some(p) {
-                    out.push_str(&text);
-                }
-            }
         }
+        self.prev_win = win;
+        self.prev_win_mark = mark;
     }
 }
 
-impl BitPhase {
-    /// One decided bit into the history, and whatever that completes.
-    fn push_bit(&mut self, bit: bool, out: &mut String) {
+/// The soft bits, the character phase found in them, and the text that comes
+/// out.
+struct Framer {
+    /// Bit history, newest last: positive is a mark bit, and the size says how
+    /// sure.
+    bits: VecDeque<f32>,
+    /// Bits seen since the start, so a latched character phase can be held as
+    /// an absolute position rather than an index into a moving window.
+    seen: u64,
+    /// Bit index of the next leading copy to decode, once in phase.
+    next_at: Option<u64>,
+    /// Bit index past the last slot already decoded into text, so a re-sync
+    /// cannot read the same bits twice.
+    emitted_to: u64,
+    /// How alike the two copies have been lately.
+    likeness: f32,
+    /// Slots in a row at which the search preferred another phase.
+    outvoted: u32,
+
+    figures: bool,
+    last_source: CharSource,
+    direct: u64,
+    repaired: u64,
+    lost: u64,
+}
+
+/// Seven soft bits.
+type SoftCode = [f32; BITS];
+
+fn hard(c: &SoftCode) -> u8 {
+    c.iter().enumerate().fold(0, |code, (i, &b)| if b > 0.0 { code | 1 << i } else { code })
+}
+
+/// How alike two codes are, −1..1.
+fn likeness(a: &SoftCode, b: &SoftCode) -> f32 {
+    let dot: f32 = a.iter().zip(b).map(|(x, y)| x * y).sum();
+    let size = |c: &SoftCode| c.iter().map(|x| x * x).sum::<f32>();
+    let n = (size(a) * size(b)).sqrt();
+    if n > 0.0 { dot / n } else { 0.0 }
+}
+
+/// The phasing pair is the one place a slot and its repeat legitimately differ:
+/// a transmitter idling sends alpha and rep on alternating slots. Taken for it
+/// when the two are clearly more like that pair than like each other.
+fn is_phasing(dx: &SoftCode, rx: &SoftCode) -> bool {
+    let sent = |code: u8| -> SoftCode {
+        std::array::from_fn(|i| if code & (1 << i) != 0 { 1.0 } else { -1.0 })
+    };
+    let (alpha, rep) = (sent(CODE_ALPHA), sent(CODE_REP));
+    let pair = (likeness(dx, &alpha) + likeness(rx, &rep))
+        .max(likeness(dx, &rep) + likeness(rx, &alpha))
+        / 2.0;
+    pair > 0.7 && pair > likeness(dx, rx) + 0.3
+}
+
+impl Framer {
+    fn new() -> Self {
+        Framer {
+            bits: VecDeque::with_capacity(HISTORY_BITS + 1),
+            seen: 0,
+            next_at: None,
+            emitted_to: 0,
+            likeness: 0.0,
+            outvoted: 0,
+            figures: false,
+            last_source: CharSource::Direct,
+            direct: 0,
+            repaired: 0,
+            lost: 0,
+        }
+    }
+
+    /// Forget the character phase, and the bits it was found in.
+    fn drop_sync(&mut self) {
+        self.next_at = None;
+        self.bits.clear();
+        self.emitted_to = self.seen;
+    }
+
+    /// One soft bit into the history, and whatever that completes.
+    fn push(&mut self, bit: f32, out: &mut String) {
         self.bits.push_back(bit);
         self.seen += 1;
         while self.bits.len() > HISTORY_BITS {
             self.bits.pop_front();
         }
-        // Index of the oldest bit still held.
-        let base = self.seen - self.bits.len() as u64;
-
-        match self.next_at {
-            None => {
-                if let Some(at) = self.find_phase(base) {
-                    // Catch up over everything the window already holds. The
-                    // search cannot answer until it has a window's worth of
-                    // bits, and a transmission's first characters are inside
-                    // that window — a decoder that started from `now` would
-                    // eat the `ZCZC` and the message's own serial number every
-                    // time.
-                    // …but never back over bits that have already been turned
-                    // into text. A re-sync — a transmission ending and another
-                    // starting, which share no phase — would otherwise read the
-                    // window a second time and print the last few characters
-                    // twice, which puts a second `ZCZC` in the stream and
-                    // frames a message out of the middle of one.
-                    let mut at = at;
-                    while at < self.emitted_to {
-                        at += PAIR_BITS as u64;
-                    }
-                    while at + FEC_BITS as u64 + BITS as u64 <= self.seen {
-                        if let Some(ch) = self.decode_slot(at, base) {
-                            out.push(ch);
-                        }
-                        at += PAIR_BITS as u64;
-                    }
-                    self.next_at = Some(at);
-                    self.emitted_to = at;
-                    self.lost_run = 0;
+        let mut at = match self.next_at {
+            Some(at) => at,
+            None => match self.find_phase() {
+                Some(at) => {
+                    self.likeness = SYNC_CORR;
+                    self.outvoted = 0;
+                    self.figures = false;
+                    at
                 }
+                None => return,
+            },
+        };
+        // Decodable once the repeat has arrived. More than one is ready only
+        // just after the phase was found, which is what recovers the front of
+        // a message — its `ZCZC` and serial number.
+        while at + (FEC_BITS + BITS) as u64 <= self.seen {
+            if let Some(ch) = self.decode_slot(at) {
+                out.push(ch);
             }
-            Some(at) => {
-                // Decodable once the repeat has arrived, which is `FEC_BITS`
-                // after the leading copy plus the character itself.
-                if self.seen >= at + FEC_BITS as u64 + BITS as u64 {
-                    if let Some(ch) = self.decode_slot(at, base) {
-                        out.push(ch);
-                    }
-                    self.next_at = Some(at + PAIR_BITS as u64);
-                    self.emitted_to = at + PAIR_BITS as u64;
-                    if self.lost_run >= LOSS_LIMIT || self.disagree >= DISAGREE_LIMIT {
-                        self.next_at = None;
-                        self.lost_run = 0;
-                        self.disagree = 0;
-                    }
-                }
-            }
+            at += PAIR_BITS as u64;
+            // The phase was settled on the first evidence there was. Later
+            // evidence may be better, and a wrong phase looks alive.
+            self.outvoted = match self.best_phase() {
+                Some(best) if best.abs_diff(at) % PAIR_BITS as u64 != 0 => self.outvoted + 1,
+                _ => 0,
+            };
         }
+        // A signal that has gone takes its character phase with it: the next
+        // station shares no bit alignment with this one.
+        let holds = self.likeness > LOSS_CORR && self.outvoted < OUTVOTED_LIMIT;
+        self.next_at = holds.then_some(at);
     }
 
-    /// The seven bits at absolute index `at` as a code, if they are all held.
-    fn code_at(&self, at: u64, base: u64) -> Option<u8> {
-        if at < base || at + BITS as u64 > base + self.bits.len() as u64 {
+    /// The seven bits at absolute index `at`. The caller knows they are held.
+    fn code_at(&self, at: u64) -> SoftCode {
+        let off = (at + self.bits.len() as u64 - self.seen) as usize;
+        // Least significant bit first in time, which is how the standard sends
+        // it and how every other decoder reads it.
+        std::array::from_fn(|i| self.bits[off + i])
+    }
+
+    /// The character at `at` and its repeat.
+    fn copies_at(&self, at: u64) -> (SoftCode, SoftCode) {
+        (self.code_at(at), self.code_at(at + FEC_BITS as u64))
+    }
+
+    /// One character slot, from both its copies.
+    ///
+    /// The copies are added bit by bit before anything is decided. Exactly four
+    /// of the seven are marks, so the four highest are — and how far the fourth
+    /// stands above the fifth is how sure that is. Deciding each copy on its
+    /// own first throws away the character every time each has lost a
+    /// different bit.
+    fn decode_slot(&mut self, at: u64) -> Option<char> {
+        let (dx, rx) = self.copies_at(at);
+        if is_phasing(&dx, &rx) {
+            self.note_likeness(1.0);
             return None;
         }
-        let off = (at - base) as usize;
-        let mut code = 0u8;
-        for i in 0..BITS {
-            // Least significant bit first in time, which is how the standard
-            // sends it and how every other decoder reads it.
-            if self.bits[off + i] {
-                code |= 1 << i;
-            }
-        }
-        Some(code)
-    }
+        let alike = likeness(&dx, &rx);
+        self.note_likeness(alike);
 
-    /// One character slot: the leading copy, or its repeat, or neither.
-    fn decode_slot(&mut self, at: u64, base: u64) -> Option<char> {
-        let dx = self.code_at(at, base).filter(|&c| is_valid_code(c));
-        let rx = self.code_at(at + FEC_BITS as u64, base).filter(|&c| is_valid_code(c));
-        // Two legal codes that are not the same is not a fade — at most one of
-        // them can be right. In the *wrong* phase it happens on nearly every
-        // slot, which is what makes it the signal that the phase has to be
-        // searched for again: a transmission that stops and another that starts
-        // share no phase, and without this the receiver stays latched on the
-        // old one until the loss counter runs out.
-        //
-        // The phasing pair is exempt. A transmitter idling sends alpha and rep
-        // on alternating slots, so a slot and the one five later legitimately
-        // disagree for as long as the idle lasts.
-        let phasing = |c: u8| matches!(c, CODE_ALPHA | CODE_BETA | CODE_REP);
-        if let (Some(d), Some(r)) = (dx, rx)
-            && d != r
-            && !phasing(d)
-            && !phasing(r)
-        {
-            self.disagree += 1;
+        let sum: SoftCode = std::array::from_fn(|i| dx[i] + rx[i]);
+        let mut order: [usize; BITS] = std::array::from_fn(|i| i);
+        order.sort_by(|&a, &b| sum[b].total_cmp(&sum[a]));
+        let code = order[..4].iter().fold(0u8, |c, &i| c | 1 << i);
+        let average = sum.iter().map(|b| b.abs()).sum::<f32>() / BITS as f32;
+        let sure = sum[order[3]] - sum[order[4]] > MARGIN * average;
+
+        self.last_source = if !sure {
+            self.lost += 1;
+            CharSource::Lost
+        } else if hard(&dx) == code {
+            self.direct += 1;
+            CharSource::Direct
         } else {
-            self.disagree = 0;
-        }
-        let (code, source) = match (dx, rx) {
-            (Some(c), _) => (Some(c), CharSource::Direct),
-            (None, Some(c)) => (Some(c), CharSource::Repeat),
-            (None, None) => (None, CharSource::Lost),
+            self.repaired += 1;
+            CharSource::Repeat
         };
-        self.last_source = source;
-        match source {
-            CharSource::Direct => {
-                self.direct += 1;
-                self.lost_run = 0;
-            }
-            CharSource::Repeat => {
-                self.repaired += 1;
-                self.lost_run = 0;
-            }
-            CharSource::Lost => {
-                self.lost += 1;
-                self.lost_run += 1;
-            }
-        }
-        let Some(code) = code else {
+        if !sure {
             // A hole, marked rather than hidden: a warning with a character
             // missing has to look like one.
             return Some('*');
-        };
+        }
+        // Only a slot that read well is spoken for. One of the stars printed
+        // while a phase was being given up may turn out, in the next station's
+        // phase, to have been its `ZCZC`.
+        if alike > SYNC_CORR {
+            self.emitted_to = at + PAIR_BITS as u64;
+        }
         match code {
             CODE_LTRS => {
                 self.figures = false;
@@ -861,54 +834,78 @@ impl BitPhase {
         }
     }
 
+    fn note_likeness(&mut self, now: f32) {
+        self.likeness += (now - self.likeness) / LOSS_SLOTS;
+    }
+
     /// Find the character phase in the bits held.
     ///
     /// Fourteen candidates, not seven: the phase has to say which slot is a
-    /// leading copy and which is a repeat as well as where a character starts,
-    /// and those are two bits of information. A wrong offset scores near zero
-    /// because a constant-ratio code read off the boundary is almost never
-    /// legal — that is the property the search is built on, and it is why no
-    /// preamble hunt is needed.
+    /// leading copy and which is a repeat as well as where a character starts.
+    /// The first shows in a slot and the one five later being the same
+    /// character. The second does not: one bit off the boundary six bits in
+    /// seven still agree, and only the codes no longer being legal ones tells.
+    /// So all fourteen are weighed on both, and the best has to be good enough.
     ///
-    /// Returns the absolute index of the next leading copy to decode.
-    fn find_phase(&self, base: u64) -> Option<u64> {
-        let held = self.bits.len();
-        if held < HISTORY_BITS {
+    /// Returns the absolute index of the newest leading copy in that phase.
+    fn best_phase(&self) -> Option<u64> {
+        const SPAN: usize = SYNC_SLOTS * PAIR_BITS + FEC_BITS - BITS;
+        if self.bits.len() < SPAN + PAIR_BITS {
             return None;
         }
-        let mut best: Option<(i32, u64)> = None;
-        for off in 0..PAIR_BITS {
-            let mut score = 0i32;
-            let mut pairs = 0i32;
-            let mut at = off;
-            while at + FEC_BITS + BITS <= held {
-                let dx = self.code_at(base + at as u64, base);
-                let rx = self.code_at(base + (at + FEC_BITS) as u64, base);
-                match (dx, rx) {
-                    (Some(d), Some(r)) => {
-                        if is_valid_code(d) {
-                            score += 1;
-                        }
-                        if is_valid_code(d) && d == r {
-                            // The pair agreeing is what tells a leading copy
-                            // from a repeat, and so which half of the fourteen
-                            // this is.
-                            pairs += 1;
-                        }
+        // The newest slot whose repeat is complete, in the phase that ends on
+        // this bit; the other phases end on the thirteen before it.
+        let last = self.seen - (FEC_BITS + BITS) as u64;
+        (0..PAIR_BITS as u64)
+            .filter_map(|back| {
+                let newest = last - back;
+                let mut sum = (0.0f32, 0.0f32, 0.0f32);
+                let mut valid = 0;
+                for k in 0..SYNC_SLOTS as u64 {
+                    let (dx, rx) = self.copies_at(newest - k * PAIR_BITS as u64);
+                    for (a, b) in dx.iter().zip(&rx) {
+                        sum = (sum.0 + a * b, sum.1 + a * a, sum.2 + b * b);
                     }
-                    _ => break,
+                    valid += usize::from(is_valid_code(hard(&dx)))
+                        + usize::from(is_valid_code(hard(&rx)));
                 }
-                at += PAIR_BITS;
+                let size = (sum.1 * sum.2).sqrt();
+                let alike = if size > 0.0 { sum.0 / size } else { 0.0 };
+                (alike >= SYNC_CORR && valid >= SYNC_VALID)
+                    .then_some((alike + valid as f32 / (2 * SYNC_SLOTS) as f32, newest))
+            })
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, newest)| newest)
+    }
+
+    /// A phase to start reading in: the absolute index of the first leading
+    /// copy to decode.
+    fn find_phase(&self) -> Option<u64> {
+        let newest = self.best_phase()?;
+        let base = self.seen - self.bits.len() as u64;
+        // Back from there over whatever of the message came before the window
+        // was convinced, as long as it reads like one.
+        let mut at = newest - (SYNC_SLOTS as u64 - 1) * PAIR_BITS as u64;
+        let mut misses = 0;
+        let mut first = at;
+        while at >= base + PAIR_BITS as u64 && misses < 2 {
+            at -= PAIR_BITS as u64;
+            let (dx, rx) = self.copies_at(at);
+            if is_phasing(&dx, &rx) {
+                break;
             }
-            let total = score + pairs;
-            if pairs >= 2 && total >= SYNC_SCORE && best.is_none_or(|(b, _)| total > b) {
-                best = Some((total, base + off as u64));
+            if likeness(&dx, &rx) > SYNC_CORR {
+                misses = 0;
+                first = at;
+            } else {
+                misses += 1;
             }
         }
-        // The *earliest* slot of the winning phase, not the newest: the caller
-        // decodes forward from here, which is what recovers the characters
-        // already in the window.
-        best.map(|(_, at)| at)
+        // …but never back over bits that have already been turned into text.
+        while first < self.emitted_to {
+            first += PAIR_BITS as u64;
+        }
+        Some(first)
     }
 }
 
@@ -1078,6 +1075,73 @@ mod tests {
         }
         assert!(got.contains("ZCZC PA01 ONE NNNN"), "first: {got:?}");
         assert!(got.contains("ZCZC PA02 TWO NNNN"), "second: {got:?}");
+    }
+
+    /// Gaussian enough for a test: twelve uniforms.
+    fn add_noise(audio: &mut [f32], sigma: f32, seed: u64) {
+        let mut x = 0x2545_f491_4f6c_dd1du64 ^ (seed + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        for a in audio {
+            let mut sum = -6.0f32;
+            for _ in 0..12 {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                sum += (x >> 40) as f32 / 16_777_216.0;
+            }
+            *a += sum * sigma;
+        }
+    }
+
+    /// What a receiver left on the channel hears: minutes of noise, a station,
+    /// noise again, another station — here off the dial figure as well. The
+    /// receiver before this one read the first of these now and then and
+    /// almost never the second, until the mode was changed and back (#608).
+    #[test]
+    fn stations_with_noise_between_them_all_decode_from_their_first_character() {
+        const SENT: [&str; 2] =
+            ["ZCZC LE58 261400 UTC WARNING NONE NNNN", "ZCZC PA02 GULF OF GENOA 1005 NNNN"];
+        let rate = 8000.0;
+        for (seed, off) in [0.0f32, 150.0, -250.0, 60.0].into_iter().enumerate() {
+            let mut audio = Vec::new();
+            for msg in SENT {
+                audio.extend(std::iter::repeat_n(0.0f32, 8000 * 20));
+                audio.extend(synth(&encode_bits(msg), rate, NAVTEX_CENTER_HZ + off, 0.2));
+            }
+            audio.extend([0.0f32; 24_000]);
+            // Six decibels in 500 Hz.
+            add_noise(&mut audio, 0.2, seed as u64);
+            let mut rx = NavtexRx::new(rate);
+            let mut got = String::new();
+            for chunk in audio.chunks(512) {
+                got.push_str(&rx.process(chunk));
+            }
+            for msg in SENT {
+                assert!(got.contains(msg), "{off:+} Hz: {msg:?} not in {got:?}");
+            }
+            assert!(!rx.in_sync(), "still in phase with a station that has gone");
+            // Forty seconds of noise print next to nothing.
+            assert!(got.len() < SENT[0].len() + SENT[1].len() + 60, "noise printed: {got:?}");
+        }
+    }
+
+    /// The signal vanishes for three seconds in the middle of a message and
+    /// comes back: what follows is read, without a hand on the mode switch.
+    #[test]
+    fn a_message_is_picked_up_again_after_a_fade() {
+        let rate = 8000.0;
+        let msg = "ZCZC LE58 HIGH PRESSURES 1026 OVER TURKEY AND 1028 OVER EAST BLACK SEA \
+                   SAMOS SEA SOUTH 3 OR 4 SOON OVER NORTH 4 OR 5 NNNN";
+        let mut audio = synth(&encode_bits(msg), rate, NAVTEX_CENTER_HZ, 0.2);
+        let mid = audio.len() / 2;
+        audio[mid..mid + 24_000].fill(0.0);
+        add_noise(&mut audio, 0.1, 3);
+        let mut rx = NavtexRx::new(rate);
+        let mut got = String::new();
+        for chunk in audio.chunks(512) {
+            got.push_str(&rx.process(chunk));
+        }
+        assert!(got.starts_with("ZCZC LE58 HIGH PRESSURES 1026"), "{got:?}");
+        assert!(got.contains("SOON OVER NORTH 4 OR 5 NNNN"), "{got:?}");
     }
 
     /// A clean signal decodes to the text that was sent.
