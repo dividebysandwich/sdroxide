@@ -442,8 +442,8 @@ impl IqSource for SdrPlaySource {
     /// The RSPs' RF band filters: a 2 MHz low-pass, then band-passes to
     /// 12, 30, 60, 120, 250, 420 and 1000 MHz (RSP1A, RSP1B, RSPdx, RSPduo;
     /// a model with coarser filters loses nothing by the finer list).
-    fn preselector_edges(&self) -> &'static [f64] {
-        &[2e6, 12e6, 30e6, 60e6, 120e6, 250e6, 420e6, 1000e6]
+    fn preselector_edges(&self) -> std::borrow::Cow<'static, [f64]> {
+        std::borrow::Cow::Borrowed(&[2e6, 12e6, 30e6, 60e6, 120e6, 250e6, 420e6, 1000e6])
     }
 
     /// One block from the receiver — and, with both tuners running, the second

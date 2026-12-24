@@ -21843,7 +21843,7 @@ impl Engine {
         // a front end with no better place is not asked again on every call.
         let edges = self.source.preselector_edges();
         let crossed = !edges.is_empty()
-            && !crate::source::same_preselector(vfo, self.state.center_hz, edges)
+            && !crate::source::same_preselector(vfo, self.state.center_hz, &edges)
             && (self.lo_centre_for(vfo) - self.state.center_hz).abs() >= 0.5;
         if from_lo > usable || from_lo < self.lo_guard_hz() || crossed {
             self.retune_for_vfo(vfo);
@@ -21979,7 +21979,7 @@ impl Engine {
             vfo_hz,
             offset,
             self.lo_guard_hz(),
-            self.source.preselector_edges(),
+            &self.source.preselector_edges(),
         )
         .into_iter()
         .map(|c| self.source.nearest_center_hz(c))

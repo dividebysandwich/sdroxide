@@ -28,7 +28,7 @@ pub use error::RadioError;
 pub use source::{
     ControlUpdate, ConvertedSource, ConverterPlan, ConverterStep, DC_BLOCK_HZ, FileSource,
     IqSource, SigGenSource, converted_caps, converter_open_hz, lo_offset_for, override_caps_ranges,
-    plan_caps, shift_caps,
+    plan_caps, shift_caps, unforwarded,
 };
 pub use tr_switch::TrSwitch;
 pub use tx_gate::{RadeWatch, StoreSync, TxGate};

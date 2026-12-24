@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
@@ -223,8 +224,8 @@ pub trait IqSource: Send {
     /// The engine keeps the LO on the VFO's side (see [`lo_centres`]).
     ///
     /// Default: none.
-    fn preselector_edges(&self) -> &'static [f64] {
-        &[]
+    fn preselector_edges(&self) -> Cow<'static, [f64]> {
+        Cow::Borrowed(&[])
     }
 
     /// Blocking read. Returns the number of samples written to `buf`;
@@ -1658,6 +1659,18 @@ impl IqSource for ConvertedSource {
         self.step.rf_out
     }
 
+    fn playback_status(&self) -> Option<sdroxide_types::PlaybackStatus> {
+        self.inner.playback_status()
+    }
+
+    fn playback_control(&mut self, cmd: &sdroxide_types::PlaybackCommand) -> Result<()> {
+        self.inner.playback_control(cmd)
+    }
+
+    fn audio_stereo(&self) -> bool {
+        self.inner.audio_stereo()
+    }
+
     fn describe(&self) -> String {
         let boxes = self.plan.steps().len();
         if boxes > 1 {
@@ -1683,6 +1696,16 @@ impl IqSource for ConvertedSource {
 
     fn start_dial_hz(&self) -> Option<f64> {
         self.inner.start_dial_hz().map(|h| self.down(h))
+    }
+
+    /// The filters switch where the *tuner* crosses an edge, so on the dial the
+    /// edges sit a converter offset away.
+    fn preselector_edges(&self) -> Cow<'static, [f64]> {
+        let edges = self.inner.preselector_edges();
+        if edges.is_empty() {
+            return edges;
+        }
+        Cow::Owned(edges.iter().map(|&e| self.down(e)).collect())
     }
 
     fn wide_spectrum_db(&mut self, out: &mut Vec<f32>) -> Option<(f64, f64)> {
@@ -2081,6 +2104,35 @@ impl IqSource for ConvertedSource {
     }
 }
 
+/// The [`IqSource`] methods `wrapper`'s implementation in `source` does not
+/// have and `left_out` does not excuse, read from the source text. For the
+/// tests of the wrappers, where a method left to its default compiles and
+/// quietly does nothing (issue #1082).
+#[doc(hidden)]
+pub fn unforwarded(
+    trait_source: &str,
+    source: &str,
+    wrapper: &str,
+    left_out: &[&str],
+) -> Vec<String> {
+    fn methods(source: &str, head: &str) -> Vec<String> {
+        source
+            .lines()
+            .skip_while(|l| !l.starts_with(head))
+            .skip(1)
+            .take_while(|l| *l != "}")
+            .filter_map(|l| l.strip_prefix("    fn "))
+            .filter_map(|l| l.split(['(', '<']).next())
+            .map(str::to_string)
+            .collect()
+    }
+    let has = methods(source, &format!("impl IqSource for {wrapper} "));
+    methods(trait_source, "pub trait IqSource")
+        .into_iter()
+        .filter(|m| !has.contains(m) && !left_out.contains(&m.as_str()))
+        .collect()
+}
+
 /// Paces reads so a non-hardware source delivers samples in real time.
 pub(crate) struct Throttle {
     start: Instant,
@@ -2344,6 +2396,15 @@ impl IqSource for FileSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_converter_forwards_every_method() {
+        let me = include_str!("source.rs");
+        assert!(unforwarded(me, me, "SigGenSource", &[]).len() > 50, "reads the trait");
+        // `set_dial_hz` is what the converter itself calls on the inner source.
+        let missing = unforwarded(me, me, "ConvertedSource", &["set_dial_hz"]);
+        assert!(missing.is_empty(), "not forwarded: {missing:?}");
+    }
 
     #[test]
     fn the_lo_stays_behind_the_vfos_preselector() {

@@ -50,6 +50,7 @@
 //! inverted tap (high-side injection, a K3's KXV3B) is mirrored on the way in,
 //! which puts the band the right way round about that same centre.
 
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::time::Instant;
 
@@ -500,6 +501,39 @@ impl IqSource for PanadapterSource {
         Ok(n)
     }
 
+    /// The receiver's filters, on the dial's scale. None on an I.F. tap: the
+    /// receiver is parked there and crosses no edge.
+    fn preselector_edges(&self) -> Cow<'static, [f64]> {
+        if self.fixed_if() {
+            return Cow::Borrowed(&[]);
+        }
+        let edges = self.rx.preselector_edges();
+        if self.off == 0.0 {
+            return edges;
+        }
+        Cow::Owned(edges.iter().map(|&e| e - self.off).collect())
+    }
+
+    fn nearest_center_hz(&self, hz: f64) -> f64 {
+        if self.fixed_if() {
+            return hz;
+        }
+        self.rx.nearest_center_hz(hz + self.off) - self.off
+    }
+
+    fn recentre_on_dwell(&self) -> bool {
+        !self.fixed_if() && self.rx.recentre_on_dwell()
+    }
+
+    fn front_end_decimation(&self) -> bool {
+        self.rx.front_end_decimation()
+    }
+
+    /// The pipeline the spectrum comes through.
+    fn stream_delay_s(&self) -> f64 {
+        self.rx.stream_delay_s()
+    }
+
     fn wide_spectrum_db(&mut self, out: &mut Vec<f32>) -> Option<(f64, f64)> {
         let (center, span) = self.rx.wide_spectrum_db(out)?;
         if self.fixed_if() {
@@ -524,8 +558,22 @@ impl IqSource for PanadapterSource {
         self.rx.set_antenna(name)
     }
 
+    /// The settings on offer are the receiver's (`merge_caps`).
+    fn set_device_setting(&mut self, key: &str, value: &str) -> Result<()> {
+        self.rx.set_device_setting(key, value)
+    }
+
     fn current_gains(&self) -> Vec<(String, f64)> {
         self.rx.current_gains()
+    }
+
+    /// The receiver's ranges, which on an RSP change with the band.
+    fn learned_rx_gains(&self) -> Option<Vec<sdroxide_types::GainElement>> {
+        self.rx.learned_rx_gains()
+    }
+
+    fn learned_antennas(&self) -> Option<&'static [&'static str]> {
+        self.rx.learned_antennas()
     }
 
     fn current_antenna(&self) -> String {
@@ -698,6 +746,11 @@ impl IqSource for PanadapterSource {
         self.ctrl.set_control_mode(mode)
     }
 
+    /// The mode is commanded to the transceiver, so its answer counts.
+    fn resolves_band_sideband(&self) -> bool {
+        self.ctrl.resolves_band_sideband()
+    }
+
     fn set_control_filter(&mut self, mode: Mode, lo_hz: f64, hi_hz: f64) {
         self.ctrl.set_control_filter(mode, lo_hz, hi_hz);
     }
@@ -827,6 +880,33 @@ impl IqSource for PanadapterSource {
         self.ctrl.tx_telemetry()
     }
 
+    /// The transceiver's power amplifier (a Hermes-Lite 2's).
+    fn set_pa_enable(&mut self, on: bool) -> bool {
+        self.ctrl.set_pa_enable(on)
+    }
+
+    fn pa_enable(&self) -> Option<bool> {
+        self.ctrl.pa_enable()
+    }
+
+    fn pa_temp_c(&mut self) -> Option<f32> {
+        self.ctrl.pa_temp_c()
+    }
+
+    /// What a transverter behind the transceiver takes. The transceiver opens
+    /// through its own converter plan, so the limit is on its side.
+    fn tx_drive_ceiling(&self) -> Option<f32> {
+        self.ctrl.tx_drive_ceiling()
+    }
+
+    fn transverter_port(&self) -> bool {
+        self.ctrl.transverter_port()
+    }
+
+    fn feeds_audio_on_rig_tx(&self) -> bool {
+        self.ctrl.feeds_audio_on_rig_tx()
+    }
+
     /// The transceiver's own power detector (an HL2 with the N2ADR board), so a
     /// paired one gets calibrated watts as it does on its own.
     fn power_detector_readings(&self) -> Option<(f32, f32)> {
@@ -916,6 +996,10 @@ impl IqSource for PanadapterSource {
 
     fn atu_bypass(&mut self) -> Result<()> {
         self.ctrl.atu_bypass()
+    }
+
+    fn reports_atu_operation_state(&self) -> bool {
+        self.ctrl.reports_atu_operation_state()
     }
 
     /// Gated on the same test, so the two answers cannot disagree: a level that
@@ -1010,6 +1094,37 @@ mod tests {
                 log,
             )
         }
+    }
+
+    /// Every `IqSource` method is answered here, or named with the reason it is
+    /// left to the default: one forgotten compiles and quietly switches the
+    /// feature off for a pairing (issue #1082).
+    #[test]
+    fn the_pairing_answers_every_method() {
+        const LEFT_OUT: [&str; 9] = [
+            // Neither half is a file.
+            "playback_status",
+            "playback_control",
+            "audio_stereo",
+            // Reads during an over are bounded by `TX_READ_MS` instead.
+            "full_duplex_reads_per_tick",
+            // `tracks_rx_mode` is always true, which covers it.
+            "commands_rx_mode",
+            // Questions about a radio whose own I/Q is the picture.
+            "cw_iq_on_vfo",
+            "start_dial_hz",
+            // The dial reaches the transceiver through `set_dial`.
+            "select_vfo",
+            // Called by the converter wrapper on what it wraps.
+            "set_dial_hz",
+        ];
+        let missing = sdroxide_radio::unforwarded(
+            include_str!("../crates/sdroxide-radio/src/source.rs"),
+            include_str!("panadapter_source.rs"),
+            "PanadapterSource",
+            &LEFT_OUT,
+        );
+        assert!(missing.is_empty(), "not forwarded: {missing:?}");
     }
 
     impl IqSource for Fake {
