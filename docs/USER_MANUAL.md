@@ -18524,6 +18524,12 @@ antenna first — if the fault is still there the next transmission stops too.
 Turning the guard off clears a standing trip as well, which is the answer while
 you are tuning a manual ATU.
 
+**The CAT radio does something other than what was asked.**
+Start sdroxide from a terminal with `RUST_LOG=info,sdroxide_cat=trace`: every
+frame sent to the radio is printed as `CAT >` and every answer as `CAT <`, text
+for the families that speak text and hex for CI-V. That is the log to attach to
+a report.
+
 **The CAT radio does not change mode.**
 On the **Radio** tab, set **Mode control** to **CAT**. For the modes sdroxide
 modulates through the rig's sound card — FT8, FT4, PSK, RTTY, SSTV and the rest
