@@ -33,6 +33,8 @@ struct DecodeRow<'a> {
     cq: bool,
     novelty: sdroxide_types::Novelty,
     to_me: bool,
+    /// Our own transmission heard back (full duplex): nothing to answer.
+    from_me: bool,
 }
 
 /// Whether a spot's announced mode is the one this panel works.
@@ -383,7 +385,20 @@ impl SdroxideApp {
         // Refresh the log index (needs &mut self), then borrow it beside the
         // decodes for the per-row novelty lookups.
         self.log_index();
+        self.log_grids();
         let log_ix = &self.log_index_cache.as_ref().expect("just refreshed").1;
+        let log_grids = &self.log_grid_cache.as_ref().expect("just refreshed").1;
+        // The locator each station is known by: the newest one it sent in any
+        // decode still held (the list is newest-first, so the first one wins).
+        // Most FT8 messages carry a report rather than a grid, and the station
+        // is no less where its CQ said it was.
+        let mut heard_grids: std::collections::HashMap<&str, &str> =
+            std::collections::HashMap::new();
+        for d in &self.digi_decodes {
+            if let (Some(f), Some(g)) = (d.from.as_deref(), d.grid.as_deref()) {
+                heard_grids.entry(f).or_insert(g);
+            }
+        }
         // Filter (CQ-only / new-only) and precompute distance for sorting and
         // display. Entries stay newest-turn-first; same-slot decodes are
         // contiguous in the list. A "CQ DX" from a station we're local to is not
@@ -399,12 +414,25 @@ impl SdroxideApp {
                 // hiding it behind "CQ only" — a station calling us back is not
                 // calling CQ — leaves no REPLY button anywhere to answer from.
                 let to_me = !my_call.is_empty() && d.to.as_deref() == Some(my_call.as_str());
+                // Our own transmission, heard back on a full-duplex station
+                // (QO-100). Kept in the unfiltered list, where it shows the
+                // signal decodes, but never a station to call or a new one.
+                let from_me = !my_call.is_empty()
+                    && d.from.as_deref().is_some_and(|f| f.eq_ignore_ascii_case(&my_call));
+                if (cq_only || new_only) && from_me {
+                    return None;
+                }
                 let cq = sdroxide_types::cq_is_for_us(d, &my_call, &my_grid);
                 if cq_only && !cq && !to_me {
                     return None;
                 }
-                let novelty =
-                    log_ix.novelty(d.from.as_deref().unwrap_or(""), d.grid.as_deref(), band);
+                // Our own call is never in our own log, which would badge every
+                // message we send as NEW: nothing about ourselves is new.
+                let novelty = if from_me {
+                    sdroxide_types::Novelty::default()
+                } else {
+                    log_ix.novelty(d.from.as_deref().unwrap_or(""), d.grid.as_deref(), band)
+                };
                 if new_only && !novelty.is_new() && !to_me {
                     return None;
                 }
@@ -416,16 +444,41 @@ impl SdroxideApp {
                     })
                     .flatten();
                 let entity = d.from.as_deref().and_then(sdroxide_types::resolve_callsign);
-                Some(DecodeRow { idx: i, d, entity, dist_km, cq, novelty, to_me })
+                Some(DecodeRow { idx: i, d, entity, dist_km, cq, novelty, to_me, from_me })
+            })
+            .collect();
+        // What the map beside the list pins: the stations that survived the
+        // filters, once each, where a locator for them is known. One the
+        // station never sent and the log does not have stays off the map.
+        let mut pinned: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        self.digi_list_pins = items
+            .iter()
+            .filter(|r| !r.from_me)
+            .filter_map(|r| {
+                let call = r.d.from.as_deref()?;
+                if !pinned.insert(call) {
+                    return None;
+                }
+                let grid =
+                    r.d.grid.as_deref().or_else(|| heard_grids.get(call).copied()).or_else(
+                        || log_grids.get(&call.to_ascii_uppercase()).map(String::as_str),
+                    )?;
+                let (lat, lon) = sdroxide_types::grid_to_latlon(grid)?;
+                Some(crate::digi_map::ListPin {
+                    call: std::sync::Arc::from(call),
+                    lat,
+                    lon,
+                    slot_utc: r.d.slot_utc,
+                })
             })
             .collect();
         // Whether a row still has the width for the one-line layout. Its fixed
-        // columns, margins and buttons come to ~510 points before the message
+        // columns, margins and buttons come to ~550 points before the message
         // gets one — right of a phone's whole screen, which is where the REPLY
         // button used to end up. Under this the row takes two lines instead.
         // Width, not tier: a phone at a larger OS scale factor and a desktop
         // pane dragged narrow are the same problem.
-        let narrow = ui.available_width() < 600.0;
+        let narrow = ui.available_width() < 640.0;
         // The flag fits in any layout — it is twenty points wide and needs no
         // reading. Spelling the country out as well takes a column the width of
         // two callsigns, so that one waits until the pane is wide enough to
@@ -510,7 +563,8 @@ impl SdroxideApp {
                     ui.separator();
                 }
                 for k in gi..end {
-                    let DecodeRow { idx: i, d, entity, dist_km, cq, novelty, to_me } = items[k];
+                    let DecodeRow { idx: i, d, entity, dist_km, cq, novelty, to_me, from_me } =
+                        items[k];
                     // Free text names no sender, and a hashed callsign nobody
                     // has heard yet resolves to none either — say which it is
                     // rather than showing a bare "?".
@@ -589,6 +643,14 @@ impl SdroxideApp {
                             .size(13.0)
                             .color(snr_color(d.snr_db)),
                     );
+                    // Time offset from the slot start, WSJT-X's DT column: a
+                    // station whose clock is off shows here before it fails.
+                    let dt_lbl = egui::Label::new(
+                        RichText::new(format!("{:.1}", d.dt))
+                            .monospace()
+                            .size(12.0)
+                            .color(crate::theme::gray(120)),
+                    );
                     // Audio frequency (one-line layout only).
                     let freq_lbl = egui::Label::new(
                         RichText::new(format!("{:.0}", d.audio_hz))
@@ -652,8 +714,9 @@ impl SdroxideApp {
                     // answering a station and lining one up to answer later are
                     // the same promise to transmit, and a mode with no QSO to
                     // sequence should not offer the promise at all.
+                    // Nor on our own message: there is no QSO with ourselves.
                     let buttons = |ui: &mut egui::Ui| {
-                        if !qso_mode {
+                        if !qso_mode || from_me {
                             return None;
                         }
                         let resp = tx_gated(ui, tx_ok, |ui| {
@@ -716,6 +779,7 @@ impl SdroxideApp {
                                     ui.set_min_height(ch);
                                     ui.spacing_mut().item_spacing.x = 7.0;
                                     cell(ui, 28.0, true, snr_lbl);
+                                    cell(ui, 32.0, true, dt_lbl);
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
@@ -789,6 +853,7 @@ impl SdroxideApp {
                                         cell(ui, 54.0, false, t);
                                     }
                                     cell(ui, 28.0, true, snr_lbl);
+                                    cell(ui, 32.0, true, dt_lbl);
                                     cell(ui, 40.0, true, freq_lbl);
                                     cell(ui, 98.0, false, call_lbl);
                                     cell(ui, 34.0, false, badge_lbl);
@@ -889,16 +954,16 @@ impl SdroxideApp {
                     }
                     if reply {
                         if let Some(from) = &d.from {
-                            // If they're neither calling CQ nor calling us, hold until
-                            // they call CQ rather than barging into their exchange.
-                            // Any CQ counts here, including a "CQ DX" we're local to:
-                            // the operator asked to call them, and they are free now.
+                            // Call them straight away, whatever the line says, as a
+                            // double-click does in WSJT-X: the operator picked the
+                            // moment, and a station sending RR73 or 73 is free now.
+                            // The queue below still holds for a CQ.
                             cmds.push(Command::DigiStartQso {
                                 from: from.clone(),
                                 grid: d.grid.clone(),
                                 snr: d.snr_db,
                                 audio_hz: d.audio_hz,
-                                wait_for_cq: !d.is_cq && !to_me,
+                                wait_for_cq: false,
                             });
                         }
                         // Starting a QSO promotes the station to the active DX
@@ -985,8 +1050,11 @@ impl SdroxideApp {
         // Ten minutes rather than the default two, as the other modes set
         // their own: long enough to see who has been on the band.
         self.digi_stations.set_fade_s(FT8_STATION_FADE_S);
+        // The globe still reads every located decode from here; the panel
+        // map pins only what the list beside it is showing.
         self.digi_stations.observe(&self.digi_decodes, now_t, now_unix());
-        let stations = self.digi_stations.stations(now_t);
+        let stations =
+            crate::digi_map::pin_stations(&self.digi_list_pins, now_unix(), FT8_STATION_FADE_S);
         // Located network spots (filtered by the shown-kind toggles), as
         // kind-coloured dots on the map.
         //

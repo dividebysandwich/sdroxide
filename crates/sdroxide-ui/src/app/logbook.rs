@@ -399,6 +399,24 @@ impl SdroxideApp {
         &self.log_index_cache.as_ref().unwrap().1
     }
 
+    /// Call → locator over the log (cached like [`Self::log_index`]). Where a
+    /// station was worked more than once, the newest record's grid wins.
+    pub(in crate::app) fn log_grids(&mut self) -> &std::collections::HashMap<String, String> {
+        let len = self.qso_log.len();
+        if self.log_grid_cache.as_ref().map(|(l, _)| *l != len).unwrap_or(true) {
+            let mut map = std::collections::HashMap::new();
+            let mut log: Vec<_> = self.qso_log.iter().collect();
+            log.sort_by_key(|q| q.start_utc);
+            for q in log {
+                if let Some(g) = q.grid.as_deref().map(str::trim).filter(|g| g.len() >= 4) {
+                    map.insert(q.call.trim().to_ascii_uppercase(), g.to_ascii_uppercase());
+                }
+            }
+            self.log_grid_cache = Some((len, map));
+        }
+        &self.log_grid_cache.as_ref().unwrap().1
+    }
+
     /// The logbook overlay: a session-grouped list of all QSOs (digital and
     /// manual), with add / edit / delete and ADIF/TXT export.
     pub(in crate::app) fn logbook_window(&mut self, ctx: &egui::Context, cmds: &mut Vec<Command>) {

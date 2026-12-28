@@ -73,6 +73,38 @@ pub struct DigiStation {
     pub band: Option<sdroxide_types::Band>,
 }
 
+/// One station the decode list is showing, where we know it to be.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ListPin {
+    pub call: Arc<str>,
+    pub lat: f64,
+    pub lon: f64,
+    /// Newest slot the list holds the station in.
+    pub slot_utc: i64,
+}
+
+/// The dimmest a pinned station gets. Everything in the list goes on the map,
+/// so an older row dims rather than going out.
+const PIN_FADE_FLOOR: f32 = 0.35;
+
+/// The list's stations as map dots: full brightness when just heard, dimming
+/// over `fade_s` to [`PIN_FADE_FLOOR`] for as long as the list keeps them.
+pub fn pin_stations(pins: &[ListPin], now_utc: i64, fade_s: f64) -> Vec<DigiStation> {
+    pins.iter()
+        .map(|p| {
+            let age = (now_utc - p.slot_utc).max(0) as f64;
+            let fade = (1.0 - age / fade_s.max(1.0)).clamp(PIN_FADE_FLOOR as f64, 1.0) as f32;
+            DigiStation {
+                lat: p.lat,
+                lon: p.lon,
+                fade,
+                call: Some(Arc::clone(&p.call)),
+                band: None,
+            }
+        })
+        .collect()
+}
+
 /// What is known about one station between decodes.
 struct Seen {
     /// Newest slot it has been heard in.
@@ -305,6 +337,16 @@ impl DigiStations {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pinned_station_dims_with_age_but_never_goes_out() {
+        let pin = |slot_utc| ListPin { call: Arc::from("DL1ABC"), lat: 50.0, lon: 10.0, slot_utc };
+        let dots = pin_stations(&[pin(1000), pin(1000 - 60), pin(1000 - 3600)], 1000, 120.0);
+        assert_eq!(dots[0].fade, 1.0);
+        assert!((dots[1].fade - 0.5).abs() < 1e-6);
+        assert_eq!(dots[2].fade, PIN_FADE_FLOOR);
+        assert_eq!(dots[0].call.as_deref(), Some("DL1ABC"));
+    }
 
     /// A wall clock for the tests, so slots land inside the history window.
     const NOW: i64 = 1_784_937_600;
