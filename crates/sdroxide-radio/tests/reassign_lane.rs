@@ -93,6 +93,7 @@ fn line_width(span: f64, fft: u32, smooth: bool, reassign: bool) -> f64 {
             reassign,
             reassign_floor_db: 6.0,
             reassign_dim_db: 0.0,
+            antenna: false,
             fps: 30,
             avg_tc: 0.0,
         }))

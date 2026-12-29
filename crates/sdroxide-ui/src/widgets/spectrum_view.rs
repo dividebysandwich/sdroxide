@@ -538,6 +538,8 @@ pub struct WfTuning {
     /// Optional vertical gradient `(top, bottom)` filling the spectrum area,
     /// `None` when disabled in the UI settings.
     pub gradient: Option<(Color32, Color32)>,
+    /// The converter is overloaded and the levels do not show it.
+    pub overload: bool,
     /// Which radio's GPU waterfall history this panadapter scrolls. Radios are
     /// keyed apart so two tabs never write into each other's texture.
     pub wf_id: u64,
@@ -2633,6 +2635,9 @@ pub fn show_ext(
         } else {
             surface.clear();
             draw_grid(&painter, view, (f.db_floor, f.db_ceil), &spec_rect);
+            if f.antenna {
+                draw_antenna_scale(&painter, &spec_rect, wf.overload);
+            }
             if view.peak_hold {
                 peaks.update(f);
                 let key = trace_key(f, peaks.generation, view, &spec_rect, wf.row_scale);
@@ -3687,6 +3692,19 @@ fn compute_trace(
     points
 }
 
+/// Says that the axis is dBm at the antenna, with `OVL` beside it while the
+/// converter is overloaded.
+fn draw_antenna_scale(painter: &egui::Painter, rect: &Rect, overload: bool) {
+    let font = FontId::monospace(9.0 * crate::theme::panadapter_font_scale());
+    let at = pos2(rect.left() + 2.0, rect.top() + 2.0);
+    let unit =
+        painter.text(at, Align2::LEFT_TOP, "dBm", font.clone(), crate::theme::scope_gray(150));
+    if overload {
+        let at = pos2(unit.right() + 6.0, at.y);
+        painter.text(at, Align2::LEFT_TOP, "OVL", font, crate::theme::ALERT());
+    }
+}
+
 /// `levels` are the ones the frame on screen was drawn over, not the ones the
 /// view asked for: the engine moves them with the resolution to keep the noise
 /// at one brightness (see `SpectrumAnalyzer::set_noise_ref_hz`), and the axis
@@ -4041,6 +4059,8 @@ mod tests {
             bins,
             rows: Vec::new(),
             rows_clocked: false,
+            antenna_ref_db: None,
+            antenna: false,
         }
     }
 

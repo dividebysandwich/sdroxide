@@ -97,6 +97,8 @@ impl StoredRow {
             bins: self.bins.clone(),
             rows: Vec::new(),
             rows_clocked: false,
+            antenna_ref_db: None,
+            antenna: false,
         }
     }
 }
@@ -141,6 +143,8 @@ impl Sweep {
                 bins,
                 rows: Vec::new(),
                 rows_clocked: false,
+                antenna_ref_db: None,
+                antenna: false,
             },
         }
     }
@@ -613,6 +617,8 @@ mod tests {
             bins,
             rows: Vec::new(),
             rows_clocked: false,
+            antenna_ref_db: None,
+            antenna: false,
         }
     }
 

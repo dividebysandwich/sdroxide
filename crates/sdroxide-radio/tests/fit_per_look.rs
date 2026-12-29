@@ -211,6 +211,7 @@ fn measure(look: Look, span: f64, fft: u32) -> Measured {
             reassign: look == Look::Reassign,
             reassign_floor_db: sdroxide_types::reassign_floor_db_default(),
             reassign_dim_db: if look == Look::Reassign { DIM } else { 0.0 },
+            antenna: false,
             fps: 30,
             avg_tc: 0.0,
         }))

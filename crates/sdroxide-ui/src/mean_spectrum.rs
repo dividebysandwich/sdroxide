@@ -615,6 +615,8 @@ mod tests {
             bins,
             rows: Vec::new(),
             rows_clocked: false,
+            antenna_ref_db: None,
+            antenna: false,
         }
     }
 
@@ -708,6 +710,8 @@ mod tests {
             bins,
             rows: Vec::new(),
             rows_clocked: false,
+            antenna_ref_db: None,
+            antenna: false,
         }
     }
 
@@ -977,6 +981,8 @@ mod tests {
                 bins,
                 rows: Vec::new(),
                 rows_clocked: false,
+                antenna_ref_db: None,
+                antenna: false,
             }
         };
         let mut g = MeanGrid::new(&frame(0, false)).unwrap();
@@ -1044,6 +1050,8 @@ mod tests {
                     bins,
                     rows: Vec::new(),
                     rows_clocked: false,
+                    antenna_ref_db: None,
+                    antenna: false,
                 }
             };
             let mut g = MeanGrid::new(&frame(0, false)).unwrap();

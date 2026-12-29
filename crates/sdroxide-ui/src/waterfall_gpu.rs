@@ -1343,6 +1343,8 @@ mod row_append_tests {
             bins: Vec::new(),
             rows: Vec::new(),
             rows_clocked: false,
+            antenna_ref_db: None,
+            antenna: false,
         }
     }
 

@@ -3,6 +3,7 @@
 //! NATIVE ONLY — this crate links the SoapySDR C library and must never be a
 //! dependency of any wasm-targeted crate.
 
+mod antenna_scale;
 mod backlog;
 #[cfg(feature = "soapy")]
 mod device;
@@ -26,9 +27,9 @@ pub use engine::{
 };
 pub use error::RadioError;
 pub use source::{
-    ControlUpdate, ConvertedSource, ConverterPlan, ConverterStep, DC_BLOCK_HZ, FileSource,
-    IqSource, SigGenSource, converted_caps, converter_open_hz, lo_offset_for, override_caps_ranges,
-    plan_caps, shift_caps, unforwarded,
+    BlockGain, ControlUpdate, ConvertedSource, ConverterPlan, ConverterStep, DC_BLOCK_HZ,
+    FileSource, IqSource, SigGenSource, converted_caps, converter_open_hz, lo_offset_for,
+    override_caps_ranges, plan_caps, shift_caps, unforwarded,
 };
 pub use tr_switch::TrSwitch;
 pub use tx_gate::{RadeWatch, StoreSync, TxGate};

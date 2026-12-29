@@ -106,7 +106,7 @@ fn hash_call(s: &str) -> u64 {
 /// `bins` (mapped over `[db_floor, db_ceil]`). Percentile-based so a single
 /// strong carrier doesn't over-blow the scale and weak signals stay visible.
 /// Returns `None` for an empty or degenerate frame.
-fn pick_levels(bins: &[u8], db_floor: f32, db_ceil: f32) -> Option<(f32, f32)> {
+fn pick_levels(bins: &[u8], db_floor: f32, db_ceil: f32, min: f32) -> Option<(f32, f32)> {
     let range = db_ceil - db_floor;
     if bins.is_empty() || range <= 0.0 {
         return None;
@@ -137,7 +137,7 @@ fn pick_levels(bins: &[u8], db_floor: f32, db_ceil: f32) -> Option<(f32, f32)> {
         ceil = mid + 0.5 * min_range;
     }
     // Clamp to the same bounds as the manual controls.
-    let floor = floor.clamp(-160.0, -40.0);
+    let floor = floor.clamp(min, -40.0);
     let mut ceil = ceil.clamp(-100.0, 20.0);
     if ceil - floor < 10.0 {
         ceil = (floor + 10.0).min(20.0);
@@ -168,6 +168,8 @@ pub(in crate::app) struct AutoFit {
     /// elapse or the view to settle. Kept rather than dropped, so a band change
     /// that lands inside the interval is fitted late instead of never.
     pending: bool,
+    /// Since when the frames have come without the gain that dBm levels need.
+    gainless_since: Option<f64>,
 }
 
 /// What an automatic fit is a fit *of*: the visible window, the two numbers the
@@ -650,6 +652,7 @@ impl SdroxideApp {
             // Why: HDZ 2026-11-07: "Gate ohne Regler fix auf 10".
             reassign_floor_db: sdroxide_types::reassign_floor_db_default(),
             reassign_dim_db: self.view.reassign_dim_db,
+            antenna: self.view.levels_ref_db.is_some(),
         }
     }
 
@@ -742,6 +745,10 @@ impl SdroxideApp {
             welch_tc: rail_tc,
             reassign: self.view.waterfall_reassign,
             gradient,
+            // In dBm the trace no longer nears the top as the converter does,
+            // so what it used to show has to be said.
+            overload: self.view.levels_ref_db.is_some()
+                && self.meters.as_ref().is_some_and(|m| m.adc_overloaded()),
             wf_id: u64::from(self.radio_id),
         }
     }
@@ -762,6 +769,7 @@ impl SdroxideApp {
             || sent.reassign != ideal.reassign
             || sent.reassign_floor_db != ideal.reassign_floor_db
             || sent.reassign_dim_db != ideal.reassign_dim_db
+            || sent.antenna != ideal.antenna
         {
             return false;
         }
@@ -1127,7 +1135,12 @@ impl SdroxideApp {
         let i_hi = (to_idx(self.view.view_hi_hz).ceil().max(0.0) as usize).min(n);
         let slice = if i_hi > i_lo { &f.bins[i_lo..i_hi] } else { &f.bins[..] };
         let look = self.view.look();
-        let (floor, ceil) = pick_levels(slice, f.db_floor, f.db_ceil)?;
+        // A frame still on the other scale says nothing about these levels.
+        if f.antenna != self.view.levels_ref_db.is_some() {
+            return None;
+        }
+        let min = self.view.floor_min();
+        let (floor, ceil) = pick_levels(slice, f.db_floor, f.db_ceil, min)?;
         // The fit is taken in true dB; the floor asked for is the one before
         // the engine moved it with the resolution (see `floor_shift_db`).
         let floor = floor - self.floor_shift_db(now);
@@ -1139,7 +1152,7 @@ impl SdroxideApp {
         // Why: HDZ 2026-11-07: "der Fitwert liegt mir insbesondere bei
         //      REASSIGN etwas dunkel".
         let floor = if look == crate::view::WaterfallLook::Reassign {
-            (floor - self.view.reassign_dim_db).max(-160.0)
+            (floor - self.view.reassign_dim_db).max(min)
         } else {
             floor
         };
@@ -1172,6 +1185,38 @@ impl SdroxideApp {
             }
         }
         self.floor_shift.get()
+    }
+
+    /// Keep the levels on the scale of the frames coming in — see
+    /// [`crate::view::ViewState::settle_scale`].
+    pub(in crate::app) fn settle_level_scale(
+        &mut self,
+        f: &sdroxide_types::SpectrumFrame,
+        now: f64,
+    ) {
+        /// A stream starts without a gain, and a pause in one is not a radio
+        /// that has none: taking the levels to dBFS and back again would lose
+        /// them by as much as the gain moved in between.
+        const GAINLESS_S: f64 = 3.0;
+        // The S/N mean is a mean of levels, and cannot hold both scales.
+        if self.frame.as_ref().is_some_and(|p| p.antenna != f.antenna) {
+            self.snr_grid = None;
+            self.snr_last = None;
+        }
+        let waiting = self.view.antenna_scale
+            && self.view.levels_ref_db.is_some()
+            && f.antenna_ref_db.is_none();
+        if waiting {
+            if now - *self.fit.gainless_since.get_or_insert(now) < GAINLESS_S {
+                return;
+            }
+        } else {
+            self.fit.gainless_since = None;
+        }
+        let Some(moved) = self.view.settle_scale(f.antenna_ref_db) else { return };
+        if let Some(avg) = self.fit.avg.as_mut() {
+            *avg = (avg.0 + moved, avg.1 + moved);
+        }
     }
 
     /// Fit the floor/ceiling now, on the operator's say-so (the FIT chip): it
@@ -2027,7 +2072,7 @@ mod tests {
         let (lo, hi) = (-120.0f32, -20.0f32);
         let mut bins = vec![code(-110.0, lo, hi); 1000];
         bins.extend(std::iter::repeat(code(-45.0, lo, hi)).take(20));
-        let (floor, ceil) = pick_levels(&bins, lo, hi).unwrap();
+        let (floor, ceil) = pick_levels(&bins, lo, hi, -160.0).unwrap();
         // Floor just below the noise; ceiling just above the signals.
         assert!((-120.0..-100.0).contains(&floor), "floor {floor}");
         assert!((-55.0..-30.0).contains(&ceil), "ceil {ceil}");
@@ -2039,15 +2084,15 @@ mod tests {
         // A noise-only band still gets a usable contrast window, not a sliver.
         let (lo, hi) = (-120.0f32, -20.0f32);
         let bins = vec![code(-108.0, lo, hi); 512];
-        let (floor, ceil) = pick_levels(&bins, lo, hi).unwrap();
+        let (floor, ceil) = pick_levels(&bins, lo, hi, -160.0).unwrap();
         assert!(ceil - floor >= 24.0, "range {}", ceil - floor);
         assert!(floor >= -160.0 && ceil <= 20.0);
     }
 
     #[test]
     fn empty_frame_returns_none() {
-        assert!(pick_levels(&[], -120.0, -20.0).is_none());
-        assert!(pick_levels(&[10, 20], -50.0, -50.0).is_none());
+        assert!(pick_levels(&[], -120.0, -20.0, -160.0).is_none());
+        assert!(pick_levels(&[10, 20], -50.0, -50.0, -160.0).is_none());
     }
 
     /// A band whose noise has fallen below the window it is mapped over reads
@@ -2058,7 +2103,7 @@ mod tests {
     #[test]
     fn a_frame_clipped_flat_against_the_floor_reaches_well_past_it() {
         let (lo, hi) = (-120.0f32, -20.0f32);
-        let (floor, _) = pick_levels(&vec![0u8; 512], lo, hi).unwrap();
+        let (floor, _) = pick_levels(&vec![0u8; 512], lo, hi, -160.0).unwrap();
         assert!(floor <= lo - 10.0, "floor {floor} barely moved off {lo}");
     }
 
@@ -2069,7 +2114,7 @@ mod tests {
         let (lo, hi) = (-120.0f32, -20.0f32);
         let mut bins = vec![code(-110.0, lo, hi); 1000];
         bins.extend(std::iter::repeat_n(255u8, 40));
-        let (_, ceil) = pick_levels(&bins, lo, hi).unwrap();
+        let (_, ceil) = pick_levels(&bins, lo, hi, -160.0).unwrap();
         assert!(ceil >= hi + 10.0, "ceil {ceil} barely moved off {hi}");
     }
 

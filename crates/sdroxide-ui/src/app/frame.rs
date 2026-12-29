@@ -1800,6 +1800,7 @@ impl SdroxideApp {
                     }
                 }
                 RadioEvent::Spectrum(mut f) => {
+                    self.settle_level_scale(&f, now);
                     // The S/N guide takes every frame, also one superseded below.
                     self.snr_guide_note_frame(&f);
                     // This runs once per repaint and only the frame it leaves
@@ -2883,6 +2884,8 @@ mod tests {
                         bins: (0..1024).map(|b| (b % 251) as u8).collect(),
                         rows: (0..1024).map(|b| (b % 199) as u8).collect(),
                         rows_clocked: true,
+                        antenna_ref_db: None,
+                        antenna: false,
                     }));
                     app.last_spectrum_at = i as f64 * 0.05;
                     let mut out = ctx.run_ui(

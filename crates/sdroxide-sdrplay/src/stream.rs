@@ -47,6 +47,7 @@ use crate::api;
 use crate::device;
 use crate::error::{Error, Result};
 use crate::ffi;
+use crate::gain_clock::BlockGain;
 use crate::handle::{
     Ctrl, DuoMode, Pending, RxStats, SdrPlayDevice, SdrPlayHandle, Shared, TUNERS, push_iq,
 };
@@ -456,6 +457,9 @@ fn run(
             ch.ctrl_params.decimation.decimation_factor = plan.decim;
             ch.ctrl_params.agc.enable = cfg.agc.code() as ffi::AgcControl;
             shared.t[i].agc_on.store(cfg.agc != SdrPlayAgc::Off, Ordering::Relaxed);
+            if let Ok(mut clock) = shared.t[i].gain_clock.lock() {
+                clock.set_rate(effective);
+            }
             ch.ctrl_params.agc.set_point_dbfs =
                 programmed_setpoint(live.t[i].agc_setpoint, live.single_low_if, *setpoint.end());
             if model == SdrPlayModel::RspDuo {
@@ -780,6 +784,8 @@ fn apply(
             for (t, ring, center) in p.attach.drain(..) {
                 st.rings[t] = Some(ring);
                 st.stats[t] = RxStats::new(st.stats[t].nominal_hz());
+                // Counted from the ring's first sample, like the new reader.
+                shared.t[t].clear_gains();
                 shared.t[t]
                     .last_rx_ms
                     .store(cx.epoch.elapsed().as_millis() as u64, Ordering::Relaxed);
@@ -1005,8 +1011,7 @@ unsafe extern "C" fn stream_b_cb(
     unsafe { deliver(1, xi, xq, params, num_samples, reset, cb_context) }
 }
 
-/// Publish the gain a block was taken with, for the S-meter to take off — see
-/// [`crate::gain_clock`].
+/// The gain a block was taken with — see [`crate::gain_clock`].
 ///
 /// # Safety
 ///
@@ -1017,15 +1022,12 @@ unsafe fn settle_gain(
     tuner: usize,
     params: *mut ffi::StreamCbParamsT,
     num_samples: u32,
-) {
+) -> Option<BlockGain> {
     let t = &ctx.shared.t[tuner];
     let flagged = !params.is_null() && unsafe { (*params).gr_changed } != 0;
     let agc_off = !t.agc_on.load(Ordering::Relaxed);
-    let Ok(mut clock) = t.gain_clock.lock() else { return };
-    let now = ctx.epoch.elapsed();
-    if let Some(milli_db) = clock.block(u64::from(num_samples), flagged, agc_off, now) {
-        t.rx_curr_gain_milli_db.store(milli_db, Ordering::Relaxed);
-    }
+    let mut clock = t.gain_clock.lock().ok()?;
+    clock.block(u64::from(num_samples), flagged, agc_off, ctx.epoch.elapsed())
 }
 
 /// One block of samples, from whichever tuner. Foreign thread — see the module
@@ -1058,7 +1060,7 @@ unsafe fn deliver(
         // before anything below can return early: a tuner nobody is reading
         // still has a gain, and a block of zero samples still carries the flag
         // that says the new one has arrived.
-        unsafe { settle_gain(ctx, tuner, params, num_samples) };
+        let gain = unsafe { settle_gain(ctx, tuner, params, num_samples) };
         let n = num_samples as usize;
         if n == 0 || xi.is_null() || xq.is_null() {
             return;
@@ -1080,6 +1082,11 @@ unsafe fn deliver(
             // radio on it has nothing to fall behind.
             return;
         };
+        // Ahead of the samples, so that a reader who can see them can see it.
+        // A combined pair goes by its main tuner's.
+        if let Some(gain) = gain.filter(|_| tuner == out) {
+            ctx.shared.t[out].mark_gain(st.stats[out].written(), gain);
+        }
         let (delivered, dropped) = match (st.duo, st.pair.as_mut()) {
             (DuoMode::Paired, Some(pair)) => {
                 // The sample number is the only thing that says which of the

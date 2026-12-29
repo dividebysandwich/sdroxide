@@ -54,7 +54,7 @@ use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::time::Instant;
 
-use sdroxide_radio::{Complex32, ControlUpdate, IqSource, Result};
+use sdroxide_radio::{BlockGain, Complex32, ControlUpdate, IqSource, Result};
 use sdroxide_types::{AgcMode, DeviceCaps, Mode, PanadapterAudio, PanadapterConfig, PanadapterTap};
 use tracing::{info, warn};
 
@@ -782,6 +782,10 @@ impl IqSource for PanadapterSource {
     /// The receiver's, since its I/Q is what the engine measures.
     fn rx_gain_db(&self) -> Option<f32> {
         self.rx.rx_gain_db()
+    }
+
+    fn block_gain(&self) -> Option<BlockGain> {
+        self.rx.block_gain()
     }
 
     /// The *receiver's*, not the transceiver's: what overflows is the converter

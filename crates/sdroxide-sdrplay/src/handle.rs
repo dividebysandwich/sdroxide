@@ -21,6 +21,7 @@
 //! hardware has one of — the reference trim, and on an RSPdx the HDR path —
 //! which are marked where they appear.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -31,7 +32,7 @@ use rtrb::{Consumer, Producer, RingBuffer};
 use sdroxide_types::SdrPlayModel;
 
 use crate::error::{Error, Result};
-use crate::gain_clock::GainClock;
+use crate::gain_clock::{BlockGain, GainClock};
 
 /// How often the callback emits a throughput line.
 const STATS_INTERVAL: Duration = Duration::from_secs(5);
@@ -173,12 +174,13 @@ pub(crate) struct TunerShared {
     /// hardware, not the operator, is moving the gain.
     pub ev_gr_db: AtomicI64,
     pub ev_lna_gr_db: AtomicI64,
-    /// The system gain the samples now arriving were actually taken with, in
-    /// milli-dB, `i64::MIN` for "not yet". This is the one to measure against.
+    /// The system gain of the samples in the ring: each entry holds from its
+    /// position, in samples since the ring was attached, to the next one's.
     ///
-    /// Published by the stream callback, from the announcements the event
-    /// callback leaves in [`Self::gain_clock`].
-    pub rx_curr_gain_milli_db: AtomicI64,
+    /// Positions rather than "the gain now", because the service delivers up to
+    /// 32 ms at one moment and the engine reads it over the next 32: the newest
+    /// gain is a whole burst ahead of the samples being read.
+    gains: Mutex<VecDeque<(u64, BlockGain)>>,
     /// The announced system gains, waiting for the samples taken with them.
     /// Locked by the two callbacks alone, for a few comparisons at a time.
     pub gain_clock: Mutex<GainClock>,
@@ -202,11 +204,30 @@ impl TunerShared {
             dropped: AtomicU64::new(0),
             ev_gr_db: AtomicI64::new(i64::MIN),
             ev_lna_gr_db: AtomicI64::new(i64::MIN),
-            rx_curr_gain_milli_db: AtomicI64::new(i64::MIN),
+            gains: Mutex::new(VecDeque::new()),
             gain_clock: Mutex::new(GainClock::default()),
             agc_on: AtomicBool::new(false),
             lna_state: AtomicU8::new(0),
             rx_paused: AtomicBool::new(false),
+        }
+    }
+
+    /// The sample at `at`, and those after it, are at `gain`.
+    pub(crate) fn mark_gain(&self, at: u64, gain: BlockGain) {
+        let Ok(mut gains) = self.gains.lock() else { return };
+        // A ring nobody is emptying stands still, and only the latest gain at
+        // that place means anything.
+        if gains.back().is_some_and(|g| g.0 == at) {
+            gains.pop_back();
+        }
+        if gains.back().is_none_or(|g| g.1 != gain) {
+            gains.push_back((at, gain));
+        }
+    }
+
+    pub(crate) fn clear_gains(&self) {
+        if let Ok(mut gains) = self.gains.lock() {
+            gains.clear();
         }
     }
 }
@@ -267,6 +288,8 @@ impl Shared {
 /// Throughput and health accounting, ticked from the stream callback.
 pub(crate) struct RxStats {
     nominal_hz: f64,
+    /// Samples put in the ring since it was attached.
+    written: u64,
     since: Instant,
     win_samples: u64,
     win_dropped: u64,
@@ -278,11 +301,23 @@ pub(crate) struct RxStats {
 
 impl RxStats {
     pub(crate) fn new(nominal_hz: f64) -> RxStats {
-        RxStats { nominal_hz, since: Instant::now(), win_samples: 0, win_dropped: 0, win_keyed: 0 }
+        RxStats {
+            nominal_hz,
+            written: 0,
+            since: Instant::now(),
+            win_samples: 0,
+            win_dropped: 0,
+            win_keyed: 0,
+        }
     }
 
     pub(crate) fn on_iq(&mut self, samples: usize) {
         self.win_samples += samples as u64;
+        self.written += samples as u64;
+    }
+
+    pub(crate) fn written(&self) -> u64 {
+        self.written
     }
 
     pub(crate) fn on_dropped(&mut self, samples: usize) {
@@ -572,6 +607,8 @@ impl SdrPlayDevice {
             center: center_hz,
             opened_at: Instant::now(),
             released: false,
+            read: 0,
+            gain: None,
         })
     }
 
@@ -606,6 +643,10 @@ pub struct SdrPlayHandle {
     center: f64,
     opened_at: Instant,
     released: bool,
+    /// Samples taken out of the ring, on [`TunerShared::gains`]' count.
+    read: u64,
+    /// The gain of the samples last taken out.
+    gain: Option<BlockGain>,
 }
 
 impl SdrPlayHandle {
@@ -764,17 +805,35 @@ impl SdrPlayHandle {
     /// when it matters: without it an S-meter reads the loop's activity
     /// instead of the signal.
     pub fn system_gain_db(&self) -> Option<f64> {
-        match self.shared().rx_curr_gain_milli_db.load(Ordering::Relaxed) {
-            i64::MIN => None,
-            v => {
-                let low_if = self.dev.low_if_khz != 0 && self.dev.duo == DuoMode::Single;
-                let lost = if low_if { crate::stream::LOW_IF_LOSS_DB } else { 0.0 };
-                Some(v as f64 / 1000.0 - lost)
+        let low_if = self.dev.low_if_khz != 0 && self.dev.duo == DuoMode::Single;
+        let lost = if low_if { crate::stream::LOW_IF_LOSS_DB } else { 0.0 };
+        self.gain.map(|g| g.milli_db as f64 / 1000.0 - lost)
+    }
+
+    /// Whether [`Self::system_gain_db`] is in doubt by one AGC step for the
+    /// samples last read — see [`BlockGain::settling`].
+    pub fn gain_settling(&self) -> bool {
+        self.gain.is_some_and(|g| g.settling)
+    }
+
+    /// How many of the next `want` samples share one gain, which becomes
+    /// [`Self::gain`]. `want` must already be in the ring: its gains then are
+    /// too.
+    fn one_gain(&mut self, want: usize) -> usize {
+        let dev = Arc::clone(&self.dev);
+        let Ok(mut gains) = dev.shared.t[self.tuner].gains.lock() else { return want };
+        while let Some(&(at, gain)) = gains.front() {
+            if at > self.read {
+                return want.min((at - self.read) as usize);
             }
+            self.gain = Some(gain);
+            gains.pop_front();
         }
+        want
     }
 
     /// Read interleaved complex samples. Returns how many `f32` were taken.
+    /// A read ends where the gain changes, so one gain describes all of it.
     ///
     /// With both tuners combined the ring holds quadruples rather than pairs,
     /// so this is the wrong door — use [`Self::read_pair`], which is what the
@@ -788,6 +847,8 @@ impl SdrPlayHandle {
         if n == 0 {
             return 0;
         }
+        let n = self.one_gain(n / stride) * stride;
+        self.read += (n / stride) as u64;
         match self.rx.read_chunk(n) {
             Ok(chunk) => {
                 let (a, b) = chunk.as_slices();
@@ -807,11 +868,13 @@ impl SdrPlayHandle {
     /// is the over itself, and would otherwise be played back as receive (#697).
     pub fn discard_rx(&mut self) {
         let n = self.rx.slots();
-        let n = n - (n % self.stride());
+        let stride = self.stride();
+        let n = n - (n % stride);
         if n > 0
             && let Ok(chunk) = self.rx.read_chunk(n)
         {
             chunk.commit_all();
+            self.read += (n / stride) as u64;
         }
     }
 
@@ -837,6 +900,8 @@ impl SdrPlayHandle {
         if want == 0 {
             return 0;
         }
+        let want = self.one_gain(want);
+        self.read += want as u64;
         let Ok(chunk) = self.rx.read_chunk(want * quad) else {
             return 0;
         };
@@ -1089,6 +1154,8 @@ mod tests {
             center: 14_100_000.0,
             opened_at: Instant::now(),
             released: false,
+            read: 0,
+            gain: None,
         }
     }
 
@@ -1127,18 +1194,49 @@ mod tests {
         h.released = true;
     }
 
+    fn at(milli_db: i64) -> BlockGain {
+        BlockGain { milli_db, settling: false }
+    }
+
     /// The announcement alone must not move the meter: an event is the service
     /// saying it has programmed a gain, not that the samples in the pipe were
-    /// taken with it.
+    /// taken with it. Nor must a gain whose samples are still in the ring.
     #[test]
     fn system_gain_follows_the_samples_not_the_announcement() {
-        let (_p, cons) = RingBuffer::<f32>::new(16);
+        let (mut prod, cons) = RingBuffer::<f32>::new(16);
         let mut h = test_handle(cons);
-        assert_eq!(h.system_gain_db(), None);
         h.shared().gain_clock.lock().unwrap().announce(43_500, Duration::ZERO);
         assert_eq!(h.system_gain_db(), None, "an announced gain is not a delivered one");
-        h.shared().rx_curr_gain_milli_db.store(43_500, Ordering::Relaxed);
+        h.shared().mark_gain(0, at(43_500));
+        prod.push(0.0).unwrap();
+        prod.push(0.0).unwrap();
+        assert_eq!(h.system_gain_db(), None, "nor is one whose samples are not read yet");
+        assert_eq!(h.read(&mut [0.0; 8]), 2);
         assert_eq!(h.system_gain_db(), Some(43.5));
+        h.released = true;
+    }
+
+    /// One read, one gain: whatever is scaled by it is scaled by the right one
+    /// to the sample, across several changes in one ring and a discard.
+    #[test]
+    fn a_read_ends_where_the_gain_changes() {
+        let (mut prod, cons) = RingBuffer::<f32>::new(64);
+        let mut stats = RxStats::new(2.0e6);
+        let mut h = test_handle(cons);
+        for (n, gain) in [(3, at(40_000)), (2, at(40_000)), (4, at(30_000)), (1, at(35_000))] {
+            h.shared().mark_gain(stats.written(), gain);
+            push_iq(&mut prod, &vec![0.0; 2 * n], &mut stats, false, 2);
+        }
+        let mut buf = [0f32; 64];
+        let mut next = || (h.read(&mut buf) / 2, h.system_gain_db().unwrap());
+        assert_eq!([next(), next(), next()], [(5, 40.0), (4, 30.0), (1, 35.0)]);
+
+        h.shared().mark_gain(stats.written(), at(20_000));
+        push_iq(&mut prod, &[0.0; 8], &mut stats, false, 2);
+        h.discard_rx();
+        h.shared().mark_gain(stats.written(), at(25_000));
+        push_iq(&mut prod, &[0.0; 4], &mut stats, false, 2);
+        assert_eq!((h.read(&mut buf) / 2, h.system_gain_db()), (2, Some(25.0)));
         h.released = true;
     }
 
@@ -1147,11 +1245,16 @@ mod tests {
     /// receivers, and one operator's attenuator is not the other's.
     #[test]
     fn system_gain_is_per_tuner() {
-        let (_p, cons) = RingBuffer::<f32>::new(16);
+        let (mut prod, cons) = RingBuffer::<f32>::new(16);
         let mut h = test_handle_with(cons, DuoMode::Split, 1);
-        h.dev.shared.t[0].rx_curr_gain_milli_db.store(20_000, Ordering::Relaxed);
+        for _ in 0..4 {
+            prod.push(0.0).unwrap();
+        }
+        h.dev.shared.t[0].mark_gain(0, at(20_000));
+        h.read(&mut [0.0; 2]);
         assert_eq!(h.system_gain_db(), None, "tuner 1 read tuner 0's gain");
-        h.dev.shared.t[1].rx_curr_gain_milli_db.store(31_000, Ordering::Relaxed);
+        h.dev.shared.t[1].mark_gain(0, at(31_000));
+        h.read(&mut [0.0; 2]);
         assert_eq!(h.system_gain_db(), Some(31.0));
         h.released = true;
     }

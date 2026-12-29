@@ -33,6 +33,15 @@ pub struct ViewState {
     pub pre_digi_view: Option<(f64, f64)>,
     pub db_floor: f32,
     pub db_ceil: f32,
+    /// Levels as dBm at the antenna where the front end can say its gain, the
+    /// operator's choice. Off by default, and kept through a radio that cannot.
+    #[serde(default)]
+    pub antenna_scale: bool,
+    /// Which scale [`ViewState::db_floor`] and [`ViewState::db_ceil`] are in:
+    /// `None` for dBFS, and for dBm the figure that turns dBFS into it, as last
+    /// heard — what takes them back. See [`ViewState::settle_scale`].
+    #[serde(default)]
+    pub levels_ref_db: Option<f32>,
     /// Keep [`ViewState::db_floor`]/[`ViewState::db_ceil`] fitted to what the
     /// receiver is actually hearing, rather than only when FIT is clicked: on a
     /// band change, once a pan or zoom has settled, and whenever the levels
@@ -802,6 +811,8 @@ impl Default for ViewState {
             rds_standard: sdroxide_types::RdsStandard::default(),
             db_floor: -120.0,
             db_ceil: -20.0,
+            antenna_scale: false,
+            levels_ref_db: None,
             auto_fit: auto_fit_default(),
             fit_shift_db: (0.0, 0.0),
             fit_shift_welch_db: (0.0, 0.0),
@@ -900,7 +911,7 @@ impl ViewState {
     /// straight back the next time it drifted 3 dB from its own target (#642).
     pub fn set_levels_by_hand(&mut self, floor: f32, ceil: f32) {
         let had = (self.db_floor, self.db_ceil);
-        (self.db_floor, self.db_ceil) = clamp_levels(floor, ceil);
+        (self.db_floor, self.db_ceil) = clamp_levels(floor, ceil, self.floor_min());
         if self.auto_fit {
             let (now, s) = ((self.db_floor, self.db_ceil), self.fit_shift_mut());
             let shift = |s: f32, now: f32, was: f32| {
@@ -944,7 +955,36 @@ impl ViewState {
     /// the operator's shift for the look in force, within the rails' limits.
     pub fn fit_shifted(&self, fit: (f32, f32)) -> (f32, f32) {
         let s = self.fit_shift();
-        clamp_levels(fit.0 + s.0, fit.1 + s.1)
+        clamp_levels(fit.0 + s.0, fit.1 + s.1, self.floor_min())
+    }
+
+    /// Put the levels on the scale asked for, as far as the front end behind a
+    /// frame allows: `ref_db` is the frame's `antenna_ref_db`. Returns how far
+    /// they moved. The picture does not: the engine moves its spectrum by the
+    /// same figure.
+    pub fn settle_scale(&mut self, ref_db: Option<f32>) -> Option<f32> {
+        let want = ref_db.filter(|_| self.antenna_scale);
+        let had = std::mem::replace(&mut self.levels_ref_db, want);
+        let moved = match (had, want) {
+            (None, Some(db)) => db,
+            (Some(db), None) => -db,
+            // The gain moving is not the scale moving.
+            _ => return None,
+        };
+        (self.db_floor, self.db_ceil) =
+            clamp_levels(self.db_floor + moved, self.db_ceil + moved, self.floor_min());
+        Some(moved)
+    }
+
+    /// The lowest the floor goes. A quiet band at the antenna, in the width of
+    /// one bin of a deep zoom, is under what any converter shows in dBFS.
+    pub fn floor_min(&self) -> f32 {
+        if self.levels_ref_db.is_some() { -180.0 } else { -160.0 }
+    }
+
+    /// The unit of the levels.
+    pub fn level_unit(&self) -> &'static str {
+        if self.levels_ref_db.is_some() { "dBm" } else { "dB" }
     }
 
     /// Whether the spectrum line is drawn.
@@ -1099,8 +1139,8 @@ pub const FIT_SHIFT_MAX_DB: f32 = 120.0;
 
 /// A floor and ceiling kept inside the rails and at least 5 dB apart — the
 /// floor gives way first, the ceiling then makes room above it.
-fn clamp_levels(floor: f32, ceil: f32) -> (f32, f32) {
-    let floor = floor.clamp(-160.0, ceil - 5.0);
+fn clamp_levels(floor: f32, ceil: f32, min: f32) -> (f32, f32) {
+    let floor = floor.clamp(min, (ceil - 5.0).max(min));
     (floor, ceil.clamp(floor + 5.0, 40.0))
 }
 
@@ -1318,6 +1358,23 @@ mod tests {
     use super::*;
 
     /// With FIT off, a level set by hand is simply kept.
+    /// The levels go over to dBm and back with the picture, follow the gain in
+    /// neither, and a radio that cannot say its gain takes them back to dBFS
+    /// without losing the choice.
+    #[test]
+    fn the_levels_change_scale_with_the_picture() {
+        let mut v = ViewState { db_floor: -110.0, db_ceil: -30.0, ..Default::default() };
+        assert_eq!(v.settle_scale(Some(-40.0)), None, "dBFS until asked");
+        assert_eq!(v.level_unit(), "dB");
+        v.antenna_scale = true;
+        assert_eq!(v.settle_scale(Some(-40.0)), Some(-40.0));
+        assert_eq!((v.db_floor, v.db_ceil, v.level_unit()), (-150.0, -70.0, "dBm"));
+        assert_eq!(v.settle_scale(Some(-25.0)), None, "the gain moved, not the scale");
+        assert_eq!((v.db_floor, v.db_ceil), (-150.0, -70.0));
+        assert_eq!(v.settle_scale(None), Some(25.0));
+        assert_eq!((v.db_floor, v.db_ceil, v.antenna_scale), (-125.0, -45.0, true));
+    }
+
     #[test]
     fn a_level_set_by_hand_with_fit_off_stays_put() {
         let mut v = ViewState { auto_fit: false, ..ViewState::default() };

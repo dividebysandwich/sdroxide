@@ -169,6 +169,16 @@ pub enum ControlUpdate {
     RigTx(bool),
 }
 
+/// See [`IqSource::block_gain`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BlockGain {
+    /// Between the antenna socket and the converter, in dB.
+    pub db: f32,
+    /// The gain is changing about here and the block may hold some of the
+    /// samples from the other side of the step.
+    pub settling: bool,
+}
+
 /// Anything that produces a stream of complex baseband samples: a live
 /// SoapySDR RX stream, a recorded IQ file, or a signal generator.
 ///
@@ -714,6 +724,18 @@ pub trait IqSource: Send {
     /// the new value while the old samples are still in flight puts a step in
     /// the meter that the antenna never saw.
     fn rx_gain_db(&self) -> Option<f32> {
+        None
+    }
+    /// The gain the samples of the last [`Self::read`] were taken with, for a
+    /// front end that can say so exactly enough to draw a spectrum by.
+    ///
+    /// A stricter promise than [`Self::rx_gain_db`], which only has to hold a
+    /// meter steady: that one may be a readback some tenths of a second old,
+    /// and this one must be true of every sample read, or say that it is in
+    /// doubt. A read therefore ends where the gain changes.
+    ///
+    /// Default: `None`, and the spectrum stays in dBFS.
+    fn block_gain(&self) -> Option<BlockGain> {
         None
     }
     /// Offset (Hz) of the operator's VFO from the IQ centre, so a rig that keeps
@@ -1981,6 +2003,10 @@ impl IqSource for ConvertedSource {
     /// their box rather than anything the radio can read.
     fn rx_gain_db(&self) -> Option<f32> {
         self.inner.rx_gain_db()
+    }
+
+    fn block_gain(&self) -> Option<BlockGain> {
+        self.inner.block_gain()
     }
 
     /// Relative (VFO minus IQ centre), so untouched.

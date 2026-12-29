@@ -40,6 +40,13 @@ const UNPACED_WAIT: Duration = Duration::from_millis(25);
 /// bursts together or cuts one in half, and must not move the figure.
 const BURSTS: usize = 5;
 
+/// How far ahead of the burst an unflagged step can land, and how far behind.
+/// Over the RSPdx recordings these bounds leave a transform within 0.2 dB of the
+/// truth at 2 Msps and 0.5 dB at 6, for one transform in twelve to twenty left
+/// out; none left out is up to 3 dB.
+const EARLY: Duration = Duration::from_millis(5);
+const LATE: Duration = Duration::from_millis(10);
+
 /// Announcements kept waiting. A burst holds one or two; this only bounds a
 /// tuner whose stream has stopped while its events go on.
 const MAX_WAITING: usize = 64;
@@ -50,6 +57,15 @@ struct Announced {
     /// Samples delivered when it was announced, and the time.
     sample: u64,
     at: Duration,
+}
+
+/// The gain a block was taken with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BlockGain {
+    pub(crate) milli_db: i64,
+    /// An unflagged step is due about here, so the block may hold some of the
+    /// gain on its other side.
+    pub(crate) settling: bool,
 }
 
 /// One tuner's announcements, waiting for their samples.
@@ -63,9 +79,17 @@ pub(crate) struct GainClock {
     /// that the part of a burst a session opens on is not taken for a whole.
     burst_from: Option<u64>,
     bursts: VecDeque<u64>,
+    /// Samples a second as delivered; zero until the session says.
+    rate_hz: f64,
+    /// Where the last unflagged step was taken.
+    unflagged_at: Option<u64>,
 }
 
 impl GainClock {
+    pub(crate) fn set_rate(&mut self, rate_hz: f64) {
+        self.rate_hz = rate_hz;
+    }
+
     /// The service announced a system gain, `now` since the session's epoch.
     pub(crate) fn announce(&mut self, milli_db: i64, now: Duration) {
         // An event that repeats the gain (the overload acknowledgement's, a
@@ -79,8 +103,8 @@ impl GainClock {
         self.waiting.push_back(Announced { milli_db, sample: self.samples, at: now });
     }
 
-    /// A block of `n` samples has arrived: the gain it was taken with, in
-    /// milli-dB, or `None` before the first announcement.
+    /// A block of `n` samples has arrived: the gain it was taken with, or
+    /// `None` before the first announcement.
     ///
     /// `flagged` is the block's `grChanged`. `flags_expected` is whether every
     /// step is going to get one, which is so with the AGC off: an unflagged
@@ -92,7 +116,7 @@ impl GainClock {
         flagged: bool,
         flags_expected: bool,
         now: Duration,
-    ) -> Option<i64> {
+    ) -> Option<BlockGain> {
         if self.last_block.is_some_and(|t| now.saturating_sub(t) >= BURST_GAP) {
             if let Some(from) = self.burst_from {
                 if self.bursts.len() == BURSTS {
@@ -106,10 +130,15 @@ impl GainClock {
 
         // The first gain of a session is a reading rather than a change, and
         // the meter has nothing to say until it is taken.
+        let from = self.samples;
+        let span = |d: Duration| (d.as_secs_f64() * self.rate_hz) as u64;
+        let (early, late) = (span(EARLY), span(LATE));
+        let mut ahead = false;
         if flagged || self.live.is_none() {
             if let Some(a) = self.waiting.back() {
                 self.live = Some(a.milli_db);
                 self.waiting.clear();
+                self.unflagged_at = None;
             }
         } else {
             let wait = self.burst().map(|b| if flags_expected { 2 * b } else { b });
@@ -123,11 +152,19 @@ impl GainClock {
                     break;
                 }
                 self.live = Some(a.milli_db);
+                self.unflagged_at = Some(from);
                 self.waiting.pop_front();
             }
+            // With the AGC off the flag will say where the step is.
+            ahead = !flags_expected
+                && self
+                    .waiting
+                    .front()
+                    .is_some_and(|a| wait.is_none_or(|w| a.sample + w <= from + n + early));
         }
         self.samples += n;
-        self.live
+        let behind = self.unflagged_at.is_some_and(|at| from < at + late);
+        self.live.map(|milli_db| BlockGain { milli_db, settling: ahead || behind })
     }
 
     /// Samples in one of the service's bursts, once one has been seen whole.
@@ -141,6 +178,10 @@ impl GainClock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn level(g: Option<BlockGain>) -> Option<i64> {
+        g.map(|g| g.milli_db)
+    }
 
     const BLOCK: u64 = 504;
     const PER_BURST: u64 = 128;
@@ -156,6 +197,7 @@ mod tests {
     impl Service {
         fn new(flags_expected: bool) -> Service {
             let mut s = Service { clock: GainClock::default(), block: 0, flags_expected };
+            s.clock.set_rate(2.0e6);
             s.clock.announce(40_000, Duration::ZERO);
             // Past the start, where no burst has been seen whole.
             s.run_to(4 * BURST);
@@ -169,10 +211,13 @@ mod tests {
             let now = self.now();
             self.clock.announce(milli_db, now);
         }
-        fn next(&mut self, flagged: bool) -> Option<i64> {
+        fn block_gain(&mut self, flagged: bool) -> Option<BlockGain> {
             let g = self.clock.block(BLOCK, flagged, self.flags_expected, self.now());
             self.block += 1;
             g
+        }
+        fn next(&mut self, flagged: bool) -> Option<i64> {
+            self.block_gain(flagged).map(|g| g.milli_db)
         }
         fn run_to(&mut self, sample: u64) -> Option<i64> {
             let mut g = None;
@@ -186,9 +231,9 @@ mod tests {
     #[test]
     fn the_first_gain_is_taken_at_once() {
         let mut c = GainClock::default();
-        assert_eq!(c.block(BLOCK, false, false, Duration::ZERO), None);
+        assert_eq!(level(c.block(BLOCK, false, false, Duration::ZERO)), None);
         c.announce(43_500, Duration::ZERO);
-        assert_eq!(c.block(BLOCK, false, false, Duration::ZERO), Some(43_500));
+        assert_eq!(level(c.block(BLOCK, false, false, Duration::ZERO)), Some(43_500));
     }
 
     #[test]
@@ -260,14 +305,40 @@ mod tests {
         }
         c.announce(38_000, ms(50));
         c.announce(36_000, ms(60));
-        assert_eq!(c.block(2000, false, false, ms(52)), Some(40_000));
+        assert_eq!(level(c.block(2000, false, false, ms(52))), Some(40_000));
         for t in 53..75 {
-            assert_eq!(c.block(2000, false, false, ms(t)), Some(40_000), "{t} ms");
+            assert_eq!(level(c.block(2000, false, false, ms(t))), Some(40_000), "{t} ms");
         }
-        assert_eq!(c.block(2000, false, false, ms(76)), Some(38_000));
+        assert_eq!(level(c.block(2000, false, false, ms(76))), Some(38_000));
         for t in 77..85 {
             c.block(2000, false, false, ms(t));
         }
-        assert_eq!(c.block(2000, false, false, ms(86)), Some(36_000));
+        assert_eq!(level(c.block(2000, false, false, ms(86))), Some(36_000));
+    }
+
+    /// Only an AGC step leaves doubt about where it landed, and only near it.
+    #[test]
+    fn the_blocks_about_an_unflagged_step_are_marked_and_no_others() {
+        let mut s = Service::new(false);
+        let from = s.block * BLOCK;
+        s.announce(38_000);
+        let mut marked = Vec::new();
+        while s.block * BLOCK < from + 2 * BURST {
+            let at = s.block * BLOCK - from;
+            if s.block_gain(false).unwrap().settling {
+                marked.push(at);
+            }
+        }
+        // 5 ms before the burst is up and 10 ms after it, at 2 Msps.
+        let (first, last) = (marked[0], *marked.last().unwrap());
+        assert!(first.abs_diff(BURST - 10_000) <= BLOCK, "{first}");
+        assert!(last.abs_diff(BURST + 20_000) <= BLOCK, "{last}");
+        assert_eq!(marked.len() as u64, (last - first) / BLOCK + 1);
+
+        let mut s = Service::new(true);
+        s.announce(38_000);
+        for flagged in [false, false, true, false, false] {
+            assert!(!s.block_gain(flagged).unwrap().settling, "a flagged step is exact");
+        }
     }
 }
