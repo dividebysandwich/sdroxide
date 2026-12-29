@@ -1375,7 +1375,9 @@ const LED_RED: Color32 = c(0xec4848);
 /// faces' 11-point chip, in the frequency readout's amber so the two numbers
 /// an operator reads off the top bar match. Both sit in the margin right of
 /// the 70 % block row, so neither crosses it. An overloaded converter prints
-/// `OVL` in red where the dBm was, as on the other faces.
+/// `OVL` in red just left of the S reading. The other faces give it the dBm's
+/// place, their S reading being hard against the left edge; here there is room
+/// beside it, so the dBm stays up with the warning next to both numbers.
 ///
 /// Neither reading moves as the value changes. Chakra's figures are
 /// proportional (a 1 is narrower than an 8), so each character is drawn
@@ -1384,7 +1386,7 @@ const LED_RED: Color32 = c(0xec4848);
 /// laid out by [`s_slots`], so the S, the `S9+` and the `dB` keep their places
 /// from S1 to S9+60; the dBm is right-aligned on its unit, so only a digit
 /// gained or lost on the left moves (-99 to -100).
-fn led_header(p: &Painter, rect: Rect, r: &Reading, k: f32) {
+fn led_header(p: &Painter, rect: Rect, r: &Reading, meters: Option<&Meters>, k: f32) {
     let right = rect.right() - 6.0 * k;
     let font = FontId::new(15.0 * k.max(0.85), FontFamily::Name("chakra-bold".into()));
     let amber = super::freq_display::digit_ink();
@@ -1407,17 +1409,21 @@ fn led_header(p: &Painter, rect: Rect, r: &Reading, k: f32) {
     if db {
         p.text(pos2(right, top), Align2::RIGHT_TOP, "dB", font.clone(), amber);
     }
-
-    let y = top + line_h;
     if r.right_alert {
-        p.text(pos2(right, y), Align2::RIGHT_TOP, &r.right, font, RED());
-    } else if let Some(num) = r.right.strip_suffix(" dBm") {
+        // Against the field's fixed left edge, so it does not move with the
+        // reading either.
+        let at = pos2(field_left - slot * 0.5, top);
+        p.text(at, Align2::RIGHT_TOP, &r.right, font.clone(), RED());
+    }
+
+    // From the meters rather than `r.right`, which an overload takes over.
+    let y = top + line_h;
+    if let Some(m) = meters {
+        let num = format!("{:.0}", m.s_dbm);
         let unit = p.text(pos2(right, y), Align2::RIGHT_TOP, "dBm", font.clone(), amber);
         let n = num.chars().count();
         let slots: Vec<_> = num.chars().enumerate().collect();
         draw_slots(unit.left() - slot * n as f32, y, &slots, amber);
-    } else if !r.right.is_empty() {
-        p.text(pos2(right, y), Align2::RIGHT_TOP, &r.right, font, amber);
     }
 }
 
@@ -1555,7 +1561,7 @@ fn show_bar(
     let left = rect.left() + 6.0 * k + inset;
     let right = rect.right() - 6.0 * k - inset;
     if leds && tx.is_none() {
-        led_header(&p, rect, &r, k);
+        led_header(&p, rect, &r, meters, k);
     } else {
         header(&p, rect, &r, k);
     }
@@ -2110,6 +2116,63 @@ mod tests {
         // overprinting.
         assert_eq!(s_slots("S9+105").0.len(), 6);
         assert!(!s_slots("S9+105").1);
+    }
+
+    /// Paint the LED face headless and return where each of its header's texts
+    /// landed, with the text.
+    fn led_header_texts(overload: bool, dbm: f32) -> Vec<(String, eframe::egui::Rect)> {
+        use eframe::egui;
+        use sdroxide_types::Meters;
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let m = Meters {
+            s_dbm: dbm,
+            adc_peak_dbfs: -60.0,
+            pa_temp_c: None,
+            adc_clip: 0.0,
+            adc_overload: Some(overload),
+            tx: None,
+            stereo: false,
+            tone: None,
+            passband_dbfs: -60.0,
+            puresignal: None,
+            voice: None,
+        };
+        // The desktop top bar's row, as `led_edges` describes it.
+        let size = egui::vec2(944.0, 72.0);
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            super::show_bar(ui, Some(&m), size, true, None);
+        });
+        let texts = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => {
+                    Some((t.galley.text().to_string(), t.visual_bounding_rect()))
+                }
+                _ => None,
+            })
+            .collect();
+        out.textures_delta.clear();
+        texts
+    }
+
+    /// An overload prints `OVL` on the S reading's line, just left of it, at
+    /// the same place whatever the level; the dBm stays under the reading.
+    #[test]
+    fn an_overload_sits_just_left_of_the_led_s_reading() {
+        let ovl = |dbm: f32| {
+            let t = led_header_texts(true, dbm);
+            let find = |s: &str| t.iter().find(|(x, _)| x == s).map(|(_, r)| *r);
+            let (o, s) = (find("OVL").expect("no OVL"), find("S").expect("no S"));
+            assert!(find("dBm").is_some(), "the dBm went away");
+            assert!(o.right() <= s.left(), "OVL {o:?} runs into S {s:?}");
+            assert!(s.left() - o.right() < 20.0, "OVL {o:?} is not beside S {s:?}");
+            assert!((o.center().y - s.center().y).abs() < 2.0, "OVL is on another line");
+            o
+        };
+        assert_eq!(ovl(-109.0), ovl(-40.0), "OVL moves with the reading");
+        assert!(led_header_texts(false, -40.0).iter().all(|(x, _)| x != "OVL"));
     }
 
     #[test]

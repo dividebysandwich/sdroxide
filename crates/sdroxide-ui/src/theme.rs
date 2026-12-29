@@ -2344,7 +2344,7 @@ impl ScrollPalette {
     }
 }
 
-fn install_fonts(ctx: &egui::Context) {
+pub(crate) fn install_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     fonts.font_data.insert(
         "chakra".into(),
