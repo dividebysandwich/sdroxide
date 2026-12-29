@@ -31,6 +31,7 @@ use rtrb::{Consumer, Producer, RingBuffer};
 use sdroxide_types::SdrPlayModel;
 
 use crate::error::{Error, Result};
+use crate::gain_clock::GainClock;
 
 /// How often the callback emits a throughput line.
 const STATS_INTERVAL: Duration = Duration::from_secs(5);
@@ -172,32 +173,18 @@ pub(crate) struct TunerShared {
     /// hardware, not the operator, is moving the gain.
     pub ev_gr_db: AtomicI64,
     pub ev_lna_gr_db: AtomicI64,
-    /// System gain from the same event, in milli-dB.
-    ///
-    /// The event announces a gain the samples in flight were *not* taken with:
-    /// the service raises it when it programs the tuner, and the USB pipe
-    /// behind it is still full of blocks from before. Subtracting this from a
-    /// measurement straight away puts a step in the S-meter the antenna never
-    /// saw, in the wrong direction, for as long as the pipe takes to drain. So
-    /// this is only the announcement; [`Self::rx_curr_gain_milli_db`] is the
-    /// one to measure against.
-    pub ev_curr_gain_milli_db: AtomicI64,
     /// The system gain the samples now arriving were actually taken with, in
     /// milli-dB, `i64::MIN` for "not yet". This is the one to measure against.
     ///
-    /// Promoted from the announcement above by `settle_gain` in the stream
-    /// callback, on the block the service flags with `grChanged` or, where it
-    /// never flags one, once the announcement has stood long enough that the
-    /// pipe cannot still be holding samples from before it. Both paths matter
-    /// and the reasoning for each is on that function.
+    /// Published by the stream callback, from the announcements the event
+    /// callback leaves in [`Self::gain_clock`].
     pub rx_curr_gain_milli_db: AtomicI64,
-    /// The announcement `settle_gain` is currently waiting on, and the moment
-    /// it arrived (ms since the session epoch). Separate from the two above
-    /// because the wait is per *announcement*: a loop still hunting replaces
-    /// this every few milliseconds and only the value it settles on ever ages
-    /// into place.
-    pub pending_gain_milli_db: AtomicI64,
-    pub pending_gain_since_ms: AtomicU64,
+    /// The announced system gains, waiting for the samples taken with them.
+    /// Locked by the two callbacks alone, for a few comparisons at a time.
+    pub gain_clock: Mutex<GainClock>,
+    /// The hardware AGC is running on this tuner. Its own gain steps carry no
+    /// `grChanged` flag, so the clock above must not wait for one.
+    pub agc_on: AtomicBool,
     /// The LNA state actually programmed, after any per-band clamp.
     pub lna_state: AtomicU8,
     /// Set while the engine reading this tuner is transmitting and therefore
@@ -215,10 +202,9 @@ impl TunerShared {
             dropped: AtomicU64::new(0),
             ev_gr_db: AtomicI64::new(i64::MIN),
             ev_lna_gr_db: AtomicI64::new(i64::MIN),
-            ev_curr_gain_milli_db: AtomicI64::new(i64::MIN),
             rx_curr_gain_milli_db: AtomicI64::new(i64::MIN),
-            pending_gain_milli_db: AtomicI64::new(i64::MIN),
-            pending_gain_since_ms: AtomicU64::new(0),
+            gain_clock: Mutex::new(GainClock::default()),
+            agc_on: AtomicBool::new(false),
             lna_state: AtomicU8::new(0),
             rx_paused: AtomicBool::new(false),
         }
@@ -1149,7 +1135,7 @@ mod tests {
         let (_p, cons) = RingBuffer::<f32>::new(16);
         let mut h = test_handle(cons);
         assert_eq!(h.system_gain_db(), None);
-        h.shared().ev_curr_gain_milli_db.store(43_500, Ordering::Relaxed);
+        h.shared().gain_clock.lock().unwrap().announce(43_500, Duration::ZERO);
         assert_eq!(h.system_gain_db(), None, "an announced gain is not a delivered one");
         h.shared().rx_curr_gain_milli_db.store(43_500, Ordering::Relaxed);
         assert_eq!(h.system_gain_db(), Some(43.5));
