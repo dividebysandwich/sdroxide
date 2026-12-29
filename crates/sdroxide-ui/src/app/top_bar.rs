@@ -7214,6 +7214,24 @@ impl SdroxideApp {
                     }
                 }
             });
+            // What the levels are measured at: the converter, or the antenna.
+            ui.horizontal_wrapped(|ui| {
+                let on = self.view.antenna_scale;
+                if crate::chrome::chip(ui, !on, "dBFS")
+                    .on_hover_text(tr!("topbar-level-scale-dbfs"))
+                    .clicked()
+                {
+                    self.view.antenna_scale = false;
+                }
+                let known = self.frame.as_ref().is_some_and(|f| f.antenna_ref_db.is_some());
+                if crate::chrome::chip_enabled(ui, known, on, &tr!("topbar-level-scale-dbm-chip"))
+                    .on_hover_text(tr!("topbar-level-scale-dbm"))
+                    .on_disabled_hover_text(tr!("topbar-level-scale-dbm-unknown"))
+                    .clicked()
+                {
+                    self.view.antenna_scale = true;
+                }
+            });
             // How long WELCH averages, for the waterfall and the trace alike;
             // zero is WELCH off, anything above it on, so the chip and the rail
             // never disagree. Under REASSIGN the rail is its time average
@@ -7276,12 +7294,13 @@ impl SdroxideApp {
             let moved = self.floor_shift_db(ui.input(|i| i.time));
             let (mut floor, mut ceil) = (self.view.db_floor + moved, self.view.db_ceil);
             let (fit_on, shift) = (self.view.auto_fit, self.view.fit_shift());
-            let db = |v: f64| format!("{v:.0} dB");
+            let (unit, floor_min) = (self.view.level_unit(), self.view.floor_min());
+            let db = |v: f64| format!("{v:.0} {unit}");
             if wf_rail(
                 ui,
                 rail_label_w,
                 tr!("topbar-floor").trim(),
-                (&mut floor, -160.0..=-40.0, 1.0),
+                (&mut floor, floor_min..=-40.0, 1.0),
                 db,
                 tr!("topbar-level-drawn-bottom-spectrum-darkest"),
                 |ui| fit_shift_readout(ui, fit_on, shift.0),

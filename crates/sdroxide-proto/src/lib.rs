@@ -1903,7 +1903,12 @@ use sdroxide_types::{
 /// v250: the ready-made HF memories (issue #1016).
 /// [`sdroxide_types::Command`] gains `AddStandardMemories` at its end, which a
 /// v249 station cannot decode.
-pub const PROTO_VERSION: u16 = 250;
+///
+/// v251: the spectrum in dBm at the antenna.
+/// [`sdroxide_types::SpectrumConfig`] gains `antenna` and
+/// [`sdroxide_types::SpectrumFrame`] gains `antenna_ref_db` and `antenna`, all
+/// at their tails, which a v250 peer reads out of step.
+pub const PROTO_VERSION: u16 = 251;
 const VERSION_BYTE: u8 = 0x13;
 
 #[derive(Debug, thiserror::Error)]

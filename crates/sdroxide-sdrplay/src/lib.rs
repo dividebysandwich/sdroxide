@@ -29,6 +29,7 @@ pub mod auto_lna;
 mod device;
 mod error;
 mod ffi;
+mod gain_clock;
 mod handle;
 mod linux;
 mod pair;

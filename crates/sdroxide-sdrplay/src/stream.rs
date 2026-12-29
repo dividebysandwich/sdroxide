@@ -41,12 +41,13 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, RecvTimeoutError};
 use rtrb::Producer;
-use sdroxide_types::{SdrPlayConfig, SdrPlayDuoRole, SdrPlayDuoTuner, SdrPlayModel};
+use sdroxide_types::{SdrPlayAgc, SdrPlayConfig, SdrPlayDuoRole, SdrPlayDuoTuner, SdrPlayModel};
 
 use crate::api;
 use crate::device;
 use crate::error::{Error, Result};
 use crate::ffi;
+use crate::gain_clock::BlockGain;
 use crate::handle::{
     Ctrl, DuoMode, Pending, RxStats, SdrPlayDevice, SdrPlayHandle, Shared, TUNERS, push_iq,
 };
@@ -100,14 +101,6 @@ const OVERLOAD_REPEAT: Duration = Duration::from_secs(60);
 /// actually settled — usually because the operator has just turned the gain
 /// down, which is the one moment the all-clear is worth reading.
 const OVERLOAD_CLEAR: Duration = Duration::from_secs(10);
-
-/// How long an announced gain must stand before it is believed without the
-/// service having flagged the block that carries it — see [`settle_gain`].
-///
-/// Comfortably longer than the pipe it is covering for (a few milliseconds of
-/// USB and service buffering at any rate this backend offers) and far shorter
-/// than an operator can see on a meter.
-const GAIN_SETTLE: Duration = Duration::from_millis(25);
 
 /// The tuner's own range: 1 kHz to 2 GHz on every model.
 const MIN_RF_HZ: f64 = 1_000.0;
@@ -463,6 +456,10 @@ fn run(
             ch.ctrl_params.decimation.enable = (plan.decim > 1) as u8;
             ch.ctrl_params.decimation.decimation_factor = plan.decim;
             ch.ctrl_params.agc.enable = cfg.agc.code() as ffi::AgcControl;
+            shared.t[i].agc_on.store(cfg.agc != SdrPlayAgc::Off, Ordering::Relaxed);
+            if let Ok(mut clock) = shared.t[i].gain_clock.lock() {
+                clock.set_rate(effective);
+            }
             ch.ctrl_params.agc.set_point_dbfs =
                 programmed_setpoint(live.t[i].agc_setpoint, live.single_low_if, *setpoint.end());
             if model == SdrPlayModel::RspDuo {
@@ -787,6 +784,8 @@ fn apply(
             for (t, ring, center) in p.attach.drain(..) {
                 st.rings[t] = Some(ring);
                 st.stats[t] = RxStats::new(st.stats[t].nominal_hz());
+                // Counted from the ring's first sample, like the new reader.
+                shared.t[t].clear_gains();
                 shared.t[t]
                     .last_rx_ms
                     .store(cx.epoch.elapsed().as_millis() as u64, Ordering::Relaxed);
@@ -908,6 +907,7 @@ fn apply(
         if pt.agc.is_some() || sp != lv.agc_setpoint {
             if let Some(code) = pt.agc {
                 ch.ctrl_params.agc.enable = code as ffi::AgcControl;
+                shared.t[t].agc_on.store(code != 0, Ordering::Relaxed);
             }
             lv.agc_setpoint = sp;
             ch.ctrl_params.agc.set_point_dbfs =
@@ -1011,64 +1011,23 @@ unsafe extern "C" fn stream_b_cb(
     unsafe { deliver(1, xi, xq, params, num_samples, reset, cb_context) }
 }
 
-/// Promote the gain the GainChange event announced to the gain the arriving
-/// samples were actually taken with.
-///
-/// The event and the samples are two streams that do not run together: the
-/// service announces a gain as it programs the tuner, while the blocks behind
-/// it in the USB pipe are still the old gain's. Adopting the announcement
-/// straight away puts a step in the S-meter the antenna never saw, for as long
-/// as the pipe takes to drain.
-///
-/// `grChanged` on a block is the service saying "from here on", and the AGC
-/// reference note tells anyone measuring the ADC to wait for it. It is right
-/// as far as it goes, and on this hardware it does not go far enough:
-/// **measured on an RSPdx against a −73 dBm carrier, the flag is set for
-/// host-commanded gain updates and never for the hardware AGC's own.** Fifteen
-/// seconds of a settling 50 Hz loop produced six GainChange events — 33.4 dB
-/// climbing to 51.4 — and one flagged block, so a reader that waited for the
-/// flag sat 18 dB stale and stayed there. That is the case this exists for:
-/// the AGC is on by default, and it moves the gain whether or not anybody
-/// touched a control.
-///
-/// So the flag is taken as one of two ways in. The other is age: an
-/// announcement that has stood unchanged for [`GAIN_SETTLE`] is adopted
-/// anyway, on the grounds that the pipe cannot still be holding samples from
-/// before it. What that costs is a wrong reading for the settle window on any
-/// step the service does flag late — and what it buys is a gain that tracks
-/// the loop at all. The two errors are not the same size: a commanded LNA step
-/// is tens of dB and gets the flag, while the AGC's own increments are a few dB
-/// and get the timeout.
+/// The gain a block was taken with — see [`crate::gain_clock`].
 ///
 /// # Safety
 ///
 /// `params` is the service's, valid for the duration of the callback, and may
 /// be null.
-unsafe fn settle_gain(ctx: &CbCtx, tuner: usize, params: *mut ffi::StreamCbParamsT) {
+unsafe fn settle_gain(
+    ctx: &CbCtx,
+    tuner: usize,
+    params: *mut ffi::StreamCbParamsT,
+    num_samples: u32,
+) -> Option<BlockGain> {
     let t = &ctx.shared.t[tuner];
-    let announced = t.ev_curr_gain_milli_db.load(Ordering::Relaxed);
-    if announced == i64::MIN {
-        return;
-    }
-    let live = t.rx_curr_gain_milli_db.load(Ordering::Relaxed);
-    if live == announced {
-        return;
-    }
-    // How long this announcement has stood. Restarted whenever a different one
-    // arrives, so a loop that is still hunting keeps resetting it and only the
-    // value it settles on ages into place.
-    let now_ms = ctx.epoch.elapsed().as_millis() as u64;
-    if t.pending_gain_milli_db.swap(announced, Ordering::Relaxed) != announced {
-        t.pending_gain_since_ms.store(now_ms, Ordering::Relaxed);
-    }
     let flagged = !params.is_null() && unsafe { (*params).gr_changed } != 0;
-    let stood = now_ms.saturating_sub(t.pending_gain_since_ms.load(Ordering::Relaxed));
-    // The unset arm is the first reading rather than a change: a session that
-    // has not moved its gain yet would otherwise wait out the settle window
-    // before the meter said anything at all.
-    if flagged || live == i64::MIN || stood >= GAIN_SETTLE.as_millis() as u64 {
-        t.rx_curr_gain_milli_db.store(announced, Ordering::Relaxed);
-    }
+    let agc_off = !t.agc_on.load(Ordering::Relaxed);
+    let mut clock = t.gain_clock.lock().ok()?;
+    clock.block(u64::from(num_samples), flagged, agc_off, ctx.epoch.elapsed())
 }
 
 /// One block of samples, from whichever tuner. Foreign thread — see the module
@@ -1101,7 +1060,7 @@ unsafe fn deliver(
         // before anything below can return early: a tuner nobody is reading
         // still has a gain, and a block of zero samples still carries the flag
         // that says the new one has arrived.
-        unsafe { settle_gain(ctx, tuner, params) };
+        let gain = unsafe { settle_gain(ctx, tuner, params, num_samples) };
         let n = num_samples as usize;
         if n == 0 || xi.is_null() || xq.is_null() {
             return;
@@ -1123,6 +1082,11 @@ unsafe fn deliver(
             // radio on it has nothing to fall behind.
             return;
         };
+        // Ahead of the samples, so that a reader who can see them can see it.
+        // A combined pair goes by its main tuner's.
+        if let Some(gain) = gain.filter(|_| tuner == out) {
+            ctx.shared.t[out].mark_gain(st.stats[out].written(), gain);
+        }
         let (delivered, dropped) = match (st.duo, st.pair.as_mut()) {
             (DuoMode::Paired, Some(pair)) => {
                 // The sample number is the only thing that says which of the
@@ -1195,9 +1159,9 @@ unsafe extern "C" fn event_cb(
                 let g = unsafe { (*params).gain };
                 shared.t[t].ev_gr_db.store(g.g_rdb as i64, Ordering::Relaxed);
                 shared.t[t].ev_lna_gr_db.store(g.lna_g_rdb as i64, Ordering::Relaxed);
-                shared.t[t]
-                    .ev_curr_gain_milli_db
-                    .store((g.curr_gain * 1000.0) as i64, Ordering::Relaxed);
+                if let Ok(mut clock) = shared.t[t].gain_clock.lock() {
+                    clock.announce((g.curr_gain * 1000.0) as i64, ctx.epoch.elapsed());
+                }
             }
             ffi::EVENT_POWER_OVERLOAD => {
                 if params.is_null() {

@@ -123,6 +123,7 @@ fn cfg_full(span_hz: Option<f64>, bins: u32, rows_per_sec: u16) -> Command {
         reassign: false,
         reassign_floor_db: 6.0,
         reassign_dim_db: 0.0,
+        antenna: false,
         fps: 30,
         avg_tc: 0.0,
     })
@@ -147,6 +148,7 @@ fn cfg_window(center_hz: f64, span_hz: f64) -> Command {
         reassign: false,
         reassign_floor_db: 6.0,
         reassign_dim_db: 0.0,
+        antenna: false,
         fps: 30,
         avg_tc: 0.0,
     })

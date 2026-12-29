@@ -1507,6 +1507,29 @@ they line up:
   than switching FIT off — one shift for each of PEAK, WELCH and REASSIGN (see
   **FIT** above). Under REASSIGN, FIT puts the floor *dim* lower, where the
   dimmed ground is, and keeps the ceiling at the lines.
+- **dBFS** · **dBm antenna** — what the levels of the spectrum and the waterfall
+  are measured at.
+  - **dBFS**, the default, is the level at the converter. The picture moves with
+    the receiver's gain: when the AGC takes 10 dB off, everything on screen
+    drops by 10 dB.
+  - **dBm antenna** takes the gain off, sample by sample, and adds the S-meter's
+    calibration, so a carrier stays at the level the S-meter gives it whatever
+    the AGC or a gain control does. **floor**, **ceil**, FIT and the dB axis are
+    then dBm, and the corner of the spectrum says so. As a strong signal no
+    longer drives the trace towards the top of a converter's scale, **OVL** is
+    shown there in red while the converter is overloaded.
+
+  Signals hold still; the noise floor may not, and rightly so. The receiver's own
+  noise comes in after the attenuation, so every dB taken off at the **LNA** can
+  raise the floor by as much against the signals, and turning the **IF gain** far
+  down lets the converter's noise through. On an RSPdx on 20 m, going from LNA
+  state 3 to 18 raised the floor by 34 dB while the signals stayed put. That is
+  sensitivity lost, which dBFS hides: the setting that draws the lowest floor
+  without **OVL** is the one that hears best.
+
+  Only an SDRplay receiver tells the gain exactly enough; elsewhere, and with an
+  RSPduo's two tuners combined, the choice is greyed out and the picture stays in
+  dBFS. The recorder's full-band strip keeps its own levels.
 - **INTERPOLATE** — beside the FFT sizes: the waterfall smoothing of
   **Settings → UI** (below), the same setting. It decides how columns and rows
   reach the screen's pixels where their count is not the screen's, which is a

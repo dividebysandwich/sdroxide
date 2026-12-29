@@ -35,6 +35,15 @@ pub struct SpectrumFrame {
     /// twice the rate its own time labels assume.
     #[serde(default)]
     pub rows_clocked: bool,
+    /// What turns a level at the converter into one at the antenna right now,
+    /// in dB: dBFS plus this is dBm, on the S-meter's own calibration. `None`
+    /// where the front end cannot say which gain a sample was taken with.
+    #[serde(default)]
+    pub antenna_ref_db: Option<f32>,
+    /// Whether the levels are dBm at the antenna rather than dBFS: asked for
+    /// with [`SpectrumConfig::antenna`], and possible on this front end.
+    #[serde(default)]
+    pub antenna: bool,
 }
 
 impl SpectrumFrame {
@@ -65,6 +74,7 @@ impl SpectrumFrame {
             || dropped.bins.len() != self.bins.len()
             || dropped.center_hz != self.center_hz
             || dropped.span_hz != self.span_hz
+            || dropped.antenna != self.antenna
         {
             return;
         }
@@ -189,6 +199,12 @@ pub struct SpectrumConfig {
     /// How much darker the cells REASSIGN leaves in place are drawn, dB.
     #[serde(default)]
     pub reassign_dim_db: f32,
+    /// Levels as dBm at the antenna, with the front end's gain taken off
+    /// sample by sample, instead of dBFS. [`Self::db_floor`] and
+    /// [`Self::db_ceil`] are then dBm too. A front end that cannot say its gain
+    /// goes on in dBFS, and [`SpectrumFrame::antenna`] says which it was.
+    #[serde(default)]
+    pub antenna: bool,
 }
 
 /// [`SpectrumConfig::reassign_floor_db`] to start from: ten times the median
@@ -236,6 +252,7 @@ impl Default for SpectrumConfig {
             reassign: false,
             reassign_floor_db: reassign_floor_db_default(),
             reassign_dim_db: 0.0,
+            antenna: false,
         }
     }
 }
@@ -288,6 +305,8 @@ mod tests {
             bins: vec![0; 2048],
             rows: vec![0; 2048 * 3],
             rows_clocked: true,
+            antenna_ref_db: None,
+            antenna: false,
         };
         assert_eq!(f.row_count(), 3);
         f.rows.clear();
@@ -306,6 +325,8 @@ mod tests {
             bins: vec![0; 8],
             rows: (0..rows).flat_map(|r| [seq as u8, r as u8].repeat(4)).collect(),
             rows_clocked: true,
+            antenna_ref_db: None,
+            antenna: false,
         }
     }
 

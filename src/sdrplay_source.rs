@@ -18,7 +18,7 @@
 use std::time::{Duration, Instant};
 
 use sdroxide_dsp::Diversity;
-use sdroxide_radio::{Complex32, IqSource, Result, lo_offset_for};
+use sdroxide_radio::{BlockGain, Complex32, IqSource, Result, lo_offset_for};
 use sdroxide_sdrplay::auto_lna::{self, AutoLna};
 use sdroxide_sdrplay::{DuoMode, SdrPlayDevice, SdrPlayHandle};
 use sdroxide_types::{
@@ -798,6 +798,16 @@ impl IqSource for SdrPlaySource {
     /// honest half, and it is the one the operator's own controls move.
     fn rx_gain_db(&self) -> Option<f32> {
         self.handle.system_gain_db().map(|db| db as f32)
+    }
+
+    /// Not for a combined pair: the samples are then the diversity filter's
+    /// output, and a step in either tuner's gain sets the filter hunting.
+    fn block_gain(&self) -> Option<BlockGain> {
+        if self.handle.dual_tuner() {
+            return None;
+        }
+        let db = self.handle.system_gain_db()? as f32;
+        Some(BlockGain { db, settling: self.handle.gain_settling() })
     }
 
     /// The LNA ladder as this band has it — see [`Self::rx_gain_elements`].

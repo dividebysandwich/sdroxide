@@ -1043,6 +1043,7 @@ mod tests {
             reassign: false,
             reassign_floor_db: 6.0,
             reassign_dim_db: 0.0,
+            antenna: false,
         }))
     }
 

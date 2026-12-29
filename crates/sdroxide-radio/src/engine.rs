@@ -51,6 +51,7 @@ use sdroxide_types::{
 use sdroxide_vdl2::{Vdl2Action, Vdl2Controller};
 use sdroxide_wxsat::WxsatLane;
 
+use crate::antenna_scale::{AntennaScale, Gate};
 use crate::backlog::BacklogGuard;
 use crate::recorder::{Recorder, RecorderFault, RecordingChannels};
 use crate::voice::VoiceKeyer;
@@ -754,6 +755,8 @@ pub fn start(source: Box<dyn IqSource>, caps: DeviceCaps, cfg: EngineConfig) -> 
         bins: Vec::new(),
         rows: Vec::new(),
         rows_clocked: false,
+        antenna_ref_db: None,
+        antenna: false,
     };
     let (spec_in, spectrum_out) = triple_buffer::triple_buffer(&empty);
     let (wide_in, wide_spectrum_out) = triple_buffer::triple_buffer(&empty);
@@ -2998,10 +3001,15 @@ impl ZoomLane {
         }
     }
 
-    fn process(&mut self, iq: &[Complex32]) {
+    /// `gate` holds back samples whose gain is in doubt — from the analyser
+    /// only, since the filters ahead of it need every one.
+    fn process(&mut self, iq: &[Complex32], gate: &mut Gate, settling: bool) {
         self.buf.clear();
         self.ddc.process(iq, &mut self.buf);
-        self.analyzer.process(&self.buf);
+        let secs = iq.len() as f64 / self.in_rate_hz;
+        if gate.opens(&mut self.analyzer, self.rate_hz, secs, settling) {
+            self.analyzer.process(&self.buf);
+        }
     }
 }
 
@@ -3448,6 +3456,9 @@ struct Engine {
     /// High-resolution spectrum over the VFO channel (digital modes only):
     /// fed the decimated channel IQ so an FFT gives ~3 Hz/bin resolution.
     channel_analyzer: Option<SpectrumAnalyzer>,
+    /// The display's levels referred to the antenna, where that is asked for.
+    antenna: AntennaScale,
+    chan_buf: Vec<Complex32>,
     /// The panadapter's zoomed window at its own resolution — see [`ZoomLane`].
     /// `None` while the device-wide analyser still has a bin for every column
     /// of the display, which is most of the time on a narrow front end and
@@ -5202,6 +5213,8 @@ fn engine_thread(
         voice_tick: None,
         tx_pace: None,
         channel_analyzer: None,
+        antenna: AntennaScale::default(),
+        chan_buf: Vec::new(),
         zoom: None,
         skim_ddc: None,
         skimmer: None,
@@ -6506,6 +6519,9 @@ impl Engine {
     /// there to win anyway.
     fn process_block(&mut self, iq: &[Complex32], pool: Option<&rayon::ThreadPool>) {
         self.capture_iq(iq);
+        self.take_block_gain();
+        let scaled = self.antenna.lend(iq);
+        let shown = scaled.as_deref().unwrap_or(iq);
         // Read while the chain is certainly in hand, and on both paths: the
         // frame builder asks for it and must never be answered with the
         // stand-in.
@@ -6513,7 +6529,8 @@ impl Engine {
         let per_row = self.row_period_samples();
         let one_row = self.row_samples + iq.len() <= per_row;
         let Some(pool) = pool.filter(|_| one_row && !iq.is_empty()) else {
-            self.feed_panadapter(iq);
+            self.feed_panadapter(shown);
+            self.antenna.give_back(scaled);
             self.run_audio(iq);
             return;
         };
@@ -6524,8 +6541,11 @@ impl Engine {
         let rx0 = self.state.rx[0];
         // Named apart so the compiler can see that the three lanes below borrow
         // disjoint fields of the engine.
+        let rate = self.state.sample_rate;
+        let settling = self.antenna.settling();
         let analyzer = &mut self.analyzer;
         let zoom = self.zoom.as_mut();
+        let (wide_gate, zoom_gate) = (&mut self.antenna.wide, &mut self.antenna.zoom);
         let chain = self.main.as_mut();
         let play = &mut self.main_play;
         let play_r = &mut self.main_play_r;
@@ -6533,9 +6553,13 @@ impl Engine {
         let play_r_rec = &mut self.main_play_r_rec;
 
         pool.in_place_scope(|scope| {
-            scope.spawn(move |_| analyzer.process(iq));
+            scope.spawn(move |_| {
+                if wide_gate.opens(analyzer, rate, shown.len() as f64 / rate, settling) {
+                    analyzer.process(shown);
+                }
+            });
             if let Some(zoom) = zoom {
-                scope.spawn(move |_| zoom.process(iq));
+                scope.spawn(move |_| zoom.process(shown, zoom_gate, settling));
             }
             // This thread's share, and the one that could not have been
             // anywhere else.
@@ -6550,12 +6574,25 @@ impl Engine {
             }
         });
 
+        self.antenna.give_back(scaled);
         self.row_samples += iq.len();
         if self.row_samples >= per_row {
             self.row_samples = 0;
             self.push_row();
         }
         self.finish_audio(iq);
+    }
+
+    /// The gain the block in hand was taken with, for the display's scale.
+    fn take_block_gain(&mut self) {
+        let cal = self.cal_offset_db + self.radio_cal_db;
+        let gain = self.source.block_gain();
+        let Some(db) = self.antenna.take(gain, cal, self.cfg.antenna) else { return };
+        // Not the TX monitor: what it draws never came through the front end.
+        std::iter::once(&mut self.analyzer)
+            .chain(self.zoom.as_mut().map(|z| &mut z.analyzer))
+            .chain(self.channel_analyzer.as_mut())
+            .for_each(|a| a.shift_db(db));
     }
 
     /// Write the raw block to whichever captures are running.
@@ -6741,7 +6778,19 @@ impl Engine {
         }
         // Feed the high-resolution channel spectrum from the DDC output.
         if let (Some(ca), Some(main)) = (self.channel_analyzer.as_mut(), self.main.as_ref()) {
-            ca.process(main.channel_iq());
+            let iq = main.channel_iq();
+            match self.antenna.ref_db().filter(|_| self.antenna.on()) {
+                // A gain step reaches this lane through the chain's filters,
+                // a fraction of a millisecond late, in a window hundreds of
+                // times longer.
+                Some(db) => {
+                    let amp = 10f32.powf(db / 20.0);
+                    self.chan_buf.clear();
+                    self.chan_buf.extend(iq.iter().map(|x| x * amp));
+                    ca.process(&self.chan_buf);
+                }
+                None => ca.process(iq),
+            }
         }
         // Feed the CW skimmer from a dedicated wideband decimation of the raw IQ.
         // `Ddc::process` appends, so clear the scratch buffer each block.
@@ -9152,14 +9201,19 @@ impl Engine {
         // it is settled once here rather than per piece.
         self.sync_zoom();
         let per_row = self.row_period_samples();
+        let rate = self.state.sample_rate;
         let mut off = 0;
         while off < iq.len() {
             let want = per_row.saturating_sub(self.row_samples).max(1);
             let take = want.min(iq.len() - off);
             let chunk = &iq[off..off + take];
-            self.analyzer.process(chunk);
+            let settling = self.antenna.settling();
+            let secs = take as f64 / rate;
+            if self.antenna.wide.opens(&mut self.analyzer, rate, secs, settling) {
+                self.analyzer.process(chunk);
+            }
             if let Some(zoom) = self.zoom.as_mut() {
-                zoom.process(chunk);
+                zoom.process(chunk, &mut self.antenna.zoom, settling);
             }
             self.row_samples += take;
             off += take;
@@ -9543,15 +9597,21 @@ impl Engine {
     /// scrollback into those few kilohertz and unkeying zoomed it back out,
     /// leaving the history black everywhere but the transmit passband (#827).
     fn make_spectrum_frame(&mut self) -> SpectrumFrame {
-        if self.tx_active && !self.rx_drawn_during_tx() {
+        let scopes = self.scope_seq;
+        let mut frame = if self.tx_active && !self.rx_drawn_during_tx() {
             let tx = self.make_tx_frame();
-            return match self.rx_axis {
+            match self.rx_axis {
                 Some((center, span)) => place_on_axis(&tx, center, span).unwrap_or(tx),
                 None => tx,
-            };
-        }
-        let frame = self.make_rx_frame();
-        self.rx_axis = Some((frame.center_hz, frame.span_hz));
+            }
+        } else {
+            let rx = self.make_rx_frame();
+            self.rx_axis = Some((rx.center_hz, rx.span_hz));
+            rx
+        };
+        // A sweep the radio computed itself was never scaled.
+        frame.antenna = self.antenna.on() && self.scope_seq == scopes;
+        frame.antenna_ref_db = self.antenna.ref_db();
         frame
     }
 
@@ -16814,6 +16874,7 @@ impl Engine {
         // longer to read as free than the real meter would have taken.
         let (flo, fhi) = self.state.rx[0].mode.default_filter();
         self.analyzer.spectrum_db(&mut self.scan_db);
+        self.antenna.to_dbfs(&mut self.scan_db);
         crate::scanner::channel_power_db(
             &self.scan_db,
             self.state.center_hz,
@@ -16844,6 +16905,7 @@ impl Engine {
         }
         let snr = cfg.snr_db;
         self.analyzer.spectrum_db(&mut self.scan_db);
+        self.antenna.to_dbfs(&mut self.scan_db);
         crate::scanner::channel_noise_floor_db(&self.scan_db, self.state.sample_rate, bandwidth_hz)
             .map_or(self.scan_cfg.threshold_db, |floor| floor + snr)
     }
@@ -17138,6 +17200,7 @@ impl Engine {
         } else {
             self.analyzer.spectrum_db(&mut self.scan_db);
         }
+        self.antenna.to_dbfs(&mut self.scan_db);
         if self.scan_cfg.kind == ScanKind::Memories {
             return self.scan_read_mem_slice(now);
         }
@@ -23085,6 +23148,8 @@ fn place_on_axis(frame: &SpectrumFrame, center_hz: f64, span_hz: f64) -> Option<
         bins,
         rows: Vec::new(),
         rows_clocked: false,
+        antenna_ref_db: None,
+        antenna: false,
     })
 }
 
@@ -23102,6 +23167,8 @@ mod place_on_axis_tests {
             bins,
             rows: Vec::new(),
             rows_clocked: false,
+            antenna_ref_db: None,
+            antenna: false,
         }
     }
 
@@ -23171,6 +23238,8 @@ fn pool_window_to_frame(
             bins: vec![0; out_bins],
             rows: Vec::new(),
             rows_clocked: false,
+            antenna_ref_db: None,
+            antenna: false,
         };
     }
     let (frac_lo, frac_hi, out_center, out_span) = match viewport {
@@ -23229,6 +23298,8 @@ fn pool_window_to_frame(
         bins,
         rows: Vec::new(),
         rows_clocked: false,
+        antenna_ref_db: None,
+        antenna: false,
     }
 }
 

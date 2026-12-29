@@ -506,6 +506,27 @@ impl SpectrumAnalyzer {
         self.noise_ref_hz = hz;
     }
 
+    /// Drop the samples of a transform not yet complete, and start the next one
+    /// after them. The picture stays as it is.
+    ///
+    /// For samples that must not be drawn: leaving them out without this would
+    /// join the two sides of the gap inside one transform.
+    pub fn skip(&mut self) {
+        self.pending.clear();
+    }
+
+    /// Move everything accumulated by `db`, for an input that is about to be
+    /// scaled by as much: the picture carries on instead of fading from one
+    /// scale into the other.
+    pub fn shift_db(&mut self, db: f32) {
+        let power = 10f32.powf(db / 10.0);
+        let amp = 10f32.powf(db / 20.0);
+        self.pending.iter_mut().for_each(|x| *x *= amp);
+        for v in [&mut self.avg_power, &mut self.hold, &mut self.ra_last, &mut self.sum] {
+            v.iter_mut().for_each(|p| *p *= power);
+        }
+    }
+
     /// Clear the overlap/averaging state (e.g. across a TX→RX transition so
     /// transmit samples don't contaminate the first receive frames).
     pub fn reset(&mut self) {
@@ -1066,6 +1087,8 @@ impl SpectrumAnalyzer {
             bins,
             rows: Vec::new(),
             rows_clocked: false,
+            antenna_ref_db: None,
+            antenna: false,
         }
     }
 }
