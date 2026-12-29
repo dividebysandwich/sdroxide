@@ -777,14 +777,17 @@ impl SdrPlayHandle {
     /// It moves on its own whenever the AGC is running, which is precisely
     /// when it matters: without it an S-meter reads the loop's activity
     /// instead of the signal.
+    ///
+    /// Good as it stands at either IF. The low IF has 6 dB less gain than zero
+    /// IF at the same settings, and `currGain` already says so: on an RSPdx fed
+    /// −73 dBm at 7.295, 50 and 145 MHz the level at the antenna came out
+    /// within 0.7 dB in both, from 250 ksps to 2 Msps, AGC on or off. What is
+    /// left is a constant of the receiver, about 13 dB there, which is what
+    /// the S-meter calibration is for (#944).
     pub fn system_gain_db(&self) -> Option<f64> {
         match self.shared().rx_curr_gain_milli_db.load(Ordering::Relaxed) {
             i64::MIN => None,
-            v => {
-                let low_if = self.dev.low_if_khz != 0 && self.dev.duo == DuoMode::Single;
-                let lost = if low_if { crate::stream::LOW_IF_LOSS_DB } else { 0.0 };
-                Some(v as f64 / 1000.0 - lost)
-            }
+            v => Some(v as f64 / 1000.0),
         }
     }
 
@@ -1151,6 +1154,18 @@ mod tests {
         assert_eq!(h.system_gain_db(), None);
         h.shared().ev_curr_gain_milli_db.store(43_500, Ordering::Relaxed);
         assert_eq!(h.system_gain_db(), None, "an announced gain is not a delivered one");
+        h.shared().rx_curr_gain_milli_db.store(43_500, Ordering::Relaxed);
+        assert_eq!(h.system_gain_db(), Some(43.5));
+        h.released = true;
+    }
+
+    /// The low IF's gain is the one the service reports, as at zero IF: a
+    /// correction added here once made the meter read 12 dB high.
+    #[test]
+    fn system_gain_at_the_low_if_is_the_reported_one() {
+        let (_p, cons) = RingBuffer::<f32>::new(16);
+        let mut h = test_handle(cons);
+        Arc::get_mut(&mut h.dev).expect("the only handle").low_if_khz = 1620;
         h.shared().rx_curr_gain_milli_db.store(43_500, Ordering::Relaxed);
         assert_eq!(h.system_gain_db(), Some(43.5));
         h.released = true;
