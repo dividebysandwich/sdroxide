@@ -1710,8 +1710,10 @@ converter clipping: the signal reaching it is bigger than it can represent, and
 everything downstream is reading a distorted version of it. The dBm is taken
 away rather than shown beside the warning because it is no longer a
 measurement — a clipped carrier reads *lower* than it really is, so the number
-would be arguing with the warning next to it. Turn the RF gain down, or switch
-in an attenuator, until it goes.
+would be arguing with the warning next to it. The **LEDs** face has room to
+spare and prints `OVL` just left of the S reading instead, with the dBm still
+under it: take neither number at its word while the warning is lit. Turn the RF
+gain down, or switch in an attenuator, until it goes.
 
 It is worth taking seriously even when nothing sounds wrong, because on FM
 almost nothing will: the audio stays clean well past the point where the data
