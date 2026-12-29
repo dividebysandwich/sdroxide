@@ -1723,10 +1723,11 @@ first.
 first is what sdroxide measures here, from the samples the radio sends: how many
 of them sat at full scale over the last meter window. The second is the **radio's
 own overflow flag**, on the few front ends that report one — a Hermes Lite 2
-does. That second one matters on a direct-sampling radio, where the converter
-takes a whole band at once and then hands over a narrow slice of it: a
-broadcaster three bands away can be driving the ADC into its rails while every
-sample that reaches sdroxide sits at a tenth of full scale, so only the board
+does, and so does an SDRplay RSP, through its API service. That second one
+matters on a direct-sampling radio, where the converter takes a whole band
+at once and then hands over a narrow slice of it: a broadcaster three bands
+away can be driving the ADC into its rails while every sample that
+reaches sdroxide sits at a tenth of full scale, so only the board
 can tell you. A Hermes Lite 2 can also be left to fix it by itself — see
 **Overload protection** in [6.2.3](#623-hpsdr-network-radios).
 
@@ -12050,10 +12051,11 @@ unplug the receiver and plug it back in.
 > RTL-SDR applies: never enable it with a transceiver, a DC-grounded antenna,
 > or a preamplifier powered from somewhere else on the other end of the cable.
 
-If the service reports the ADC **overloaded**, sdroxide shows it on screen and
-in the log: raise the LNA state, lower the IF gain, or turn the AGC on — or
-turn **Automatic LNA** on and let the receiver do the first of those. If the
-RSP is unplugged — or the service restarted under sdroxide — it notices within
+If the service reports the ADC **overloaded**, sdroxide lights `OVL` on the
+S-meter ([2.9](#29-the-s-meter)) and says so in the log: raise the LNA state,
+lower the IF gain, or turn the AGC on — or turn **Automatic LNA** on and let
+the receiver do the first of those. If the RSP is unplugged — or the
+service restarted under sdroxide — it notices within
 a few seconds and reconnects by itself when the device returns.
 
 ##### The RSPduo's second tuner

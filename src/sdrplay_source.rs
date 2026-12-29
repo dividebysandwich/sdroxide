@@ -89,6 +89,8 @@ pub struct SdrPlaySource {
     /// looked. Latched, because a receiver on the threshold toggles the report
     /// several times a second and a look every 100 ms would miss most of them.
     overload_seen: bool,
+    /// The same report as the S-meter shows it — see [`OverloadHold`].
+    overload_hold: OverloadHold,
     last_lna_look: Instant,
     /// The engine has stopped reading for a transmission; the loop stands
     /// still, since whatever the receiver hears then is our own transmitter.
@@ -99,6 +101,33 @@ pub struct SdrPlaySource {
     /// What a held gain put aside — see [`IqSource::hold_rx_gain`]. `Some`
     /// while it is held.
     held: Option<HeldGain>,
+}
+
+/// How long the S-meter's `OVL` stays lit after the service's last overload
+/// report — the same hold the HPSDR driver gives its own flag. A receiver on
+/// the threshold toggles the report several times a second, and unheld the
+/// light would flicker, or fall between two meter readings and never show.
+const OVERLOAD_HOLD: Duration = Duration::from_millis(1500);
+
+/// The service's overload report, held long enough to be read off a meter.
+///
+/// Kept apart from `overload_seen`, which the automatic LNA empties at every
+/// look and which only runs while that loop does.
+#[derive(Debug, Default)]
+struct OverloadHold {
+    last: Option<Instant>,
+}
+
+impl OverloadHold {
+    fn observe(&mut self, overload: bool, now: Instant) {
+        if overload {
+            self.last = Some(now);
+        }
+    }
+
+    fn lit(&self, now: Instant) -> bool {
+        self.last.is_some_and(|t| now.duration_since(t) < OVERLOAD_HOLD)
+    }
 }
 
 /// The gain settings a hold stood still, to be put back when it lets go.
@@ -207,6 +236,7 @@ impl SdrPlaySource {
             lna_floor: cfg.lna_state,
             lna_loop: AutoLna::default(),
             overload_seen: false,
+            overload_hold: OverloadHold::default(),
             last_lna_look: Instant::now(),
             rx_paused: false,
             reported_lna: cfg.lna_state,
@@ -302,6 +332,16 @@ impl SdrPlaySource {
     fn max_lna(&self) -> u8 {
         let hiz = self.model().antenna_is_hiz(&self.antenna);
         self.model().max_lna_state_on(self.center, hiz, self.hdr)
+    }
+
+    /// Note the service's overload report for the S-meter.
+    ///
+    /// Not while the engine is transmitting: what the receiver hears then is
+    /// our own transmitter, and that is no verdict on the receive gain.
+    fn note_overload(&mut self, now: Instant) {
+        if !self.rx_paused {
+            self.overload_hold.observe(self.handle.overloaded(), now);
+        }
     }
 
     /// One look by the automatic LNA — see [`sdroxide_sdrplay::auto_lna`].
@@ -406,6 +446,18 @@ impl IqSource for SdrPlaySource {
         self.handle.discard_rx();
     }
 
+    /// The API service's own overload report, which lights `OVL` on the
+    /// S-meter. It watches the converter; the samples that reach us have been
+    /// filtered and decimated since, and can look clean while it clips.
+    ///
+    /// Noted on every read as well as here, so that a report shorter than the
+    /// interval between two meter readings is not missed.
+    fn adc_overload(&mut self) -> Option<bool> {
+        let now = Instant::now();
+        self.note_overload(now);
+        Some(self.overload_hold.lit(now))
+    }
+
     fn sample_rate(&self) -> f64 {
         self.handle.out_rate_hz()
     }
@@ -454,6 +506,7 @@ impl IqSource for SdrPlaySource {
     /// tuner having stopped, in which case the block goes through uncombined
     /// rather than combined against silence.
     fn read(&mut self, buf: &mut [Complex32]) -> Result<usize> {
+        self.note_overload(Instant::now());
         self.look_after_lna();
         let need = buf.len() * 2;
         if self.rx_scratch.len() < need {
@@ -925,5 +978,33 @@ impl IqSource for SdrPlaySource {
             (false, DuoMode::Single) => {}
         }
         if notes.is_empty() { None } else { Some(notes.join("\n")) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_brief_overload_stays_lit_for_the_hold_and_then_goes_out() {
+        let t = Instant::now();
+        let mut h = OverloadHold::default();
+        h.observe(false, t);
+        assert!(!h.lit(t), "nothing reported yet");
+        h.observe(true, t);
+        h.observe(false, t + Duration::from_millis(5));
+        assert!(h.lit(t + Duration::from_millis(1400)), "\"corrected\" must not cut the hold");
+        assert!(!h.lit(t + OVERLOAD_HOLD));
+    }
+
+    #[test]
+    fn a_receiver_toggling_on_the_threshold_shows_a_steady_light() {
+        let t = Instant::now();
+        let mut h = OverloadHold::default();
+        for i in 0..50 {
+            let now = t + Duration::from_millis(200 * i);
+            h.observe(i % 2 == 0, now);
+            assert!(h.lit(now), "flickered at look {i}");
+        }
     }
 }
