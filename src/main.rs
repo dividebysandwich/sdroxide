@@ -1698,6 +1698,7 @@ fn open_cat_source(radio: &RadioConfig) -> anyhow::Result<(Box<dyn IqSource>, De
         cat,
         radio.radio_audio_in.as_deref(),
         radio.radio_audio_out.as_deref(),
+        radio.backend == Backend::IcomUsb,
     )
     .context("opening CAT rig")?;
     // The antenna sockets are the family's, so they come off the open rig

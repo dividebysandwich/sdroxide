@@ -9895,6 +9895,9 @@ For Icom USB, **Switch modulation input to USB** borrows the radio's
 transmit-input settings for USB audio and restores them on disconnect. It is
 off by default. Automatic switching is available for the IC-705, IC-7300MK2,
 IC-7610, IC-905 and IC-9700; for other models set the input on the radio.
+On Windows, Icom USB receive audio uses unprocessed WASAPI RAW capture when
+available, avoiding capture effects that can suppress radio audio. If RAW
+capture cannot be opened, sdroxide warns and uses normal Windows capture.
 
 **Sound format** — how the radio's audio is interpreted:
 

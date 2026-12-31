@@ -178,6 +178,7 @@ impl AudioCatSource {
         cfg: CatConfig,
         audio_in: Option<&str>,
         audio_out: Option<&str>,
+        icom_usb: bool,
     ) -> anyhow::Result<Self> {
         if cfg.format == SoundFormat::If12k && cfg.family != CatFamily::Icom {
             anyhow::bail!("12 kHz USB IF requires an Icom radio");
@@ -228,7 +229,15 @@ impl AudioCatSource {
         let opened = match cfg.format {
             SoundFormat::Iq => sdroxide_audio::start_input_stereo(audio_in, cfg.iq_rate_hz),
             SoundFormat::DemodAudio | SoundFormat::If12k => {
-                sdroxide_audio::start_input_buffered(audio_in, 48_000)
+                if icom_usb {
+                    sdroxide_audio::start_radio_input(
+                        audio_in,
+                        48_000,
+                        cfg.format == SoundFormat::If12k,
+                    )
+                } else {
+                    sdroxide_audio::start_input_buffered(audio_in, 48_000)
+                }
             }
         };
         let dev_label = audio_in.unwrap_or("system default");
@@ -262,11 +271,17 @@ impl AudioCatSource {
                 // because the stream runs: a rig whose stored name no longer
                 // matches falls back to the default input and looks like a
                 // working radio carrying the wrong signal.
-                let status = s.swap.as_ref().map(|sw| {
+                let mut status = s.swap.as_ref().map(|sw| {
                     let msg = format!("Radio input: {}", sw.sentence());
                     tracing::warn!("{msg}");
                     msg
                 });
+                if let Some(warning) = s.processing_warning.as_ref() {
+                    status = Some(match status {
+                        Some(previous) => format!("{previous}\n{warning}"),
+                        None => warning.clone(),
+                    });
+                }
                 (Some(s), c, rate, status)
             }
             Err(e) => {
