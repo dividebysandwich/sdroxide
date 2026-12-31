@@ -786,6 +786,7 @@ fn iface_opts(soapy_supported: bool) -> Vec<sdroxide_types::Backend> {
     opts.push(sdroxide_types::Backend::Tci);
     // Pure-Rust UDP, no system library — in every build variant, as TCI is.
     opts.push(sdroxide_types::Backend::IcomNet);
+    opts.push(sdroxide_types::Backend::IcomUsb);
     opts.push(sdroxide_types::Backend::SmartSdr);
     // Pure-Rust IIOD over TCP — no libiio, no libusb — so like the two USB
     // backends below it is in every build variant.
@@ -870,7 +871,7 @@ fn iface_opts(soapy_supported: bool) -> Vec<sdroxide_types::Backend> {
 fn free_device_probe(backend: sdroxide_types::Backend) -> Option<sdroxide_types::DeviceProbe> {
     use sdroxide_types::{Backend as B, DeviceProbe as P};
     Some(match backend {
-        B::Cat => P::RadioAudio,
+        B::Cat | B::IcomUsb => P::RadioAudio,
         B::UsbAudio => P::RadioAudio,
         B::SoundCard => P::RadioAudio,
         B::RtlSdr => P::RtlSdr,
@@ -2527,7 +2528,7 @@ impl SdroxideApp {
                             cmds,
                         )
                     }
-                    Backend::Cat => settings_cat_tab(
+                    Backend::Cat | Backend::IcomUsb => settings_cat_tab(
                         ui,
                         &self.serial_ports,
                         io.radio_edit,

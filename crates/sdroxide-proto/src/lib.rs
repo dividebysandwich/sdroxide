@@ -1906,7 +1906,11 @@ use sdroxide_types::{
 ///
 /// v251: CAT USB 12 kHz IF. `CatConfig` gains `icom_usb_afif_control`, and
 /// `SoundFormat` gains `If12k`; older peers cannot decode the new configuration.
-pub const PROTO_VERSION: u16 = 251;
+///
+/// v252: `Backend` gains Icom USB; older peers cannot decode that interface.
+///
+/// v253: `CatConfig` gains USB modulation-input control and IF inversion.
+pub const PROTO_VERSION: u16 = 253;
 const VERSION_BYTE: u8 = 0x13;
 
 #[derive(Debug, thiserror::Error)]
@@ -3321,6 +3325,8 @@ mod tests {
             cat: sdroxide_types::CatConfig {
                 format: sdroxide_types::SoundFormat::If12k,
                 icom_usb_afif_control: true,
+                icom_usb_mod_input: true,
+                icom_usb_invert_if: true,
                 ..Default::default()
             },
             // The other enum with a payload on one variant only, near the end

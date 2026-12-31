@@ -24,7 +24,6 @@ struct HpsdrPowerCalibrationWizard {
     full_scale_w: f32,
     status: String,
 }
-
 /// Why a discovery or test control is greyed out.
 ///
 /// One wording rather than a dozen: every one of these buttons asks a question
@@ -162,6 +161,39 @@ fn radio_power_row(
     ui.end_row();
 }
 
+#[cfg(test)]
+mod tests {
+    use super::cat_sound_formats;
+    use sdroxide_types::{Backend, CatFamily, SoundFormat};
+
+    #[test]
+    fn icom_offers_af_and_usb_if_but_not_stereo_iq() {
+        assert_eq!(
+            cat_sound_formats(Backend::IcomUsb, CatFamily::Icom),
+            &[SoundFormat::DemodAudio, SoundFormat::If12k]
+        );
+        assert_eq!(cat_sound_formats(Backend::Cat, CatFamily::Icom), &[SoundFormat::DemodAudio]);
+        assert_eq!(
+            cat_sound_formats(Backend::Cat, CatFamily::Elecraft),
+            &[SoundFormat::DemodAudio, SoundFormat::Iq]
+        );
+    }
+}
+
+fn cat_sound_formats(
+    backend: sdroxide_types::Backend,
+    family: sdroxide_types::CatFamily,
+) -> &'static [sdroxide_types::SoundFormat] {
+    use sdroxide_types::{Backend, CatFamily, SoundFormat};
+    if backend == Backend::IcomUsb {
+        &[SoundFormat::DemodAudio, SoundFormat::If12k]
+    } else if family == CatFamily::Icom {
+        &[SoundFormat::DemodAudio]
+    } else {
+        &[SoundFormat::DemodAudio, SoundFormat::Iq]
+    }
+}
+
 pub(in crate::app) fn settings_cat_tab(
     ui: &mut egui::Ui,
     serial_ports: &[String],
@@ -197,18 +229,54 @@ pub(in crate::app) fn settings_cat_tab(
         let format_before = cfg.cat.format;
         let family_before = cfg.cat.family;
 
-        ui.label(tr!("settings-radio-sound-format"));
-        let formats: &[SoundFormat] =
-            if cfg.cat.family == CatFamily::Icom && cfg.cat.icom_model == IcomModel::Ic705 {
-                &SoundFormat::ALL
+        let icom_usb = cfg.backend == sdroxide_types::Backend::IcomUsb;
+        if icom_usb {
+            ui.label(tr!("settings-radio-receive"))
+                .on_hover_text(tr!("settings-radio-icom-usb-receive-hint"));
+        } else {
+            ui.label(tr!("settings-radio-sound-format"));
+        }
+        let formats = cat_sound_formats(cfg.backend, cfg.cat.family);
+        enum_combo(ui, "sfmt", &mut cfg.cat.format, formats, |format| {
+            if icom_usb && format == SoundFormat::DemodAudio {
+                sdroxide_types::IcomRxSource::Af.tr()
             } else {
-                &[SoundFormat::DemodAudio, SoundFormat::Iq]
-            };
-        enum_combo(ui, "sfmt", &mut cfg.cat.format, formats, SoundFormat::tr);
+                format.tr()
+            }
+        });
         if cfg.cat.format == SoundFormat::If12k && cfg.cat.format != format_before {
-            cfg.cat.icom_usb_afif_control = true;
+            cfg.cat.icom_usb_afif_control = cfg.cat.icom_model.usb_afif_menu_item().is_some();
         }
         ui.end_row();
+        if cfg.cat.family == CatFamily::Icom && cfg.cat.format == SoundFormat::Iq {
+            ui.label("");
+            ui.label(RichText::new(tr!("settings-radio-icom-iq-legacy")).weak());
+            ui.end_row();
+        }
+        if icom_usb && cfg.cat.format == SoundFormat::If12k {
+            ui.label(tr!("settings-radio-if-spectrum"))
+                .on_hover_text(tr!("settings-radio-usb-if-spectrum-hint"));
+            ComboBox::from_id_salt("icom_usb_invert_if")
+                .selected_text(if cfg.cat.icom_usb_invert_if {
+                    tr!("settings-radio-mirrored")
+                } else {
+                    tr!("settings-radio-normal")
+                })
+                .show_styled(ui, |ui| {
+                    for (inverted, label) in [
+                        (false, tr!("settings-radio-normal")),
+                        (true, tr!("settings-radio-mirrored")),
+                    ] {
+                        if ui
+                            .selectable_label(cfg.cat.icom_usb_invert_if == inverted, label)
+                            .clicked()
+                        {
+                            cfg.cat.icom_usb_invert_if = inverted;
+                        }
+                    }
+                });
+            ui.end_row();
+        }
 
         // Only meaningful for I/Q: demod audio is a real signal, with no
         // sideband to swap.
@@ -272,7 +340,12 @@ pub(in crate::app) fn settings_cat_tab(
         }
 
         if matches!(cfg.cat.format, SoundFormat::DemodAudio) {
-            ui.label(tr!("settings-radio-panadapter-bw"));
+            if icom_usb {
+                ui.label(tr!("settings-radio-displayed-bandwidth"))
+                    .on_hover_text(tr!("settings-radio-width-audio-band-panadapter-cat"));
+            } else {
+                ui.label(tr!("settings-radio-panadapter-bw"));
+            }
             ui.add(
                 DragValue::new(&mut cfg.cat.audio_bw_hz)
                     .speed(100.0)
@@ -282,9 +355,11 @@ pub(in crate::app) fn settings_cat_tab(
             ui.end_row();
         }
 
-        ui.label(tr!("settings-radio-cat-family"));
-        enum_combo(ui, "fam", &mut cfg.cat.family, &CatFamily::ALL, CatFamily::tr);
-        ui.end_row();
+        if cfg.backend != sdroxide_types::Backend::IcomUsb {
+            ui.label(tr!("settings-radio-cat-family"));
+            enum_combo(ui, "fam", &mut cfg.cat.family, &CatFamily::ALL, CatFamily::tr);
+            ui.end_row();
+        }
 
         // A QMX's I/Q is a superhet's, not a direct-conversion receiver's: the
         // synthesiser sits 12 kHz below the dial, so everything on the sound
@@ -613,13 +688,13 @@ pub(in crate::app) fn settings_cat_tab(
             ui.end_row();
         }
 
-        if cfg.cat.format == SoundFormat::If12k
-            && (cfg.cat.family != CatFamily::Icom || cfg.cat.icom_model != IcomModel::Ic705)
-        {
+        if cfg.cat.format == SoundFormat::If12k && cfg.cat.family != CatFamily::Icom {
             cfg.cat.format = SoundFormat::DemodAudio;
         }
 
-        if cfg.cat.family == CatFamily::Icom && cfg.cat.icom_model == IcomModel::Ic705 {
+        if cfg.cat.family == CatFamily::Icom
+            && (cfg.backend == sdroxide_types::Backend::IcomUsb || cfg.cat.icom_usb_afif_control)
+        {
             ui.label("");
             crate::chrome::checkbox(
                 ui,
@@ -628,6 +703,27 @@ pub(in crate::app) fn settings_cat_tab(
             )
             .on_hover_text(tr!("settings-radio-usb-afif-control-hint"));
             ui.end_row();
+            if cfg.cat.icom_model.usb_afif_menu_item().is_none() {
+                ui.label("");
+                ui.label(RichText::new(tr!("settings-radio-usb-afif-unknown")).weak());
+                ui.end_row();
+            }
+        }
+
+        if icom_usb {
+            ui.label("");
+            crate::chrome::checkbox(
+                ui,
+                &mut cfg.cat.icom_usb_mod_input,
+                tr!("settings-radio-switch-modulation-input-usb"),
+            )
+            .on_hover_text(tr!("settings-radio-usb-mod-input-hint"));
+            ui.end_row();
+            if cfg.cat.icom_model.usb_mod_input().is_none() {
+                ui.label("");
+                ui.label(RichText::new(tr!("settings-radio-usb-mod-input-unknown")).weak());
+                ui.end_row();
+            }
         }
 
         if cfg.cat.family == CatFamily::Icom {

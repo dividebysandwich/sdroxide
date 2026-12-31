@@ -186,16 +186,19 @@ pub enum Backend {
     /// 0…fs/2 and the dial moves only inside it. Receive only. Appended last,
     /// for the same reason as `SmartSdr` above.
     SoundCard,
+    /// An Icom controlled over its USB serial port with audio on its USB codec.
+    IcomUsb,
 }
 
 impl Backend {
-    pub const ALL: [Backend; 25] = [
+    pub const ALL: [Backend; 26] = [
         Backend::Auto,
         Backend::Soapy,
         Backend::Cat,
         Backend::Hpsdr,
         Backend::Tci,
         Backend::IcomNet,
+        Backend::IcomUsb,
         Backend::SmartSdr,
         Backend::Pluto,
         Backend::RtlSdr,
@@ -224,6 +227,7 @@ impl Backend {
             Backend::Hpsdr => "HPSDR (network)",
             Backend::Tci => "TCI (network)",
             Backend::IcomNet => "Icom LAN (network)",
+            Backend::IcomUsb => "Icom USB",
             Backend::SmartSdr => "SmartSDR / FlexRadio (network)",
             Backend::Pluto => "PlutoSDR (network)",
             Backend::RtlSdr => "RTL-SDR (USB)",
@@ -603,6 +607,30 @@ impl IcomModel {
             IcomModel::Ic7000 => 0x70,
             IcomModel::Other => return None,
         })
+    }
+
+    /// CI-V menu item for the USB AF/IF output, where documented.
+    pub fn usb_afif_menu_item(self) -> Option<u16> {
+        match self {
+            IcomModel::Ic705 => Some(0x0109),
+            IcomModel::Ic7760 => Some(0x0103),
+            IcomModel::Ic905 => Some(0x0117),
+            IcomModel::Ic9700 => Some(0x0105),
+            IcomModel::Ic7610 => Some(0x0080),
+            _ => None,
+        }
+    }
+
+    /// Modulation-input menu items and the value selecting USB.
+    pub fn usb_mod_input(self) -> Option<(&'static [u16], u8)> {
+        match self {
+            IcomModel::Ic7300Mk2 => Some((&[0x0084, 0x0085], 0x03)),
+            IcomModel::Ic705 => Some((&[0x0118, 0x0119], 0x01)),
+            IcomModel::Ic905 => Some((&[0x0126, 0x0127], 0x01)),
+            IcomModel::Ic9700 => Some((&[0x0115, 0x0116], 0x03)),
+            IcomModel::Ic7610 => Some((&[0x0091, 0x0092, 0x0093, 0x0094], 0x03)),
+            _ => None,
+        }
     }
 
     /// Top of this model's `27 00` scope amplitude scale.
@@ -1246,9 +1274,15 @@ pub struct CatConfig {
     pub trusdx_audio: TrUsdxAudio,
     /// Follow the radio's own PTT, or ignore it.
     pub external_ptt: ExternalPtt,
-    /// Control the IC-705 USB AF/IF selector when using demodulated audio or IF.
+    /// Control the model's USB AF/IF selector when using demodulated audio or IF.
     #[serde(default)]
     pub icom_usb_afif_control: bool,
+    /// Temporarily select USB as the Icom's modulation input.
+    #[serde(default)]
+    pub icom_usb_mod_input: bool,
+    /// Conjugate the 12 kHz IF received over USB.
+    #[serde(default)]
+    pub icom_usb_invert_if: bool,
 }
 
 /// The slowest CI-V link the scope sweeps fit down. A sweep is ~500 bytes of
@@ -1398,6 +1432,8 @@ impl Default for CatConfig {
             elad_mute_on_radio_ptt: true,
             format: SoundFormat::default(),
             icom_usb_afif_control: false,
+            icom_usb_mod_input: false,
+            icom_usb_invert_if: false,
             invert_spectrum: false,
             iq_offset_hz: 0.0,
             iq_rate_hz: default_iq_rate_hz(),
@@ -8047,6 +8083,14 @@ impl RadioConfig {
         // the directory sets it again afterwards — `PublicSdrEntry::radio_config`
         // calls this first and states the site second, in that order.
         self.rx_site = RxSite::Station;
+        if backend == Backend::IcomUsb {
+            self.cat.family = CatFamily::Icom;
+            if self.cat.format == SoundFormat::Iq {
+                self.cat.format = SoundFormat::DemodAudio;
+            }
+        } else if self.backend == Backend::IcomUsb && self.cat.format == SoundFormat::If12k {
+            self.cat.format = SoundFormat::DemodAudio;
+        }
         self.backend = backend;
     }
 
@@ -8086,6 +8130,48 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn selecting_icom_usb_uses_icom_cat_and_keeps_old_cat_settings() {
+        let mut cfg = RadioConfig::default();
+        cfg.cat.serial.path = "COM7".into();
+        cfg.set_backend(Backend::IcomUsb);
+        assert_eq!(cfg.cat.family, CatFamily::Icom);
+        assert_eq!(cfg.cat.serial.path, "COM7");
+        cfg.cat.format = SoundFormat::If12k;
+        cfg.set_backend(Backend::Cat);
+        assert_eq!(cfg.cat.format, SoundFormat::DemodAudio);
+        cfg.cat.format = SoundFormat::Iq;
+        cfg.set_backend(Backend::IcomUsb);
+        assert_eq!(cfg.cat.format, SoundFormat::DemodAudio);
+        let saved = serde_json::to_string(&Backend::IcomUsb).unwrap();
+        assert_eq!(serde_json::from_str::<Backend>(&saved).unwrap(), Backend::IcomUsb);
+    }
+
+    #[test]
+    fn icom_usb_afif_uses_model_specific_menu_items() {
+        for (model, item) in [
+            (IcomModel::Ic705, 0x0109),
+            (IcomModel::Ic7760, 0x0103),
+            (IcomModel::Ic905, 0x0117),
+            (IcomModel::Ic9700, 0x0105),
+            (IcomModel::Ic7610, 0x0080),
+        ] {
+            assert_eq!(model.usb_afif_menu_item(), Some(item));
+        }
+
+        assert_eq!(IcomModel::Other.usb_afif_menu_item(), None);
+    }
+
+    #[test]
+    fn icom_usb_mod_input_uses_model_specific_menu_items() {
+        assert_eq!(IcomModel::Ic705.usb_mod_input(), Some((&[0x0118, 0x0119][..], 0x01)));
+        assert_eq!(
+            IcomModel::Ic7610.usb_mod_input(),
+            Some((&[0x0091, 0x0092, 0x0093, 0x0094][..], 0x03))
+        );
+        assert_eq!(IcomModel::Other.usb_mod_input(), None);
+    }
 
     /// The SoapySDR block's defaults must mean "change nothing", because it
     /// covers every driver SoapySDR has and almost none of them has ever been

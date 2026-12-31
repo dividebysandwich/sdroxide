@@ -1319,6 +1319,7 @@ fn make_protocol(cfg: &CatConfig) -> Box<dyn Protocol> {
 enum CatCmd {
     Freq(f64),
     Mode(Mode),
+    UsbAfIf(u8, Sender<std::io::Result<()>>),
     Ptt(bool),
     /// Text for the rig's own keyer to send.
     Cw(String),
@@ -1416,6 +1417,15 @@ impl CatHandle {
     }
     pub fn set_mode(&self, m: Mode) {
         let _ = self.cmd_tx.send(CatCmd::Mode(m));
+    }
+    /// Change the USB AF/IF selector on the serial thread and wait for readback.
+    pub fn set_usb_afif(&self, if_selected: bool) -> std::io::Result<()> {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        self.cmd_tx
+            .send(CatCmd::UsbAfIf(u8::from(if_selected), tx))
+            .map_err(|_| std::io::Error::other("CAT control thread stopped"))?;
+        rx.recv()
+            .map_err(|_| std::io::Error::other("CAT link unavailable during USB AF/IF selection"))?
     }
     pub fn set_ptt(&self, on: bool) {
         let _ = self.cmd_tx.send(CatCmd::Ptt(on));
@@ -2500,7 +2510,7 @@ fn open_link(cfg: &CatConfig) -> std::io::Result<Box<dyn Link>> {
 fn usb_afif_value(cfg: &CatConfig) -> Option<u8> {
     if !cfg.icom_usb_afif_control
         || cfg.family != CatFamily::Icom
-        || cfg.icom_model != sdroxide_types::IcomModel::Ic705
+        || cfg.icom_model.usb_afif_menu_item().is_none()
     {
         return None;
     }
@@ -2511,12 +2521,11 @@ fn usb_afif_value(cfg: &CatConfig) -> Option<u8> {
     }
 }
 
-fn select_usb_afif(port: &mut dyn Link, radio: u8, value: u8) -> std::io::Result<()> {
-    const ITEM: u16 = 0x0109;
+fn select_menu_value(port: &mut dyn Link, radio: u8, item: u16, value: u8) -> std::io::Result<()> {
     let mut buffer = Vec::new();
     for (frame, expect_readback) in [
-        (civ::set_menu_frame(radio, ITEM, &[value]), false),
-        (civ::read_menu_frame(radio, ITEM), true),
+        (civ::set_menu_frame(radio, item, &[value]), false),
+        (civ::read_menu_frame(radio, item), true),
     ] {
         port.write_all(&frame)?;
         port.flush()?;
@@ -2526,9 +2535,7 @@ fn select_usb_afif(port: &mut dyn Link, radio: u8, value: u8) -> std::io::Result
             let mut bytes = [0u8; 256];
             match port.read(&mut bytes) {
                 Ok(0) if port.closed_on_empty_read() => {
-                    return Err(std::io::Error::other(
-                        "CAT link closed during USB AF/IF selection",
-                    ));
+                    return Err(std::io::Error::other("CAT link closed during menu selection"));
                 }
                 Ok(n) => buffer.extend_from_slice(&bytes[..n]),
                 Err(e)
@@ -2543,18 +2550,17 @@ fn select_usb_afif(port: &mut dyn Link, radio: u8, value: u8) -> std::io::Result
                     continue;
                 }
                 if reply.cmd == civ::NG {
-                    return Err(std::io::Error::other("radio refused USB AF/IF selection"));
+                    return Err(std::io::Error::other("radio refused menu selection"));
                 }
                 if !expect_readback && reply.cmd == 0xFB {
                     matched = true;
                 } else if expect_readback
                     && reply.cmd == 0x1A
-                    && let Some((ITEM, data)) = civ::parse_menu_reply(&reply.data)
+                    && let Some((reply_item, data)) = civ::parse_menu_reply(&reply.data)
+                    && reply_item == item
                 {
                     if data != [value] {
-                        return Err(std::io::Error::other(
-                            "radio USB AF/IF readback does not match",
-                        ));
+                        return Err(std::io::Error::other("radio menu readback does not match"));
                     }
                     matched = true;
                 }
@@ -2566,7 +2572,7 @@ fn select_usb_afif(port: &mut dyn Link, radio: u8, value: u8) -> std::io::Result
         if !matched {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::TimedOut,
-                "radio did not confirm USB AF/IF selection",
+                "radio did not confirm menu selection",
             ));
         }
         std::thread::sleep(FRAME_GAP);
@@ -2574,9 +2580,20 @@ fn select_usb_afif(port: &mut dyn Link, radio: u8, value: u8) -> std::io::Result
     Ok(())
 }
 
-/// Set and verify the configured IC-705 USB AF/IF output before opening audio.
+/// Set and verify the configured USB AF/IF output before opening audio.
 pub fn configure_usb_afif(cfg: &CatConfig) -> std::io::Result<()> {
+    if cfg.icom_usb_afif_control
+        && cfg.family == CatFamily::Icom
+        && cfg.format != SoundFormat::Iq
+        && cfg.icom_model.usb_afif_menu_item().is_none()
+    {
+        return Err(std::io::Error::other(format!(
+            "USB AF/IF control is not known for {}; disable it and set the radio manually",
+            cfg.icom_model.label()
+        )));
+    }
     let Some(value) = usb_afif_value(cfg) else { return Ok(()) };
+    let item = cfg.icom_model.usb_afif_menu_item().expect("validated USB AF/IF model");
     let mut port = open_link(cfg)?;
     if cfg.ptt != PttMethod::Rts {
         apply_line(&mut *port, cfg.serial.force_rts, true);
@@ -2584,7 +2601,135 @@ pub fn configure_usb_afif(cfg: &CatConfig) -> std::io::Result<()> {
     if cfg.ptt != PttMethod::Dtr {
         apply_line(&mut *port, cfg.serial.force_dtr, false);
     }
-    select_usb_afif(&mut *port, cfg.icom_radio_id, value)
+    select_menu_value(&mut *port, cfg.icom_radio_id, item, value)
+}
+
+fn read_menu_value(port: &mut dyn Link, radio: u8, item: u16) -> std::io::Result<u8> {
+    port.write_all(&civ::read_menu_frame(radio, item))?;
+    port.flush()?;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut buffer = Vec::new();
+    while Instant::now() < deadline {
+        let mut bytes = [0u8; 256];
+        match port.read(&mut bytes) {
+            Ok(0) if port.closed_on_empty_read() => {
+                return Err(std::io::Error::other("CAT link closed during menu read"));
+            }
+            Ok(n) => buffer.extend_from_slice(&bytes[..n]),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                ) => {}
+            Err(e) => return Err(e),
+        }
+        for reply in civ::parse_frames(&mut buffer) {
+            if reply.from != radio || reply.to != civ::CONTROLLER_ADDR {
+                continue;
+            }
+            if reply.cmd == civ::NG {
+                return Err(std::io::Error::other("radio refused menu read"));
+            }
+            if reply.cmd == 0x1A
+                && let Some((reply_item, [value])) = civ::parse_menu_reply(&reply.data)
+                && reply_item == item
+            {
+                std::thread::sleep(FRAME_GAP);
+                return Ok(*value);
+            }
+        }
+    }
+    Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "radio did not answer menu read"))
+}
+
+fn restore_menu_values(port: &mut dyn Link, radio: u8, saved: &[(u16, u8)]) -> std::io::Result<()> {
+    let mut errors = Vec::new();
+    for &(item, value) in saved {
+        if let Err(e) = select_menu_value(port, radio, item, value) {
+            errors.push(format!("{item:04X}: {e}"));
+        }
+    }
+    if errors.is_empty() { Ok(()) } else { Err(std::io::Error::other(errors.join("; "))) }
+}
+
+fn claim_usb_mod_input(
+    port: &mut dyn Link,
+    radio: u8,
+    items: &[u16],
+    usb: u8,
+) -> std::io::Result<Vec<(u16, u8)>> {
+    let mut saved = Vec::new();
+    for &item in items {
+        let value = read_menu_value(port, radio, item)?;
+        if value != usb {
+            saved.push((item, value));
+        }
+    }
+    for (index, &(item, _)) in saved.iter().enumerate() {
+        if let Err(e) = select_menu_value(port, radio, item, usb) {
+            return match restore_menu_values(port, radio, &saved[..=index]) {
+                Ok(()) => Err(e),
+                Err(restore) => {
+                    Err(std::io::Error::other(format!("{e}; restoring input: {restore}")))
+                }
+            };
+        }
+    }
+    Ok(saved)
+}
+
+/// Restores modulation inputs after the CAT thread releases the serial port.
+pub struct UsbModInputGuard {
+    cfg: CatConfig,
+    saved: Vec<(u16, u8)>,
+}
+
+impl UsbModInputGuard {
+    pub fn restore(&mut self) -> std::io::Result<()> {
+        if self.saved.is_empty() {
+            return Ok(());
+        }
+        let mut port = open_link(&self.cfg)?;
+        if self.cfg.ptt != PttMethod::Rts {
+            apply_line(&mut *port, self.cfg.serial.force_rts, true);
+        }
+        if self.cfg.ptt != PttMethod::Dtr {
+            apply_line(&mut *port, self.cfg.serial.force_dtr, false);
+        }
+        restore_menu_values(&mut *port, self.cfg.icom_radio_id, &self.saved)?;
+        self.saved.clear();
+        Ok(())
+    }
+}
+
+impl Drop for UsbModInputGuard {
+    fn drop(&mut self) {
+        if let Err(e) = self.restore() {
+            warn!("could not restore Icom USB modulation input: {e}");
+        }
+    }
+}
+
+/// Borrow the radio's modulation inputs for USB audio, saving their old values.
+pub fn configure_usb_mod_input(cfg: &CatConfig) -> std::io::Result<Option<UsbModInputGuard>> {
+    if !cfg.icom_usb_mod_input || cfg.family != CatFamily::Icom {
+        return Ok(None);
+    }
+    let (items, usb) = cfg.icom_model.usb_mod_input().ok_or_else(|| {
+        std::io::Error::other(format!(
+            "USB modulation input is not known for {}; disable automatic switching and set it manually",
+            cfg.icom_model.label()
+        ))
+    })?;
+    let mut port = open_link(cfg)?;
+    if cfg.ptt != PttMethod::Rts {
+        apply_line(&mut *port, cfg.serial.force_rts, true);
+    }
+    if cfg.ptt != PttMethod::Dtr {
+        apply_line(&mut *port, cfg.serial.force_dtr, false);
+    }
+    let saved = claim_usb_mod_input(&mut *port, cfg.icom_radio_id, items, usb)?;
+    Ok(Some(UsbModInputGuard { cfg: cfg.clone(), saved }))
 }
 
 /// What to call this link in the log — a port and a baud rate, or a host.
@@ -2836,6 +2981,7 @@ fn serial_thread(
     };
     // The mode the app last requested. Needed by `reported_app_mode`.
     let mut app_mode: Option<Mode> = None;
+    let mut usb_afif = usb_afif_value(&cfg);
 
     loop {
         // (Re)open the port, retrying on failure.
@@ -2896,14 +3042,36 @@ fn serial_thread(
         // A fresh connection: whatever the protocol still holds about bytes in
         // flight on the old one is now about nothing.
         protocol.link_opened();
-        if let Some(value) = usb_afif_value(&cfg)
-            && let Err(e) = select_usb_afif(&mut *port, cfg.icom_radio_id, value)
+        if let Some(value) = usb_afif
+            && let Some(item) = cfg.icom_model.usb_afif_menu_item()
+            && let Err(e) = select_menu_value(&mut *port, cfg.icom_radio_id, item, value)
         {
             warn!("CAT USB AF/IF selection failed: {e}; reconnecting");
             if pause_before_reconnect(&cmd_rx) {
                 return;
             }
             continue;
+        }
+        if cfg.icom_usb_mod_input && cfg.family == CatFamily::Icom {
+            let result = cfg
+                .icom_model
+                .usb_mod_input()
+                .ok_or_else(|| {
+                    std::io::Error::other("USB modulation input is unknown for this model")
+                })
+                .and_then(|(items, usb)| {
+                    for &item in items {
+                        select_menu_value(&mut *port, cfg.icom_radio_id, item, usb)?;
+                    }
+                    Ok(())
+                });
+            if let Err(e) = result {
+                warn!("CAT USB modulation input selection failed: {e}; reconnecting");
+                if pause_before_reconnect(&cmd_rx) {
+                    return;
+                }
+                continue;
+            }
         }
         // The opening sequence, and the one place a failed write is worth
         // stopping for rather than pressing on through: everything here is
@@ -3124,6 +3292,29 @@ fn serial_thread(
             // Drain commands.
             loop {
                 match cmd_rx.try_recv() {
+                    Ok(CatCmd::UsbAfIf(value, reply)) => {
+                        let Some(item) =
+                            cfg.icom_model.usb_afif_menu_item().filter(|_| usb_afif.is_some())
+                        else {
+                            let _ = reply.send(Err(std::io::Error::other(
+                                "USB AF/IF control is not enabled for this radio",
+                            )));
+                            continue;
+                        };
+                        let result = select_menu_value(&mut *port, cfg.icom_radio_id, item, value);
+                        if result.is_ok() {
+                            usb_afif = Some(value);
+                        } else if let Some(previous) = usb_afif
+                            && let Err(e) =
+                                select_menu_value(&mut *port, cfg.icom_radio_id, item, previous)
+                        {
+                            warn!("CAT USB AF/IF restore failed: {e}; reconnecting");
+                            let _ = reply.send(result);
+                            break 'io true;
+                        }
+                        last_write = Instant::now();
+                        let _ = reply.send(result);
+                    }
                     Ok(CatCmd::Freq(hz)) => {
                         pending_freq = Some(hz); // coalesce
                         dial_hz = Some(hz);
@@ -4081,12 +4272,13 @@ mod tests {
         }
     }
 
-    fn afif_link(value: u8) -> AfIfLink {
+    fn afif_link(item: u16, value: u8) -> AfIfLink {
+        let [high, low] = item.to_be_bytes();
         AfIfLink {
             replies: [
-                vec![0xfe, 0xfe, 0xa4, 0xe0, 0x1a, 0x05, 0x01, 0x09, value, 0xfd],
+                vec![0xfe, 0xfe, 0xa4, 0xe0, 0x1a, 0x05, high, low, value, 0xfd],
                 vec![0xfe, 0xfe, 0xe0, 0xa4, 0xfb, 0xfd],
-                vec![0xfe, 0xfe, 0xe0, 0xa4, 0x1a, 0x05, 0x01, 0x09, value, 0xfd],
+                vec![0xfe, 0xfe, 0xe0, 0xa4, 0x1a, 0x05, high, low, value, 0xfd],
             ]
             .into(),
             writes: Vec::new(),
@@ -4094,7 +4286,7 @@ mod tests {
     }
 
     #[test]
-    fn usb_afif_is_opted_in_and_limited_to_the_705_profile() {
+    fn usb_afif_is_opted_in_and_limited_to_known_model_commands() {
         let mut cfg = CatConfig::default();
         cfg.family = CatFamily::Icom;
         cfg.icom_model = sdroxide_types::IcomModel::Ic705;
@@ -4109,26 +4301,82 @@ mod tests {
         cfg.icom_model = sdroxide_types::IcomModel::Ic7300;
         cfg.format = SoundFormat::If12k;
         assert_eq!(usb_afif_value(&cfg), None);
+        assert!(configure_usb_afif(&cfg).is_err());
+        cfg.icom_model = sdroxide_types::IcomModel::Ic905;
+        assert_eq!(usb_afif_value(&cfg), Some(1));
     }
 
     #[test]
     fn usb_afif_requires_acknowledgement_and_matching_readback() {
-        for value in [0, 1] {
-            let mut link = afif_link(value);
-            select_usb_afif(&mut link, 0xa4, value).unwrap();
-            assert_eq!(
-                link.writes,
-                [civ::set_menu_frame(0xa4, 0x0109, &[value]), civ::read_menu_frame(0xa4, 0x0109),]
-            );
+        for item in [0x0109, 0x0117] {
+            for value in [0, 1] {
+                let mut link = afif_link(item, value);
+                select_menu_value(&mut link, 0xa4, item, value).unwrap();
+                assert_eq!(
+                    link.writes,
+                    [civ::set_menu_frame(0xa4, item, &[value]), civ::read_menu_frame(0xa4, item),]
+                );
+            }
         }
-        let mut refused = afif_link(1);
+        let mut refused = afif_link(0x0109, 1);
         refused.replies[1] = vec![0xfe, 0xfe, 0xe0, 0xa4, 0xfa, 0xfd];
-        assert!(select_usb_afif(&mut refused, 0xa4, 1).is_err());
-        let mut wrong = afif_link(0);
-        assert!(select_usb_afif(&mut wrong, 0xa4, 1).is_err());
-        let mut disconnected = afif_link(1);
+        assert!(select_menu_value(&mut refused, 0xa4, 0x0109, 1).is_err());
+        let mut wrong = afif_link(0x0109, 0);
+        assert!(select_menu_value(&mut wrong, 0xa4, 0x0109, 1).is_err());
+        let mut disconnected = afif_link(0x0109, 1);
         disconnected.replies.clear();
-        assert!(select_usb_afif(&mut disconnected, 0xa4, 1).is_err());
+        assert!(select_menu_value(&mut disconnected, 0xa4, 0x0109, 1).is_err());
+    }
+
+    #[test]
+    fn usb_modulation_input_is_saved_switched_and_restored() {
+        let reply =
+            |item: u8, value: u8| vec![0xfe, 0xfe, 0xe0, 0xa4, 0x1a, 0x05, 0x01, item, value, 0xfd];
+        let ack = || vec![0xfe, 0xfe, 0xe0, 0xa4, 0xfb, 0xfd];
+        let mut link = AfIfLink {
+            replies: [reply(0x18, 0), reply(0x19, 1), ack(), reply(0x18, 1), ack(), reply(0x18, 0)]
+                .into(),
+            writes: Vec::new(),
+        };
+        let saved = claim_usb_mod_input(&mut link, 0xa4, &[0x0118, 0x0119], 1).unwrap();
+        assert_eq!(saved, [(0x0118, 0)]);
+        restore_menu_values(&mut link, 0xa4, &saved).unwrap();
+        assert_eq!(
+            link.writes,
+            [
+                civ::read_menu_frame(0xa4, 0x0118),
+                civ::read_menu_frame(0xa4, 0x0119),
+                civ::set_menu_frame(0xa4, 0x0118, &[1]),
+                civ::read_menu_frame(0xa4, 0x0118),
+                civ::set_menu_frame(0xa4, 0x0118, &[0]),
+                civ::read_menu_frame(0xa4, 0x0118),
+            ]
+        );
+    }
+
+    #[test]
+    fn failed_usb_modulation_selection_restores_all_attempted_items() {
+        let reply =
+            |item: u8, value: u8| vec![0xfe, 0xfe, 0xe0, 0xa4, 0x1a, 0x05, 0x01, item, value, 0xfd];
+        let ack = || vec![0xfe, 0xfe, 0xe0, 0xa4, 0xfb, 0xfd];
+        let mut link = AfIfLink {
+            replies: [
+                reply(0x18, 0),
+                reply(0x19, 2),
+                ack(),
+                reply(0x18, 1),
+                vec![0xfe, 0xfe, 0xe0, 0xa4, 0xfa, 0xfd],
+                ack(),
+                reply(0x18, 0),
+                ack(),
+                reply(0x19, 2),
+            ]
+            .into(),
+            writes: Vec::new(),
+        };
+        assert!(claim_usb_mod_input(&mut link, 0xa4, &[0x0118, 0x0119], 1).is_err());
+        assert!(link.writes.contains(&civ::set_menu_frame(0xa4, 0x0118, &[0])));
+        assert!(link.writes.contains(&civ::set_menu_frame(0xa4, 0x0119, &[2])));
     }
 
     /// The rig's own repeater shift is put back to simplex once per band on HF,

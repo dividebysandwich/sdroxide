@@ -101,6 +101,11 @@ pub(crate) const IF_CENTER_HZ: f64 = 12_000.0;
 /// centre can carry.
 pub(crate) const IF_OUT_RATE: f64 = 24_000.0;
 
+pub(crate) fn mode_fits_if(mode: Mode) -> bool {
+    let (lo, hi) = mode.default_filter();
+    f64::from(lo) >= -IF_OUT_RATE / 2.0 && f64::from(hi) <= IF_OUT_RATE / 2.0
+}
+
 pub(crate) fn fill_real_if(
     audio: &mut rtrb::Consumer<f32>,
     ddc: &mut Ddc,
@@ -1072,8 +1077,7 @@ impl IqSource for IcomNetSource {
     }
 
     fn prepare_receive_mode(&mut self, mode: Mode) -> Result<Option<bool>> {
-        let (lo, hi) = mode.default_filter();
-        let fits_if = f64::from(lo) >= -IF_OUT_RATE / 2.0 && f64::from(hi) <= IF_OUT_RATE / 2.0;
+        let fits_if = mode_fits_if(mode);
         let wanted = if self.preferred_rx_source == IcomRxSource::If12k && fits_if {
             IcomRxSource::If12k
         } else {
