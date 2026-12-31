@@ -1903,7 +1903,10 @@ use sdroxide_types::{
 /// v250: the ready-made HF memories (issue #1016).
 /// [`sdroxide_types::Command`] gains `AddStandardMemories` at its end, which a
 /// v249 station cannot decode.
-pub const PROTO_VERSION: u16 = 250;
+///
+/// v251: CAT USB 12 kHz IF. `CatConfig` gains `icom_usb_afif_control`, and
+/// `SoundFormat` gains `If12k`; older peers cannot decode the new configuration.
+pub const PROTO_VERSION: u16 = 251;
 const VERSION_BYTE: u8 = 0x13;
 
 #[derive(Debug, thiserror::Error)]
@@ -3315,6 +3318,11 @@ mod tests {
 
         let cfg = RadioConfig {
             backend: Backend::RtlSdr,
+            cat: sdroxide_types::CatConfig {
+                format: sdroxide_types::SoundFormat::If12k,
+                icom_usb_afif_control: true,
+                ..Default::default()
+            },
             // The other enum with a payload on one variant only, near the end
             // of the struct — so a slip anywhere above it lands here.
             rx_site: sdroxide_types::RxSite::Elsewhere("DO30db".into()),

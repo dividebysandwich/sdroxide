@@ -9895,6 +9895,16 @@ card, then restart WirePlumber. See [troubleshooting](#14-troubleshooting).
   panadapter shows a narrow slice of the audio band mapped to RF, whose width is
   set by **Panadapter BW**. This is the common case for rigs like the Xiegu
   X6100.
+- **12 kHz IF** — for the IC-705 profile when its firmware supports USB AF/IF
+  selection. The radio sends a real 12 kHz IF as 48 kHz mono audio; sdroxide
+  converts it to 24 kHz complex baseband and demodulates it. No I/Q offset or
+  I/Q correction is needed. Selecting this format enables **Set the radio's
+  USB AF/IF output**: on connect sdroxide selects and verifies IF; selecting
+  Demod audio and reconnecting selects AF. The checkbox can be cleared to
+  manage the radio's setting manually. Wide FM needs Demod audio.
+
+  On open705, turn the radio's scope off if USB audio drops or ticks. IF is
+  silent during transmit, and the actual usable passband depends on firmware.
 - **IQ (stereo)** — the radio sends a stereo IQ signal (I on the left channel, Q
   on the right). This gives a full panadapter but requires a **stereo** capture
   device (see the note above).

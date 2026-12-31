@@ -755,14 +755,18 @@ pub enum SoundFormat {
     /// Mono already-demodulated audio → audio-band panadapter (engine bypass).
     #[default]
     DemodAudio,
+    /// Real 12 kHz intermediate frequency on a 48 kHz mono sound card.
+    If12k,
 }
 
 impl SoundFormat {
-    pub const ALL: [SoundFormat; 2] = [SoundFormat::DemodAudio, SoundFormat::Iq];
+    pub const ALL: [SoundFormat; 3] =
+        [SoundFormat::DemodAudio, SoundFormat::Iq, SoundFormat::If12k];
     pub fn label(self) -> &'static str {
         match self {
             SoundFormat::Iq => "IQ (stereo)",
             SoundFormat::DemodAudio => "Demod audio",
+            SoundFormat::If12k => "12 kHz IF",
         }
     }
 }
@@ -1242,6 +1246,9 @@ pub struct CatConfig {
     pub trusdx_audio: TrUsdxAudio,
     /// Follow the radio's own PTT, or ignore it.
     pub external_ptt: ExternalPtt,
+    /// Control the IC-705 USB AF/IF selector when using demodulated audio or IF.
+    #[serde(default)]
+    pub icom_usb_afif_control: bool,
 }
 
 /// The slowest CI-V link the scope sweeps fit down. A sweep is ~500 bytes of
@@ -1390,6 +1397,7 @@ impl Default for CatConfig {
             elad_tx_power: default_elad_tx_power(),
             elad_mute_on_radio_ptt: true,
             format: SoundFormat::default(),
+            icom_usb_afif_control: false,
             invert_spectrum: false,
             iq_offset_hz: 0.0,
             iq_rate_hz: default_iq_rate_hz(),
@@ -8459,6 +8467,19 @@ mod tests {
         let cfg: SmartSdrConfig = serde_json::from_str(r#"{}"#).expect("parses");
         assert!(!cfg.swap_iq);
         assert!(!SmartSdrConfig::default().swap_iq);
+    }
+
+    #[test]
+    fn usb_if_control_is_opt_in_and_persists() {
+        let old: CatConfig = serde_json::from_str(r#"{"format":"DemodAudio"}"#).unwrap();
+        assert!(!old.icom_usb_afif_control);
+        let cfg: CatConfig =
+            serde_json::from_str(r#"{"format":"If12k","icom_usb_afif_control":true}"#).unwrap();
+        assert_eq!(cfg.format, SoundFormat::If12k);
+        assert_eq!(
+            serde_json::from_str::<CatConfig>(&serde_json::to_string(&cfg).unwrap()).unwrap(),
+            cfg
+        );
     }
 
     /// The sound-card rig's copy of the same setting goes the other way: every

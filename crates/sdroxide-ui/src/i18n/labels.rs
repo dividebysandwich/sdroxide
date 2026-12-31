@@ -232,6 +232,7 @@ impl Tr for SoundFormat {
         match self {
             SoundFormat::Iq => tr!("sound-format-iq"),
             SoundFormat::DemodAudio => tr!("sound-format-demod-audio"),
+            SoundFormat::If12k => tr!("icom-rx-source-if12k"),
         }
     }
 }

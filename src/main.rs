@@ -3168,7 +3168,7 @@ mod tests {
     #[test]
     fn a_cat_rig_transmits_audio_in_either_sound_format() {
         use sdroxide_types::SoundFormat;
-        for format in [SoundFormat::DemodAudio, SoundFormat::Iq] {
+        for format in [SoundFormat::DemodAudio, SoundFormat::Iq, SoundFormat::If12k] {
             let mut radio = RadioConfig::default();
             radio.cat.format = format;
             let caps = cat_caps(&radio);
@@ -3182,6 +3182,8 @@ mod tests {
         assert!(cat_caps(&radio).audio_mode);
         radio.cat.format = SoundFormat::Iq;
         assert!(!cat_caps(&radio).audio_mode, "quadrature is ordinary wideband I/Q");
+        radio.cat.format = SoundFormat::If12k;
+        assert!(!cat_caps(&radio).audio_mode, "IF is demodulated by sdroxide");
     }
 
     /// A FLEX with a VHF section may be showing a 2 m transverter's output on

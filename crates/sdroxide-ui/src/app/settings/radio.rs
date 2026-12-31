@@ -198,7 +198,16 @@ pub(in crate::app) fn settings_cat_tab(
         let family_before = cfg.cat.family;
 
         ui.label(tr!("settings-radio-sound-format"));
-        enum_combo(ui, "sfmt", &mut cfg.cat.format, &SoundFormat::ALL, SoundFormat::tr);
+        let formats: &[SoundFormat] =
+            if cfg.cat.family == CatFamily::Icom && cfg.cat.icom_model == IcomModel::Ic705 {
+                &SoundFormat::ALL
+            } else {
+                &[SoundFormat::DemodAudio, SoundFormat::Iq]
+            };
+        enum_combo(ui, "sfmt", &mut cfg.cat.format, formats, SoundFormat::tr);
+        if cfg.cat.format == SoundFormat::If12k && cfg.cat.format != format_before {
+            cfg.cat.icom_usb_afif_control = true;
+        }
         ui.end_row();
 
         // Only meaningful for I/Q: demod audio is a real signal, with no
@@ -601,6 +610,23 @@ pub(in crate::app) fn settings_cat_tab(
             {
                 cfg.cat.icom_radio_id = addr;
             }
+            ui.end_row();
+        }
+
+        if cfg.cat.format == SoundFormat::If12k
+            && (cfg.cat.family != CatFamily::Icom || cfg.cat.icom_model != IcomModel::Ic705)
+        {
+            cfg.cat.format = SoundFormat::DemodAudio;
+        }
+
+        if cfg.cat.family == CatFamily::Icom && cfg.cat.icom_model == IcomModel::Ic705 {
+            ui.label("");
+            crate::chrome::checkbox(
+                ui,
+                &mut cfg.cat.icom_usb_afif_control,
+                tr!("settings-radio-usb-afif-control"),
+            )
+            .on_hover_text(tr!("settings-radio-usb-afif-control-hint"));
             ui.end_row();
         }
 

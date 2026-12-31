@@ -2497,6 +2497,96 @@ fn open_link(cfg: &CatConfig) -> std::io::Result<Box<dyn Link>> {
     Ok(Box::new(port))
 }
 
+fn usb_afif_value(cfg: &CatConfig) -> Option<u8> {
+    if !cfg.icom_usb_afif_control
+        || cfg.family != CatFamily::Icom
+        || cfg.icom_model != sdroxide_types::IcomModel::Ic705
+    {
+        return None;
+    }
+    match cfg.format {
+        SoundFormat::DemodAudio => Some(0),
+        SoundFormat::If12k => Some(1),
+        SoundFormat::Iq => None,
+    }
+}
+
+fn select_usb_afif(port: &mut dyn Link, radio: u8, value: u8) -> std::io::Result<()> {
+    const ITEM: u16 = 0x0109;
+    let mut buffer = Vec::new();
+    for (frame, expect_readback) in [
+        (civ::set_menu_frame(radio, ITEM, &[value]), false),
+        (civ::read_menu_frame(radio, ITEM), true),
+    ] {
+        port.write_all(&frame)?;
+        port.flush()?;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut matched = false;
+        while Instant::now() < deadline {
+            let mut bytes = [0u8; 256];
+            match port.read(&mut bytes) {
+                Ok(0) if port.closed_on_empty_read() => {
+                    return Err(std::io::Error::other(
+                        "CAT link closed during USB AF/IF selection",
+                    ));
+                }
+                Ok(n) => buffer.extend_from_slice(&bytes[..n]),
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                    ) => {}
+                Err(e) => return Err(e),
+            }
+            for reply in civ::parse_frames(&mut buffer) {
+                if reply.from != radio || reply.to != civ::CONTROLLER_ADDR {
+                    continue;
+                }
+                if reply.cmd == civ::NG {
+                    return Err(std::io::Error::other("radio refused USB AF/IF selection"));
+                }
+                if !expect_readback && reply.cmd == 0xFB {
+                    matched = true;
+                } else if expect_readback
+                    && reply.cmd == 0x1A
+                    && let Some((ITEM, data)) = civ::parse_menu_reply(&reply.data)
+                {
+                    if data != [value] {
+                        return Err(std::io::Error::other(
+                            "radio USB AF/IF readback does not match",
+                        ));
+                    }
+                    matched = true;
+                }
+            }
+            if matched {
+                break;
+            }
+        }
+        if !matched {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "radio did not confirm USB AF/IF selection",
+            ));
+        }
+        std::thread::sleep(FRAME_GAP);
+    }
+    Ok(())
+}
+
+/// Set and verify the configured IC-705 USB AF/IF output before opening audio.
+pub fn configure_usb_afif(cfg: &CatConfig) -> std::io::Result<()> {
+    let Some(value) = usb_afif_value(cfg) else { return Ok(()) };
+    let mut port = open_link(cfg)?;
+    if cfg.ptt != PttMethod::Rts {
+        apply_line(&mut *port, cfg.serial.force_rts, true);
+    }
+    if cfg.ptt != PttMethod::Dtr {
+        apply_line(&mut *port, cfg.serial.force_dtr, false);
+    }
+    select_usb_afif(&mut *port, cfg.icom_radio_id, value)
+}
+
 /// What to call this link in the log — a port and a baud rate, or a host.
 ///
 /// The rate named is the one the port will actually be opened at, not
@@ -2806,6 +2896,15 @@ fn serial_thread(
         // A fresh connection: whatever the protocol still holds about bytes in
         // flight on the old one is now about nothing.
         protocol.link_opened();
+        if let Some(value) = usb_afif_value(&cfg)
+            && let Err(e) = select_usb_afif(&mut *port, cfg.icom_radio_id, value)
+        {
+            warn!("CAT USB AF/IF selection failed: {e}; reconnecting");
+            if pause_before_reconnect(&cmd_rx) {
+                return;
+            }
+            continue;
+        }
         // The opening sequence, and the one place a failed write is worth
         // stopping for rather than pressing on through: everything here is
         // asked once per connection, so a link that cannot carry the first
@@ -3958,6 +4057,79 @@ fn serial_thread(
 mod tests {
     use super::*;
     use sdroxide_types::CatFamily;
+
+    struct AfIfLink {
+        replies: std::collections::VecDeque<Vec<u8>>,
+        writes: Vec<Vec<u8>>,
+    }
+
+    impl Link for AfIfLink {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let Some(reply) = self.replies.pop_front() else { return Ok(0) };
+            buf[..reply.len()].copy_from_slice(&reply);
+            Ok(reply.len())
+        }
+        fn write_all(&mut self, data: &[u8]) -> std::io::Result<()> {
+            self.writes.push(data.to_vec());
+            Ok(())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn closed_on_empty_read(&self) -> bool {
+            true
+        }
+    }
+
+    fn afif_link(value: u8) -> AfIfLink {
+        AfIfLink {
+            replies: [
+                vec![0xfe, 0xfe, 0xa4, 0xe0, 0x1a, 0x05, 0x01, 0x09, value, 0xfd],
+                vec![0xfe, 0xfe, 0xe0, 0xa4, 0xfb, 0xfd],
+                vec![0xfe, 0xfe, 0xe0, 0xa4, 0x1a, 0x05, 0x01, 0x09, value, 0xfd],
+            ]
+            .into(),
+            writes: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn usb_afif_is_opted_in_and_limited_to_the_705_profile() {
+        let mut cfg = CatConfig::default();
+        cfg.family = CatFamily::Icom;
+        cfg.icom_model = sdroxide_types::IcomModel::Ic705;
+        cfg.format = SoundFormat::If12k;
+        assert_eq!(usb_afif_value(&cfg), None);
+        cfg.icom_usb_afif_control = true;
+        assert_eq!(usb_afif_value(&cfg), Some(1));
+        cfg.format = SoundFormat::DemodAudio;
+        assert_eq!(usb_afif_value(&cfg), Some(0));
+        cfg.format = SoundFormat::Iq;
+        assert_eq!(usb_afif_value(&cfg), None);
+        cfg.icom_model = sdroxide_types::IcomModel::Ic7300;
+        cfg.format = SoundFormat::If12k;
+        assert_eq!(usb_afif_value(&cfg), None);
+    }
+
+    #[test]
+    fn usb_afif_requires_acknowledgement_and_matching_readback() {
+        for value in [0, 1] {
+            let mut link = afif_link(value);
+            select_usb_afif(&mut link, 0xa4, value).unwrap();
+            assert_eq!(
+                link.writes,
+                [civ::set_menu_frame(0xa4, 0x0109, &[value]), civ::read_menu_frame(0xa4, 0x0109),]
+            );
+        }
+        let mut refused = afif_link(1);
+        refused.replies[1] = vec![0xfe, 0xfe, 0xe0, 0xa4, 0xfa, 0xfd];
+        assert!(select_usb_afif(&mut refused, 0xa4, 1).is_err());
+        let mut wrong = afif_link(0);
+        assert!(select_usb_afif(&mut wrong, 0xa4, 1).is_err());
+        let mut disconnected = afif_link(1);
+        disconnected.replies.clear();
+        assert!(select_usb_afif(&mut disconnected, 0xa4, 1).is_err());
+    }
 
     /// The rig's own repeater shift is put back to simplex once per band on HF,
     /// not once per connection: an IC-9700 keeps a band stacking register per
