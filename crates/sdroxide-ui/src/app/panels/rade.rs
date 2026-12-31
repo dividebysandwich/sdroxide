@@ -261,7 +261,9 @@ impl SdroxideApp {
 
         // The station list and the notes below it share what height is left.
         egui::ScrollArea::vertical().id_salt("rade-stations").auto_shrink(false).show(ui, |ui| {
-            self.rade_station_list(ui);
+            if let Some(station) = self.rade_station_list(ui) {
+                self.log_freedv_station(&station);
+            }
             ui.add_space(12.0);
             ui.label(
                 RichText::new(tr!("rade-occupies-roughly-1060"))
@@ -284,8 +286,8 @@ impl SdroxideApp {
 
     /// Who else FreeDV Reporter has on this frequency, nearest first. A row is
     /// tinted while that station transmits, or while it reports receiving
-    /// something.
-    fn rade_station_list(&self, ui: &mut egui::Ui) {
+    /// something. Returns the station that was clicked.
+    fn rade_station_list(&self, ui: &mut egui::Ui) -> Option<sdroxide_types::FreeDvStation> {
         let ours = self.state.tx_freq_hz().round().max(0.0) as u64;
         let my_grid = &self.digi_cfg_edit.my_grid;
         let mut rows: Vec<_> = self
@@ -299,7 +301,7 @@ impl SdroxideApp {
             let off = self.net_cfg_seeded && !self.net_cfg_edit.freedv_reporter.enabled;
             let text = if off { tr!("rade-reporter-off") } else { tr!("rade-no-stations") };
             ui.label(RichText::new(text).size(11.0).color(crate::theme::gray(125)));
-            return;
+            return None;
         }
         // Unknown distances last. The list arrives sorted by callsign, and the
         // sort is stable, so equal distances stay in that order.
@@ -320,6 +322,7 @@ impl SdroxideApp {
             message: if wide { &message } else { "" },
         };
         station_row(ui, None, &header, crate::theme::gray(125));
+        let mut clicked = None;
         for (km, s) in rows {
             // Transmitting wins, as on the reporter's own page.
             let (tint, status, snr) = if s.tx {
@@ -344,11 +347,17 @@ impl SdroxideApp {
                 version: &s.version,
                 message: &message,
             };
-            let resp = station_row(ui, tint, &cells, crate::theme::TEXT_STRONG());
+            let resp = station_row(ui, tint, &cells, crate::theme::TEXT_STRONG())
+                .interact(egui::Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            if resp.clicked() {
+                clicked = Some(s.clone());
+            }
             // Whatever the width cut off.
             if !message.is_empty() || !s.version.is_empty() {
                 resp.on_hover_text(format!("{message}\n{}", s.version).trim().to_string());
             }
         }
+        clicked
     }
 }

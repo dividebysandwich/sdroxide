@@ -17681,6 +17681,11 @@ distance needs your own grid square and the station's. The list is there wheneve
 FreeDV Reporter is switched on, also with its spots switched off. On a
 server with several radios, a remote client gets it only on the first one.
 
+Click a station to open the logbook with a new entry for it: callsign, grid,
+frequency and mode are filled in. A click on another station replaces the entry;
+a second click on the same one sets the time and frequency anew and keeps the
+rest. The click does not tune the radio.
+
 **Callsign exchange.** RADE V2 streams a callsign alongside the speech, one bit
 per 40 ms modem frame, repeating every 4.5 s for as long as the station
 transmits (a compound call such as `VE3/KG6AOV/MM` takes two or more cycles —
