@@ -625,6 +625,24 @@ pub struct CwStatus {
     pub sent_text: String,
 }
 
+/// One station on FreeDV Reporter, as far as the RADE panel's list needs it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FreeDvStation {
+    pub call: String,
+    /// The frequency it has told the reporter it is on.
+    pub freq_hz: u64,
+    pub tx: bool,
+    /// While the station is receiving a signal, the SNR it reports for it;
+    /// whose signal that is does not matter here.
+    pub rx_snr_db: Option<i16>,
+    /// Its Maidenhead locator, as signed in with; may be empty.
+    pub grid: String,
+    /// The software it says it runs; may be empty.
+    pub version: String,
+    /// The free-text status line it has set; usually empty.
+    pub message: String,
+}
+
 /// Live state of the RADE V2 modem.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct RadeStatus {

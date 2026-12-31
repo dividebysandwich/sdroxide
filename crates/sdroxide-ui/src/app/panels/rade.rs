@@ -10,6 +10,79 @@ use sdroxide_types::Command;
 
 use crate::app::{SdroxideApp, tx_gated};
 
+/// How far from our own frequency a station may be and still be listed.
+const NEARBY_HZ: u64 = 1_000;
+/// Column positions of the station list, from its left edge. The first four
+/// are narrow enough for a phone.
+const KM_RIGHT_X: f32 = 145.0;
+const STATUS_X: f32 = 165.0;
+const SNR_RIGHT_X: f32 = 255.0;
+/// Where software and message go: on the same line from [`ONE_LINE_W`] on,
+/// otherwise on a second one.
+const VERSION_X: f32 = 275.0;
+const VERSION_W: f32 = 245.0;
+const ONE_LINE_W: f32 = 760.0;
+const ROW_H: f32 = 18.0;
+
+/// One line of the station list: the text of each column.
+struct StationCells<'a> {
+    call: &'a str,
+    km: &'a str,
+    status: &'a str,
+    snr: &'a str,
+    version: &'a str,
+    message: &'a str,
+}
+
+fn station_row(
+    ui: &mut egui::Ui,
+    tint: Option<egui::Color32>,
+    c: &StationCells,
+    color: egui::Color32,
+) -> egui::Response {
+    let width = ui.available_width();
+    let one_line = width >= ONE_LINE_W;
+    let two_lines = !one_line && !(c.version.is_empty() && c.message.is_empty());
+    let height = if two_lines { 2.0 * ROW_H } else { ROW_H };
+    // No gap between rows: the tint is what separates them.
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+    let p = ui.painter_at(r);
+    if let Some(tint) = tint {
+        p.rect_filled(r, 0.0, tint);
+    }
+    let font = egui::FontId::monospace(12.0);
+    let first = r.top() + ROW_H / 2.0;
+    let left = egui::Align2::LEFT_CENTER;
+    let right = egui::Align2::RIGHT_CENTER;
+    for (text, x, align) in [
+        (c.call, 4.0, left),
+        (c.km, KM_RIGHT_X, right),
+        (c.status, STATUS_X, left),
+        (c.snr, SNR_RIGHT_X, right),
+    ] {
+        p.text(egui::pos2(r.left() + x, first), align, text, font.clone(), color);
+    }
+    if one_line {
+        // Clipped to its column, so a long one cannot run into the message.
+        let column = egui::Rect::from_min_size(
+            egui::pos2(r.left() + VERSION_X, r.top()),
+            egui::vec2(VERSION_W, ROW_H),
+        );
+        ui.painter_at(column).text(column.left_center(), left, c.version, font.clone(), color);
+        let x = r.left() + VERSION_X + VERSION_W + 12.0;
+        p.text(egui::pos2(x, first), left, c.message, font, color);
+    } else if two_lines {
+        let text = match (c.version.is_empty(), c.message.is_empty()) {
+            (false, false) => format!("{} · {}", c.message, c.version),
+            (false, true) => c.version.to_string(),
+            _ => c.message.to_string(),
+        };
+        let at = egui::pos2(r.left() + 16.0, first + ROW_H);
+        p.text(at, left, text, egui::FontId::monospace(11.0), color);
+    }
+    resp
+}
+
 impl SdroxideApp {
     pub(in crate::app) fn rade_panel(
         &mut self,
@@ -186,21 +259,96 @@ impl SdroxideApp {
         });
         ui.add_space(12.0);
 
-        ui.label(
-            RichText::new(tr!("rade-occupies-roughly-1060"))
-                .size(10.5)
-                .color(crate::theme::gray(125)),
-        );
-        if rade.dropped > 0 {
-            ui.add_space(6.0);
+        // The station list and the notes below it share what height is left.
+        egui::ScrollArea::vertical().id_salt("rade-stations").auto_shrink(false).show(ui, |ui| {
+            self.rade_station_list(ui);
+            ui.add_space(12.0);
             ui.label(
-                RichText::new(tr!(
-                    "rade-samples-dropped-between-receiver-decoder",
-                    dropped = rade.dropped
-                ))
-                .size(10.5)
-                .color(crate::theme::YELLOW()),
+                RichText::new(tr!("rade-occupies-roughly-1060"))
+                    .size(10.5)
+                    .color(crate::theme::gray(125)),
             );
+            if rade.dropped > 0 {
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(tr!(
+                        "rade-samples-dropped-between-receiver-decoder",
+                        dropped = rade.dropped
+                    ))
+                    .size(10.5)
+                    .color(crate::theme::YELLOW()),
+                );
+            }
+        });
+    }
+
+    /// Who else FreeDV Reporter has on this frequency, nearest first. A row is
+    /// tinted while that station transmits, or while it reports receiving
+    /// something.
+    fn rade_station_list(&self, ui: &mut egui::Ui) {
+        let ours = self.state.tx_freq_hz().round().max(0.0) as u64;
+        let my_grid = &self.digi_cfg_edit.my_grid;
+        let mut rows: Vec<_> = self
+            .freedv_stations
+            .iter()
+            .filter(|s| s.freq_hz.abs_diff(ours) <= NEARBY_HZ)
+            .map(|s| (sdroxide_types::grid_distance_km(my_grid, &s.grid), s))
+            .collect();
+        if rows.is_empty() {
+            // Switched off, the reporter knows of nobody anywhere.
+            let off = self.net_cfg_seeded && !self.net_cfg_edit.freedv_reporter.enabled;
+            let text = if off { tr!("rade-reporter-off") } else { tr!("rade-no-stations") };
+            ui.label(RichText::new(text).size(11.0).color(crate::theme::gray(125)));
+            return;
+        }
+        // Unknown distances last. The list arrives sorted by callsign, and the
+        // sort is stable, so equal distances stay in that order.
+        rows.sort_by(|a, b| a.0.unwrap_or(f64::MAX).total_cmp(&b.0.unwrap_or(f64::MAX)));
+
+        ui.spacing_mut().item_spacing.y = 1.0;
+        let wide = ui.available_width() >= ONE_LINE_W;
+        let (call, status, snr) =
+            (tr!("rade-col-call"), tr!("rade-col-status"), tr!("rade-col-snr"));
+        let (version, message) = (tr!("rade-col-version"), tr!("rade-col-message"));
+        let header = StationCells {
+            call: &call,
+            km: "km",
+            status: &status,
+            snr: &snr,
+            // The second line of a narrow list goes without a heading.
+            version: if wide { &version } else { "" },
+            message: if wide { &message } else { "" },
+        };
+        station_row(ui, None, &header, crate::theme::gray(125));
+        for (km, s) in rows {
+            // Transmitting wins, as on the reporter's own page.
+            let (tint, status, snr) = if s.tx {
+                (Some(crate::theme::ALERT().gamma_multiply(0.35)), "TX", None)
+            } else {
+                // Yellow for a weak one, at or below 0 dB.
+                let tint = s.rx_snr_db.map(|db| {
+                    let color = if db > 0 { crate::theme::GREEN() } else { crate::theme::YELLOW() };
+                    color.gamma_multiply(0.30)
+                });
+                (tint, "RX", s.rx_snr_db)
+            };
+            let snr = snr.map(|db| format!("{db} dB")).unwrap_or_default();
+            let km = km.map(|km| format!("{km:.0}")).unwrap_or_default();
+            // Free text from a stranger: keep it to its one line.
+            let message = s.message.replace(['\r', '\n'], " ");
+            let cells = StationCells {
+                call: &s.call,
+                km: &km,
+                status,
+                snr: &snr,
+                version: &s.version,
+                message: &message,
+            };
+            let resp = station_row(ui, tint, &cells, crate::theme::TEXT_STRONG());
+            // Whatever the width cut off.
+            if !message.is_empty() || !s.version.is_empty() {
+                resp.on_hover_text(format!("{message}\n{}", s.version).trim().to_string());
+            }
         }
     }
 }

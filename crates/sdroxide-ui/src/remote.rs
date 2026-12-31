@@ -499,6 +499,7 @@ impl RemoteController {
                 self.pending.push_back(RadioEvent::VoiceStatus(v));
             }
             ServerMsg::Spots(s) => self.pending.push_back(RadioEvent::Spots(s)),
+            ServerMsg::FreeDvStations(s) => self.pending.push_back(RadioEvent::FreeDvStations(s)),
             ServerMsg::TciSpots(s) => self.pending.push_back(RadioEvent::TciSpots(s)),
             ServerMsg::NetStatus(s) => self.pending.push_back(RadioEvent::NetStatus(s)),
             ServerMsg::CallsignResult(c) => self.pending.push_back(RadioEvent::CallsignResult(c)),

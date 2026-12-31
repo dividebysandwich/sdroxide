@@ -5093,6 +5093,13 @@ rade-snr-db = 信噪比 { $snr_db } dB
 rade-offset-hz = 偏移 { $freq_offset_hz } Hz
 rade-heard = 收听到 { $call }
 rade-samples-dropped-between-receiver-decoder = ⚠ 接收机与解码器之间丢失了 { $dropped } 个采样——此机器跟不上神经网络解码的速度。
+rade-col-call = 呼号
+rade-col-status = TX/RX
+rade-col-snr = SNR
+rade-col-version = 软件
+rade-col-message = 消息
+rade-no-stations = 此频率(±1 kHz)上，FreeDV Reporter 中没有其他 RADE V2 电台。
+rade-reporter-off = FreeDV Reporter 已关闭。请在“设置 → FreeDV”中开启，以便在此查看其他电台。
 
 ## 文本模式：带数值的消息（src/app/panels/text_modem.rs）
 

@@ -1082,7 +1082,10 @@ pub struct SdroxideApp {
     spots: Vec<Spot>,
     /// Latest feed/connection status line (cluster state, feed errors).
     net_status: Option<String>,
-    /// Bumped whenever `spots` or `net_status` changes, so the multi-radio
+    /// The other stations on FreeDV Reporter, for the RADE panel's list.
+    /// Shared between the tabs like `spots`.
+    freedv_stations: Vec<sdroxide_types::FreeDvStation>,
+    /// Bumped whenever one of the three above changes, so the multi-radio
     /// shell can hand the station radio's feeds to the other tabs without
     /// comparing or cloning the list every frame.
     spots_gen: u64,
@@ -2073,6 +2076,7 @@ impl SdroxideApp {
             log_edit: None,
             spots: Vec::new(),
             net_status: None,
+            freedv_stations: Vec::new(),
             spots_gen: 0,
             adopted_spots_gen: None,
             show_spots: false,
@@ -2279,10 +2283,12 @@ impl SdroxideApp {
         self.shared_log = shared;
     }
 
-    /// Multi-radio: the network spots and feed status this tab holds, and the
-    /// generation they are at.
-    pub(crate) fn spot_feed(&self) -> (u64, &[Spot], Option<&str>) {
-        (self.spots_gen, &self.spots, self.net_status.as_deref())
+    /// Multi-radio: the network spots, feed status and FreeDV Reporter stations
+    /// this tab holds, and the generation they are at.
+    pub(crate) fn spot_feed(
+        &self,
+    ) -> (u64, &[Spot], Option<&str>, &[sdroxide_types::FreeDvStation]) {
+        (self.spots_gen, &self.spots, self.net_status.as_deref(), &self.freedv_stations)
     }
 
     /// Multi-radio: take the station radio's spots and feed status.
@@ -2297,8 +2303,10 @@ impl SdroxideApp {
         generation: u64,
         spots: &[Spot],
         status: Option<&str>,
+        freedv_stations: &[sdroxide_types::FreeDvStation],
     ) {
         self.adopted_spots_gen = Some(generation);
+        self.freedv_stations = freedv_stations.to_vec();
         self.spots = spots.to_vec();
         self.net_status = status.map(str::to_string);
     }
