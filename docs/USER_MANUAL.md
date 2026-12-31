@@ -9338,6 +9338,8 @@ radio. Everything below the selector changes to match the choice:
   [6.2.3](#623-hpsdr-network-radios).
 - **CAT / Audio** — a CAT-controlled radio with audio over a USB sound card. See
   [6.2.2](#622-cat-radios-serial-control--usb-audio).
+- **Icom USB** — an Icom over USB CI-V and its sound card. Uses the same
+  settings as CAT / Audio, with AF and a 12 kHz IF option on supported radios.
 - **TCI (network)** — a TCI server such as ExpertSDR3 or Thetis. See
   [6.2.4](#624-tci-network-expertsdr3-and-thetis).
 - **SmartSDR / FlexRadio (network)** — a FLEX-6000 or FLEX-8000 on the LAN. See
@@ -9889,13 +9891,35 @@ stop managing that card, leaving it for sdroxide. Create a drop-in such as
 `~/.config/wireplumber/wireplumber.conf.d/51-radio.conf` that disables the
 card, then restart WirePlumber. See [troubleshooting](#14-troubleshooting).
 
+For Icom USB, **Switch modulation input to USB** borrows the radio's
+transmit-input settings for USB audio and restores them on disconnect. It is
+off by default. Automatic switching is available for the IC-705, IC-7300MK2,
+IC-7610, IC-905 and IC-9700; for other models set the input on the radio.
+On Windows, Icom USB receive audio uses unprocessed WASAPI RAW capture when
+available, avoiding capture effects that can suppress radio audio. If RAW
+capture cannot be opened, sdroxide warns and uses normal Windows capture.
+
 **Sound format** — how the radio's audio is interpreted:
 
 - **Demod audio** — the radio sends already-demodulated (mono) audio. The
   panadapter shows a narrow slice of the audio band mapped to RF, whose width is
   set by **Panadapter BW**. This is the common case for rigs like the Xiegu
   X6100.
-- **IQ (stereo)** — the radio sends a stereo IQ signal (I on the left channel, Q
+- **12 kHz IF** — available under **Icom USB** for radios that can output it.
+  The radio sends a real 12 kHz IF as 48 kHz mono audio; sdroxide
+  converts it to 24 kHz complex baseband and demodulates it. No I/Q offset or
+  I/Q correction is needed. For the IC-705, IC-7610, IC-7760, IC-905 and
+  IC-9700, whose USB AF/IF CI-V menu commands are known, selecting this format
+  enables **Set the radio's USB AF/IF output**. sdroxide verifies the setting,
+  temporarily switches to AF for modes wider than the IF, and switches back for
+  narrower modes. With the checkbox off, set the radio's output manually and
+  select Demod audio for wide modes. For other models leave the checkbox off
+  until their command is known. **IF spectrum** can be set to mirrored if
+  signals appear on the wrong side of the dial.
+
+  On open705, turn the radio's scope off if USB audio drops or ticks. IF is
+  silent during transmit, and the actual usable passband depends on firmware.
+- **IQ (stereo)** — for non-Icom radios, the radio sends a stereo IQ signal (I on the left channel, Q
   on the right). This gives a full panadapter but requires a **stereo** capture
   device (see the note above).
 

@@ -232,6 +232,7 @@ impl Tr for SoundFormat {
         match self {
             SoundFormat::Iq => tr!("sound-format-iq"),
             SoundFormat::DemodAudio => tr!("sound-format-demod-audio"),
+            SoundFormat::If12k => tr!("icom-rx-source-if12k"),
         }
     }
 }
@@ -433,6 +434,7 @@ impl Tr for Backend {
             Backend::Hpsdr => tr!("backend-hpsdr"),
             Backend::Tci => tr!("backend-tci"),
             Backend::IcomNet => tr!("backend-icom-net"),
+            Backend::IcomUsb => tr!("backend-icom-usb"),
             Backend::SmartSdr => tr!("backend-smart-sdr"),
             Backend::Pluto => tr!("backend-pluto"),
             Backend::RtlSdr => tr!("backend-rtl-sdr"),

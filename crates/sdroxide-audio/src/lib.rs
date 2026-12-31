@@ -11,6 +11,9 @@ use cpal::{Sample, SampleFormat};
 use sdroxide_types::AudioRouting;
 use tracing::{debug, info, warn};
 
+#[cfg(windows)]
+mod windows_raw;
+
 /// The device a caller asked for was not the one it got.
 ///
 /// This is not an error: the stream opens and runs, which is exactly why it
@@ -74,6 +77,9 @@ pub enum AudioError {
     NoConfig,
     #[error("cpal: {0}")]
     Build(String),
+    #[cfg(windows)]
+    #[error("Windows RAW capture: {0}")]
+    Raw(String),
 }
 
 /// Sample formats our converters can read/write to/from f32.
@@ -540,14 +546,24 @@ impl AudioOutput {
     }
 }
 
+enum InputStream {
+    #[allow(dead_code)]
+    Cpal(cpal::Stream),
+    #[cfg(windows)]
+    #[allow(dead_code)]
+    Raw(windows_raw::RawInput),
+}
+
 pub struct AudioInput {
-    _stream: cpal::Stream,
+    _stream: InputStream,
     pub sample_rate: f64,
     /// Channels the capture stream actually runs with (1 = mono; IQ needs ≥2).
     pub channels: u16,
     /// Set when this is not the device the caller asked for — see
     /// [`DeviceSwap`]. `None` on the ordinary path.
     pub swap: Option<DeviceSwap>,
+    /// Warning when an unprocessed radio input could not be opened.
+    pub processing_warning: Option<String>,
     dropped: Arc<AtomicU64>,
     glitches: Arc<AtomicU64>,
     failed: Arc<AtomicBool>,
@@ -1072,6 +1088,37 @@ pub fn start_input_buffered(
     start_input_mono(device_name, preferred_rate, true, "radio audio input", true)
 }
 
+/// Open radio audio without Windows capture effects where supported.
+pub fn start_radio_input(
+    device_name: Option<&str>,
+    preferred_rate: u32,
+    require_rate: bool,
+) -> Result<(AudioInput, rtrb::Consumer<f32>), AudioError> {
+    #[cfg(windows)]
+    {
+        let host = cpal::default_host();
+        let (device, label, swap) = pick_device(&host, device_name, false)?;
+        match windows_raw::start(&device, &label, preferred_rate, require_rate, swap) {
+            Ok(input) => return Ok(input),
+            Err(e) => {
+                let warning = format!(
+                    "Unprocessed radio input unavailable ({e}); using normal Windows capture. \
+                     Audio processing may suppress radio signals."
+                );
+                warn!("{warning}");
+                let (mut input, consumer) = start_input_buffered(device_name, preferred_rate)?;
+                input.processing_warning = Some(warning);
+                return Ok((input, consumer));
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = require_rate;
+        start_input_buffered(device_name, preferred_rate)
+    }
+}
+
 /// The body both mono capture openers share. `buffered` asks for the
 /// [`CAPTURE_BUFFER_MS`] period; `what` names the stream in the log, because
 /// "mic input refused" against a rig's sound card would send the reader looking
@@ -1125,10 +1172,11 @@ fn start_input_mono(
                 info!(rate, buffer = ?config.buffer_size, format = ?fmt, device = %label, "{what} running");
                 return Ok((
                     AudioInput {
-                        _stream: stream,
+                        _stream: InputStream::Cpal(stream),
                         sample_rate: rate as f64,
                         channels,
                         swap,
+                        processing_warning: None,
                         dropped,
                         glitches,
                         failed,
@@ -1289,10 +1337,11 @@ pub fn start_input_stereo(
                 }
                 return Ok((
                     AudioInput {
-                        _stream: stream,
+                        _stream: InputStream::Cpal(stream),
                         sample_rate: rate as f64,
                         channels,
                         swap,
+                        processing_warning: None,
                         dropped,
                         glitches,
                         failed,

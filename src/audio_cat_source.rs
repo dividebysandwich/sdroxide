@@ -1,11 +1,12 @@
 //! An [`IqSource`] for a CAT-controlled rig whose audio arrives over a USB
 //! sound card: control (frequency/mode/PTT) goes over serial via
 //! [`sdroxide_cat`], RX audio comes from the radio's capture device, and TX
-//! audio goes to the radio's playback device. Two sound formats are supported:
-//! stereo **IQ** (complex baseband → normal engine path) and mono **demod
-//! audio** (real → the engine's audio-band bypass, `DeviceCaps.audio_mode`).
+//! audio goes to the radio's playback device. Receive formats are stereo
+//! **IQ**, mono **demod audio**, and a mono 12 kHz **IF** converted to I/Q.
 
-use sdroxide_dsp::{IqCorrect, MonoResampler, Nco};
+use std::collections::VecDeque;
+
+use sdroxide_dsp::{Ddc, IqCorrect, MonoResampler, Nco};
 use sdroxide_radio::rtrb;
 use sdroxide_radio::{Complex32, ControlUpdate, DC_BLOCK_HZ, IqSource, Result};
 use sdroxide_types::{
@@ -14,9 +15,45 @@ use sdroxide_types::{
 };
 
 use crate::dial::Dial;
+use crate::icomnet_source::{IF_CENTER_HZ, IF_OUT_RATE, fill_real_if, mode_fits_if};
+
+fn make_if_ddc(inverted: bool) -> Ddc {
+    let mut ddc = Ddc::new(48_000.0, IF_OUT_RATE);
+    ddc.set_offset_hz(if inverted { -IF_CENTER_HZ } else { IF_CENTER_HZ });
+    ddc
+}
+
+fn switch_usb_if_format(
+    format: &mut SoundFormat,
+    mode: Mode,
+    select: impl FnOnce(bool) -> std::io::Result<()>,
+) -> std::io::Result<bool> {
+    let wanted = if mode_fits_if(mode) { SoundFormat::If12k } else { SoundFormat::DemodAudio };
+    if wanted == *format {
+        return Ok(false);
+    }
+    select(wanted == SoundFormat::If12k)?;
+    *format = wanted;
+    Ok(true)
+}
+
+fn usb_if_mode_unavailable(
+    preferred_format: SoundFormat,
+    usb_afif_control: bool,
+    mode: Mode,
+) -> Option<&'static str> {
+    if preferred_format != SoundFormat::If12k {
+        return None;
+    }
+    if mode == Mode::HdRadio {
+        return Some("Icom USB provides only AF or a 12 kHz IF; HD Radio requires wideband I/Q");
+    }
+    (!usb_afif_control && !mode_fits_if(mode))
+        .then_some("The 12 kHz USB IF cannot carry this mode; select demod audio instead.")
+}
 
 pub struct AudioCatSource {
-    // RX audio from the rig (mono for demod, interleaved L/R for IQ). `None`
+    // RX audio from the rig (mono for demod/IF, interleaved L/R for IQ). `None`
     // when the capture device could not be opened — the app still runs so the
     // user can fix the device in Settings; RX is just silent until then.
     in_stream: Option<sdroxide_audio::AudioInput>,
@@ -33,6 +70,10 @@ pub struct AudioCatSource {
     /// see [`QuadratureWatch`].
     quad: QuadratureWatch,
     format: SoundFormat,
+    preferred_format: SoundFormat,
+    usb_afif_control: bool,
+    usb_mod_input: Option<sdroxide_cat::UsbModInputGuard>,
+    if_inverted: bool,
     /// What the right channel is multiplied by on the way into the complex
     /// stream: `1.0` normally, `-1.0` when the rig's I and Q are the other way
     /// round (`CatConfig::invert_spectrum`). Conjugating the sample is the
@@ -51,6 +92,9 @@ pub struct AudioCatSource {
     /// the operator has both off, and on demod audio, which is one real signal
     /// with neither defect to have.
     iq_correct: Option<IqCorrect>,
+    if_ddc: Option<Ddc>,
+    if_in: Vec<Complex32>,
+    if_out: VecDeque<Complex32>,
     audio_bw: f64,
 
     // TX audio to the rig (interleaved stereo playback ring).
@@ -116,13 +160,29 @@ pub struct AudioCatSource {
 }
 
 impl AudioCatSource {
+    fn read_if(&mut self, buf: &mut [Complex32]) -> usize {
+        let ddc = self.if_ddc.as_mut().expect("IF decoder exists for IF format");
+        fill_real_if(&mut self.in_consumer, ddc, &mut self.if_in, &mut self.if_out, buf.len());
+        let mut n = 0;
+        while n < buf.len() {
+            let Some(sample) = self.if_out.pop_front() else { break };
+            buf[n] = sample;
+            n += 1;
+        }
+        n
+    }
+
     /// Open the radio's sound-card streams and the CAT serial thread. `audio_in`
     /// / `audio_out` are cpal device names (`None` = system default).
     pub fn open(
         cfg: CatConfig,
         audio_in: Option<&str>,
         audio_out: Option<&str>,
+        icom_usb: bool,
     ) -> anyhow::Result<Self> {
+        if cfg.format == SoundFormat::If12k && cfg.family != CatFamily::Icom {
+            anyhow::bail!("12 kHz USB IF requires an Icom radio");
+        }
         // The (tr)uSDX has no sound card: its audio is inside the CAT link,
         // and there is nothing for `audio_in`/`audio_out` to name. Everything
         // about the transport differs, so it is built separately rather than
@@ -168,7 +228,17 @@ impl AudioCatSource {
         // more silence either side of it.
         let opened = match cfg.format {
             SoundFormat::Iq => sdroxide_audio::start_input_stereo(audio_in, cfg.iq_rate_hz),
-            SoundFormat::DemodAudio => sdroxide_audio::start_input_buffered(audio_in, 48_000),
+            SoundFormat::DemodAudio | SoundFormat::If12k => {
+                if icom_usb {
+                    sdroxide_audio::start_radio_input(
+                        audio_in,
+                        48_000,
+                        cfg.format == SoundFormat::If12k,
+                    )
+                } else {
+                    sdroxide_audio::start_input_buffered(audio_in, 48_000)
+                }
+            }
         };
         let dev_label = audio_in.unwrap_or("system default");
         // A dummy, always-empty ring keeps `read` returning silence when RX is
@@ -192,15 +262,26 @@ impl AudioCatSource {
             }
             Ok((s, c)) => {
                 let rate = s.sample_rate;
+                if cfg.format == SoundFormat::If12k && rate != 48_000.0 {
+                    anyhow::bail!(
+                        "12 kHz IF needs a 48 kHz input; radio input “{dev_label}” opened at {rate:.0} Hz"
+                    );
+                }
                 // Opened, but not the card that was asked for. Said on screen
                 // because the stream runs: a rig whose stored name no longer
                 // matches falls back to the default input and looks like a
                 // working radio carrying the wrong signal.
-                let status = s.swap.as_ref().map(|sw| {
+                let mut status = s.swap.as_ref().map(|sw| {
                     let msg = format!("Radio input: {}", sw.sentence());
                     tracing::warn!("{msg}");
                     msg
                 });
+                if let Some(warning) = s.processing_warning.as_ref() {
+                    status = Some(match status {
+                        Some(previous) => format!("{previous}\n{warning}"),
+                        None => warning.clone(),
+                    });
+                }
                 (Some(s), c, rate, status)
             }
             Err(e) => {
@@ -258,6 +339,7 @@ impl AudioCatSource {
             format!("CAT rig ({}) on {}", cfg.family.label(), sdroxide_cat::link_label(&cfg));
         let audio_bw = cfg.audio_bw_hz;
         let format = cfg.format;
+        let if_inverted = cfg.icom_usb_invert_if;
         // Said out loud at open: a mirrored panadapter looks like a working one
         // until you notice signals are on the wrong side of the dial, so which
         // way round this rig is wired belongs in the log next to the rest of
@@ -362,6 +444,14 @@ impl AudioCatSource {
         // Read off the model before the configuration is handed to the link,
         // which takes it by value.
         let scope_full_scale = f32::from(cfg.icom_model.scope_full_scale());
+        let usb_afif_control = cfg.family == CatFamily::Icom
+            && cfg.icom_usb_afif_control
+            && cfg.icom_model.usb_afif_menu_item().is_some();
+        sdroxide_cat::configure_usb_afif(&cfg)
+            .map_err(|e| anyhow::anyhow!("Could not select the radio's USB AF/IF output: {e}"))?;
+        let usb_mod_input = sdroxide_cat::configure_usb_mod_input(&cfg).map_err(|e| {
+            anyhow::anyhow!("Could not select the radio's USB modulation input: {e}")
+        })?;
         let cat = sdroxide_cat::spawn(cfg);
 
         Ok(AudioCatSource {
@@ -371,9 +461,16 @@ impl AudioCatSource {
             drops: DropWatch::started(std::time::Instant::now()),
             quad: QuadratureWatch::default(),
             format,
+            preferred_format: format,
+            usb_afif_control,
+            usb_mod_input,
+            if_inverted,
             q_sign,
             iq_shift,
             iq_correct,
+            if_ddc: (format == SoundFormat::If12k).then(|| make_if_ddc(if_inverted)),
+            if_in: Vec::new(),
+            if_out: VecDeque::new(),
             audio_bw,
             out,
             tx_resampler,
@@ -436,9 +533,16 @@ impl AudioCatSource {
             quad: QuadratureWatch::default(),
             // The radio demodulates; what arrives is audio, not I/Q.
             format: SoundFormat::DemodAudio,
+            preferred_format: SoundFormat::DemodAudio,
+            usb_afif_control: false,
+            usb_mod_input: None,
+            if_inverted: false,
             q_sign: 1.0,
             iq_shift: None,
             iq_correct: None,
+            if_ddc: None,
+            if_in: Vec::new(),
+            if_out: VecDeque::new(),
             audio_bw: cfg.audio_bw_hz,
             out: None,
             tx_resampler: None,
@@ -524,7 +628,7 @@ impl AudioCatSource {
         // learns to stop reading the warnings.
         let remedy = match self.format {
             SoundFormat::Iq => "Try a lower I/Q sample rate under Settings → Radio.",
-            SoundFormat::DemodAudio => {
+            SoundFormat::DemodAudio | SoundFormat::If12k => {
                 "This card is fixed at 48 kHz, so there is no rate to lower — look instead at \
                  what else on this machine is keeping sdroxide off the CPU."
             }
@@ -885,8 +989,31 @@ impl AudioCatSource {
 }
 
 impl IqSource for AudioCatSource {
+    fn mode_unavailable(&self, mode: Mode) -> Option<&'static str> {
+        usb_if_mode_unavailable(self.preferred_format, self.usb_afif_control, mode)
+    }
+
+    fn prepare_receive_mode(&mut self, mode: Mode) -> Result<Option<bool>> {
+        if self.preferred_format != SoundFormat::If12k || !self.usb_afif_control {
+            return Ok(None);
+        }
+        let changed = switch_usb_if_format(&mut self.format, mode, |if_selected| {
+            self.cat.set_usb_afif(if_selected)
+        })
+        .map_err(|e| sdroxide_radio::RadioError::Msg(format!("USB AF/IF selection: {e}")))?;
+        if changed {
+            while self.in_consumer.pop().is_ok() {}
+            self.if_in.clear();
+            self.if_out.clear();
+            self.if_ddc =
+                (self.format == SoundFormat::If12k).then(|| make_if_ddc(self.if_inverted));
+            tracing::info!(mode = %mode.label(), path = %self.format.label(), "Icom USB receive path");
+        }
+        Ok(Some(self.format == SoundFormat::DemodAudio))
+    }
+
     fn sample_rate(&self) -> f64 {
-        self.in_rate
+        if self.format == SoundFormat::If12k { IF_OUT_RATE } else { self.in_rate }
     }
     fn center_hz(&self) -> f64 {
         self.dial.vfo
@@ -990,6 +1117,13 @@ impl IqSource for AudioCatSource {
                 }
                 Ok(n)
             }
+            SoundFormat::If12k => {
+                let n = self.read_if(buf);
+                if n == 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                Ok(n)
+            }
         }
     }
 
@@ -1029,6 +1163,7 @@ impl IqSource for AudioCatSource {
                 self.iq_correct.as_mut(),
                 self.iq_shift.as_mut(),
             ),
+            SoundFormat::If12k => self.read_if(buf),
         })
     }
 
@@ -1052,7 +1187,19 @@ impl IqSource for AudioCatSource {
         if self.released {
             return;
         }
+        if self.usb_afif_control
+            && self.preferred_format == SoundFormat::If12k
+            && self.format != self.preferred_format
+            && let Err(e) = self.cat.set_usb_afif(true)
+        {
+            tracing::warn!("could not restore the preferred USB IF output: {e}");
+        }
         self.cat.release();
+        if let Some(mut guard) = self.usb_mod_input.take()
+            && let Err(e) = guard.restore()
+        {
+            tracing::warn!("could not restore Icom USB modulation input: {e}");
+        }
         self.in_stream = None;
         self.out = None;
         self.released = true;
@@ -1367,6 +1514,11 @@ impl IqSource for AudioCatSource {
         }
         // The capture callback keeps filling this ring during TX too.
         while self.in_consumer.pop().is_ok() {}
+        self.if_in.clear();
+        self.if_out.clear();
+        if self.if_ddc.is_some() {
+            self.if_ddc = Some(make_if_ddc(self.if_inverted));
+        }
         // And it overflowed it long before the over was out. The engine stops
         // reading a half-duplex source for the length of a transmission, so the
         // ring is full within a second and every frame the card delivers after
@@ -1506,11 +1658,92 @@ pub(crate) fn drain_tx_audio(producer: &rtrb::Producer<f32>) {
     }
 }
 
+impl Drop for AudioCatSource {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const RATE: f32 = 48_000.0;
+
+    #[test]
+    fn usb_if_wide_mode_switches_to_af_and_back_only_after_confirmation() {
+        let mut format = SoundFormat::If12k;
+        for wide in [Mode::Wfm, Mode::Rifp, Mode::Ais, Mode::Vdl2, Mode::Adsb] {
+            let err =
+                switch_usb_if_format(&mut format, wide, |_| Err(std::io::Error::other("NAK")));
+            assert!(err.is_err());
+            assert_eq!(format, SoundFormat::If12k);
+            assert!(
+                switch_usb_if_format(&mut format, wide, |is_if| {
+                    assert!(!is_if);
+                    Ok(())
+                })
+                .unwrap()
+            );
+            assert_eq!(format, SoundFormat::DemodAudio);
+            assert!(
+                switch_usb_if_format(&mut format, Mode::Usb, |is_if| {
+                    assert!(is_if);
+                    Ok(())
+                })
+                .unwrap()
+            );
+            assert_eq!(format, SoundFormat::If12k);
+        }
+        assert!(
+            !switch_usb_if_format(&mut format, Mode::Am, |_| {
+                panic!("a compatible mode must not reselect the IF")
+            })
+            .unwrap()
+        );
+    }
+
+    #[test]
+    fn usb_if_wide_modes_require_automatic_control_except_hd_radio() {
+        assert!(usb_if_mode_unavailable(SoundFormat::If12k, false, Mode::Wfm).is_some());
+        assert!(usb_if_mode_unavailable(SoundFormat::If12k, false, Mode::Usb).is_none());
+        assert!(usb_if_mode_unavailable(SoundFormat::If12k, true, Mode::Wfm).is_none());
+        assert!(usb_if_mode_unavailable(SoundFormat::If12k, true, Mode::HdRadio).is_some());
+        assert!(usb_if_mode_unavailable(SoundFormat::DemodAudio, false, Mode::Wfm).is_none());
+    }
+
+    #[test]
+    fn real_usb_if_is_centered_and_its_mirror_is_removed() {
+        for (offset, inverted) in
+            [(-3_000.0f32, false), (3_000.0, false), (-3_000.0, true), (3_000.0, true)]
+        {
+            let (mut producer, mut input) = rtrb::RingBuffer::<f32>::new(16_384);
+            for n in 0..16_384 {
+                let phase = std::f32::consts::TAU * (12_000.0 + offset) * n as f32 / RATE;
+                producer.push(phase.cos()).unwrap();
+            }
+            let mut ddc = make_if_ddc(inverted);
+            let mut scratch = Vec::new();
+            let mut output = VecDeque::new();
+            fill_real_if(&mut input, &mut ddc, &mut scratch, &mut output, 8192);
+            let samples: Vec<_> = output.into_iter().skip(512).collect();
+            let energy = |hz: f32| {
+                samples
+                    .iter()
+                    .enumerate()
+                    .fold(Complex32::new(0.0, 0.0), |sum, (n, &s)| {
+                        let phase = -std::f32::consts::TAU * hz * n as f32 / IF_OUT_RATE as f32;
+                        sum + s * Complex32::new(phase.cos(), phase.sin())
+                    })
+                    .norm()
+            };
+            let expected = if inverted { -offset } else { offset };
+            assert!(
+                energy(expected) > 20.0 * energy(-expected),
+                "offset {offset}, inverted {inverted}"
+            );
+        }
+    }
 
     /// One FT8 over, as the capture counter sees it: the ring holds a second,
     /// nobody empties it for the length of the transmission, and every frame

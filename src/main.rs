@@ -1536,7 +1536,7 @@ fn open_configured_source(
         // or this tab would grab a device another radio is already running —
         // until the operator picks an interface.
         Backend::None => bail!("no radio interface selected — choose one in Settings → Radio"),
-        Backend::Cat => open_cat_source(radio),
+        Backend::Cat | Backend::IcomUsb => open_cat_source(radio),
         Backend::UsbAudio => open_usb_audio_source(radio, cli.center_hz()),
         Backend::Hpsdr => open_hpsdr_source(radio, cli.center_hz()),
         Backend::Tci => open_tci_source(radio, cli.center_hz()),
@@ -1687,10 +1687,18 @@ fn open_soapy_source(
 
 /// Build the CAT + sound-card source and its capabilities from radio.json.
 fn open_cat_source(radio: &RadioConfig) -> anyhow::Result<(Box<dyn IqSource>, DeviceCaps)> {
+    if radio.backend == Backend::IcomUsb && radio.cat.family != sdroxide_types::CatFamily::Icom {
+        bail!("Icom USB requires the Icom CAT family");
+    }
+    let mut cat = radio.cat.clone();
+    if radio.backend != Backend::IcomUsb {
+        cat.icom_usb_mod_input = false;
+    }
     let src = audio_cat_source::AudioCatSource::open(
-        radio.cat.clone(),
+        cat,
         radio.radio_audio_in.as_deref(),
         radio.radio_audio_out.as_deref(),
+        radio.backend == Backend::IcomUsb,
     )
     .context("opening CAT rig")?;
     // The antenna sockets are the family's, so they come off the open rig
@@ -3168,7 +3176,7 @@ mod tests {
     #[test]
     fn a_cat_rig_transmits_audio_in_either_sound_format() {
         use sdroxide_types::SoundFormat;
-        for format in [SoundFormat::DemodAudio, SoundFormat::Iq] {
+        for format in [SoundFormat::DemodAudio, SoundFormat::Iq, SoundFormat::If12k] {
             let mut radio = RadioConfig::default();
             radio.cat.format = format;
             let caps = cat_caps(&radio);
@@ -3182,6 +3190,8 @@ mod tests {
         assert!(cat_caps(&radio).audio_mode);
         radio.cat.format = SoundFormat::Iq;
         assert!(!cat_caps(&radio).audio_mode, "quadrature is ordinary wideband I/Q");
+        radio.cat.format = SoundFormat::If12k;
+        assert!(!cat_caps(&radio).audio_mode, "IF is demodulated by sdroxide");
     }
 
     /// A FLEX with a VHF section may be showing a 2 m transverter's output on

@@ -1004,6 +1004,12 @@ starting sdroxide before the rig is fine:
   stereo IQ. On a QMX, picking stereo IQ also switches the radio's own I/Q mode
   on and sets the 12 kHz I.F. offset its superhet receiver needs.
 
+- **Icom USB** — an Icom controlled by CI-V over USB, with its USB sound card.
+  Radios offering a 12 kHz IF can use it for sdroxide demodulation. Automatic
+  AF/IF switching is available for models whose USB menu command is known;
+  otherwise set the radio's output manually. On supported models, USB transmit
+  input can also be selected temporarily and restored on disconnect.
+
 - **TCI** — a TCI (Transceiver Control Interface) server such as ExpertSDR3 
   over WebSocket (default `127.0.0.1:50001`): wideband IQ receive plus 
   audio transmit.

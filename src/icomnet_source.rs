@@ -94,12 +94,39 @@ fn record_trace(key: &str, dev: &IcomNetDevice) {
 /// The IF the radio puts in the audio stream when its LAN output is set to IF.
 /// Fixed by Icom — it is the DRM standard's intermediate frequency, which is
 /// why the setting exists at all.
-const IF_CENTER_HZ: f64 = 12_000.0;
+pub(crate) const IF_CENTER_HZ: f64 = 12_000.0;
 
 /// Complex rate the 12 kHz IF is delivered at. Exactly half the 48 kHz stream,
 /// which puts the usable band at ±12 kHz — the whole of what a real IF at that
 /// centre can carry.
-const IF_OUT_RATE: f64 = 24_000.0;
+pub(crate) const IF_OUT_RATE: f64 = 24_000.0;
+
+pub(crate) fn mode_fits_if(mode: Mode) -> bool {
+    let (lo, hi) = mode.default_filter();
+    f64::from(lo) >= -IF_OUT_RATE / 2.0 && f64::from(hi) <= IF_OUT_RATE / 2.0
+}
+
+pub(crate) fn fill_real_if(
+    audio: &mut rtrb::Consumer<f32>,
+    ddc: &mut Ddc,
+    input: &mut Vec<Complex32>,
+    output: &mut VecDeque<Complex32>,
+    want: usize,
+) {
+    let need = want.saturating_sub(output.len()).saturating_mul(2).saturating_add(64);
+    input.clear();
+    for _ in 0..need {
+        match audio.pop() {
+            Ok(s) => input.push(Complex32::new(s, 0.0)),
+            Err(_) => break,
+        }
+    }
+    if !input.is_empty() {
+        let mut out = Vec::with_capacity(input.len() / 2 + 8);
+        ddc.process(input, &mut out);
+        output.extend(out);
+    }
+}
 
 /// How long a reading from the rig's own meter stands in for the next one, as
 /// for a serial CAT rig: enough to cover an ordinary gap between answers, not
@@ -1011,26 +1038,7 @@ impl IcomNetSource {
         match self.ddc.as_mut() {
             None => {}
             Some(ddc) => {
-                // Two input samples per output sample, plus a little slack so a
-                // partly-filled filter still produces something.
-                let need = want.saturating_sub(self.if_out.len()) * 2 + 64;
-                self.if_in.clear();
-                for _ in 0..need {
-                    match self.audio.pop() {
-                        // A real IF: the imaginary half is zero, and the mixer
-                        // plus the decimating low-pass is what removes the
-                        // image the real signal carries.
-                        Ok(s) => self.if_in.push(Complex32::new(s, 0.0)),
-                        Err(_) => break,
-                    }
-                }
-                if !self.if_in.is_empty() {
-                    let mut out = Vec::with_capacity(self.if_in.len() / 2 + 8);
-                    let input = std::mem::take(&mut self.if_in);
-                    ddc.process(&input, &mut out);
-                    self.if_in = input;
-                    self.if_out.extend(out);
-                }
+                fill_real_if(&mut self.audio, ddc, &mut self.if_in, &mut self.if_out, want);
             }
         }
     }
@@ -1069,8 +1077,7 @@ impl IqSource for IcomNetSource {
     }
 
     fn prepare_receive_mode(&mut self, mode: Mode) -> Result<Option<bool>> {
-        let (lo, hi) = mode.default_filter();
-        let fits_if = f64::from(lo) >= -IF_OUT_RATE / 2.0 && f64::from(hi) <= IF_OUT_RATE / 2.0;
+        let fits_if = mode_fits_if(mode);
         let wanted = if self.preferred_rx_source == IcomRxSource::If12k && fits_if {
             IcomRxSource::If12k
         } else {
