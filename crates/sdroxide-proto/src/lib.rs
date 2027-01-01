@@ -1903,7 +1903,10 @@ use sdroxide_types::{
 /// v250: the ready-made HF memories (issue #1016).
 /// [`sdroxide_types::Command`] gains `AddStandardMemories` at its end, which a
 /// v249 station cannot decode.
-pub const PROTO_VERSION: u16 = 250;
+///
+/// v251: the FreeDV Reporter station list in the RADE panel. [`ServerMsg`]
+/// gains `FreeDvStations` at its end, which a v250 client cannot decode.
+pub const PROTO_VERSION: u16 = 251;
 const VERSION_BYTE: u8 = 0x13;
 
 #[derive(Debug, thiserror::Error)]
@@ -2442,6 +2445,11 @@ pub enum ServerMsg {
     ///
     /// Appended last, for the usual reason.
     HfdlStatus(Box<sdroxide_types::HfdlStatus>),
+
+    /// `RadioEvent::FreeDvStations`: the FreeDV Reporter station list, whole,
+    /// kept by the station and replayed to a client that attaches late.
+    /// Appended last, for the usual reason.
+    FreeDvStations(Vec<sdroxide_types::FreeDvStation>),
 }
 
 /// One radio in a station's roster, as a client sees it.

@@ -261,6 +261,7 @@ async fn run_session(
         rds,
         ism_reports,
         tci_spots,
+        freedv_stations,
         ism_status,
         adsb_status,
         vdl2_status,
@@ -291,6 +292,7 @@ async fn run_session(
             latest.rds.clone(),
             latest.ism_reports.clone(),
             latest.tci_spots.clone(),
+            latest.freedv_stations.clone(),
             latest.ism_status_replay(),
             latest.adsb_status.clone(),
             latest.vdl2_status.clone(),
@@ -359,6 +361,9 @@ async fn run_session(
     if !tci_spots.is_empty() {
         let _ = socket.send(msg(&ServerMsg::TciSpots(tci_spots))).await;
     }
+    // And the FreeDV Reporter station list. An empty one too: a client that
+    // reconnects may still show the old one.
+    let _ = socket.send(msg(&ServerMsg::FreeDvStations(freedv_stations))).await;
     // The aircraft table, for the same reason: what is overhead is a condition.
     if let Some(st) = adsb_status {
         let _ = socket.send(msg(&ServerMsg::AdsbStatus(st))).await;

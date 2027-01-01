@@ -5100,6 +5100,13 @@ rade-snr-db = SNR { $snr_db } dB
 rade-offset-hz = オフセット { $freq_offset_hz } Hz
 rade-heard = 受信 { $call }
 rade-samples-dropped-between-receiver-decoder = ⚠ 受信機とデコーダーの間で { $dropped } サンプルが失われました。このマシンはニューラルデコードに追いついていません。
+rade-col-call = コールサイン
+rade-col-status = TX/RX
+rade-col-snr = SNR
+rade-col-version = ソフトウェア
+rade-col-message = メッセージ
+rade-no-stations = この周波数(±100 Hz)には、FreeDV Reporter に他の RADE V2 局がいません。
+rade-reporter-off = FreeDV Reporter はオフです。設定 → FreeDV でオンにすると、ここに他の局が表示されます。
 
 ## テキストモデム：値を含むメッセージ（src/app/panels/text_modem.rs）
 

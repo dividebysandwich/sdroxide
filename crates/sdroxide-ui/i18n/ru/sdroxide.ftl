@@ -5143,6 +5143,13 @@ rade-snr-db = SNR { $snr_db } дБ
 rade-offset-hz = смещение { $freq_offset_hz } Гц
 rade-heard = слышно { $call }
 rade-samples-dropped-between-receiver-decoder = ⚠ { $dropped } отсчётов потеряно между приёмником и декодером — эта машина не успевает за нейросетевым декодированием.
+rade-col-call = Позывной
+rade-col-status = TX/RX
+rade-col-snr = SNR
+rade-col-version = Программа
+rade-col-message = Сообщение
+rade-no-stations = На этой частоте (±100 Гц) в FreeDV Reporter нет других станций RADE V2.
+rade-reporter-off = FreeDV Reporter выключен. Включите его в разделе «Настройки → FreeDV», чтобы видеть здесь другие станции.
 
 ## textmodem: сообщения со значениями (src/app/panels/text_modem.rs)
 

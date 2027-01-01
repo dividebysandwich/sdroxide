@@ -17672,6 +17672,20 @@ hidden only when none of them is. The settings on the FreeDV tab are likewise
 the station's, so applying them from any radio's window changes the one session
 rather than opening a second under the same callsign.
 
+**Station list.** The RADE panel lists the RADE V2 stations that FreeDV Reporter
+has within 100 Hz of your frequency, nearest first: callsign, distance in km,
+whether the station transmits (**TX**) or not (**RX**), the SNR it reports while
+it receives something, its software and its message. A row is red while the
+station transmits and green while it receives, or yellow at 0 dB or less. The
+distance needs your own grid square and the station's. The list is there whenever
+FreeDV Reporter is switched on, also with its spots switched off. On a
+server with several radios, a remote client gets it only on the first one.
+
+Click a station to open the logbook with a new entry for it: callsign, grid,
+frequency and mode are filled in. A click on another station replaces the entry;
+a second click on the same one sets the time and frequency anew and keeps the
+rest. The click does not tune the radio.
+
 **Callsign exchange.** RADE V2 streams a callsign alongside the speech, one bit
 per 40 ms modem frame, repeating every 4.5 s for as long as the station
 transmits (a compound call such as `VE3/KG6AOV/MM` takes two or more cycles —

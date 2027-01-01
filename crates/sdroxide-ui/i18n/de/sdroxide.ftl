@@ -5595,6 +5595,13 @@ rade-snr-db = SNR { $snr_db } dB
 rade-offset-hz = Versatz { $freq_offset_hz } Hz
 rade-heard = gehört { $call }
 rade-samples-dropped-between-receiver-decoder = ⚠ { $dropped } Abtastwerte zwischen Empfänger und Decoder verworfen — dieser Rechner kommt mit der neuronalen Dekodierung nicht mit.
+rade-col-call = Rufzeichen
+rade-col-status = TX/RX
+rade-col-snr = SNR
+rade-col-version = Software
+rade-col-message = Nachricht
+rade-no-stations = Keine andere RADE-V2-Station im FreeDV Reporter auf dieser Frequenz (±100 Hz).
+rade-reporter-off = Der FreeDV Reporter ist ausgeschaltet. Unter Einstellungen → FreeDV einschalten, um hier die anderen Stationen zu sehen.
 
 ## textmodem: messages with values (src/app/panels/text_modem.rs)
 

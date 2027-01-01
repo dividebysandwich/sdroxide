@@ -303,6 +303,9 @@ pub(crate) struct Latest {
     /// for `ism_reports`' reason: a label is a condition that is only sent
     /// again when it changes, and a logger may not re-send one for minutes.
     pub tci_spots: Vec<sdroxide_types::Spot>,
+    /// The FreeDV Reporter station list. Replayed on connect because it is
+    /// only sent again when something in it changes.
+    pub freedv_stations: Vec<sdroxide_types::FreeDvStation>,
     pub ism_status: Option<sdroxide_types::IsmStatus>,
     /// The ISM receive ledger's book as the statuses have built it up, by
     /// source id, with the clear count it belongs to. A status carries only
@@ -1353,6 +1356,10 @@ fn handle_event(shared: &Shared, ev: RadioEvent) {
                 Some(ServerMsg::VoiceStatus(v))
             }
             RadioEvent::Spots(s) => Some(ServerMsg::Spots(s)),
+            RadioEvent::FreeDvStations(s) => {
+                latest.freedv_stations = s.clone();
+                Some(ServerMsg::FreeDvStations(s))
+            }
             RadioEvent::TciSpots(s) => {
                 latest.tci_spots = s.clone();
                 Some(ServerMsg::TciSpots(s))
