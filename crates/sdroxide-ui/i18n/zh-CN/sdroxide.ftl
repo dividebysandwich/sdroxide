@@ -5098,7 +5098,7 @@ rade-col-status = TX/RX
 rade-col-snr = SNR
 rade-col-version = 软件
 rade-col-message = 消息
-rade-no-stations = 此频率(±1 kHz)上，FreeDV Reporter 中没有其他 RADE V2 电台。
+rade-no-stations = 此频率(±100 Hz)上，FreeDV Reporter 中没有其他 RADE V2 电台。
 rade-reporter-off = FreeDV Reporter 已关闭。请在“设置 → FreeDV”中开启，以便在此查看其他电台。
 
 ## 文本模式：带数值的消息（src/app/panels/text_modem.rs）

@@ -5105,7 +5105,7 @@ rade-col-status = TX/RX
 rade-col-snr = SNR
 rade-col-version = ソフトウェア
 rade-col-message = メッセージ
-rade-no-stations = この周波数(±1 kHz)には、FreeDV Reporter に他の RADE V2 局がいません。
+rade-no-stations = この周波数(±100 Hz)には、FreeDV Reporter に他の RADE V2 局がいません。
 rade-reporter-off = FreeDV Reporter はオフです。設定 → FreeDV でオンにすると、ここに他の局が表示されます。
 
 ## テキストモデム：値を含むメッセージ（src/app/panels/text_modem.rs）

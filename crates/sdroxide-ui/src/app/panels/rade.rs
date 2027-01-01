@@ -11,7 +11,7 @@ use sdroxide_types::Command;
 use crate::app::{SdroxideApp, tx_gated};
 
 /// How far from our own frequency a station may be and still be listed.
-const NEARBY_HZ: u64 = 1_000;
+const NEARBY_HZ: u64 = 100;
 /// Column positions of the station list, from its left edge. The first four
 /// are narrow enough for a phone.
 const KM_RIGHT_X: f32 = 145.0;

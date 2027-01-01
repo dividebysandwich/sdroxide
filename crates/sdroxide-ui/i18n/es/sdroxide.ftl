@@ -5134,7 +5134,7 @@ rade-col-status = TX/RX
 rade-col-snr = SNR
 rade-col-version = Software
 rade-col-message = Mensaje
-rade-no-stations = No hay otra estación RADE V2 en FreeDV Reporter en esta frecuencia (±1 kHz).
+rade-no-stations = No hay otra estación RADE V2 en FreeDV Reporter en esta frecuencia (±100 Hz).
 rade-reporter-off = FreeDV Reporter está desactivado. Actívalo en Ajustes → FreeDV para ver aquí las demás estaciones.
 
 ## textmodem: messages with values (src/app/panels/text_modem.rs)

@@ -17673,7 +17673,7 @@ the station's, so applying them from any radio's window changes the one session
 rather than opening a second under the same callsign.
 
 **Station list.** The RADE panel lists the RADE V2 stations that FreeDV Reporter
-has within 1 kHz of your frequency, nearest first: callsign, distance in km,
+has within 100 Hz of your frequency, nearest first: callsign, distance in km,
 whether the station transmits (**TX**) or not (**RX**), the SNR it reports while
 it receives something, its software and its message. A row is red while the
 station transmits and green while it receives, or yellow at 0 dB or less. The
